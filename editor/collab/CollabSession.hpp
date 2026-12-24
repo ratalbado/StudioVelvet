@@ -1,13 +1,15 @@
 #pragma once
 
 // Team Create: several Studios editing one project live. One Studio hosts and decides the order of
-// all edits; the others join it and send it what they change. Independent of the user interface:
+// all edits; the others join it and send it what they change. They find each other with a join code
+// (online) or an IP address (same network). Independent of the user interface:
 // StudioApp calls Update() every frame and gets the callbacks below.
 
 #include <deque>
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -51,6 +53,14 @@ struct CollabLocalState {
     bool playing = false;
 };
 
+// How to reach each other
+struct CollabRoute {
+    std::string servers, code; // Online: see OnlineConfig.hpp, and the join code
+    std::string address;      // Same network: the host's IP address...
+    uint16_t port = 0;        // ...and port. 0 = online.
+    std::string password;     // Same network only. Online, the code is the password.
+};
+
 struct CollabCallbacks {
     // Joining: open the local copy of the host's project and return its folder, or nothing on failure
     std::function<std::optional<std::filesystem::path>(const ProjectConfig& config, std::string& error)> openProjectCopy;
@@ -73,10 +83,9 @@ public:
     CollabSession(World& world, CollabCallbacks callbacks) : m_world(world), m_callbacks(std::move(callbacks)) {}
     ~CollabSession() { Leave(); }
 
-    bool Host(uint16_t port, const std::string& password, const std::string& userName, const glm::vec3& color,
+    bool Host(const CollabRoute& route, const std::string& userName, const glm::vec3& color,
               const Project& project, const std::string& scenePath, std::string& error);
-    bool Join(const std::string& address, uint16_t port, const std::string& password, const std::string& userName,
-              const glm::vec3& color, std::string& error);
+    bool Join(const CollabRoute& route, const std::string& userName, const glm::vec3& color, std::string& error);
     void Leave(); // Also stops hosting. Does not call `ended`.
     void Update(const CollabLocalState& local, float dt);
 
@@ -85,6 +94,9 @@ public:
     bool IsHost() const { return m_state == State::Hosting; }
     bool IsLive() const { return m_state == State::Hosting || m_state == State::Joined; }
     float DownloadProgress() const; // 0..1
+    const std::string& JoinCode() const { return m_code; } // Empty if not online
+    bool IsSlow() const { return m_net && m_net->IsSlow(); }
+    NetTransport::Status Connection() const { return m_net ? m_net->GetStatus() : NetTransport::Status::Connecting; }
 
     UserId MyId() const { return m_myId; }
     const std::map<UserId, CollabUser>& Users() const { return m_users; } // Includes this one
@@ -120,6 +132,9 @@ private:
         AssetInfo receivingInfo;
         std::string receivingData;
         std::map<std::string, AssetInfo> wanted;
+        // On the host: which edits this teammate has not seen yet, see AcceptOps
+        uint32_t opsSent = 0;
+        std::unordered_map<uint64_t, uint32_t> touched; // UUID -> the last of those messages that was about it
     };
 
     void HandleEvent(NetEvent& event);
@@ -127,7 +142,8 @@ private:
     bool HandleClientMessage(PeerId id, Peer& peer, ByteReader& in); // We joined
     bool HandleFileMessage(PeerId id, Peer& peer, uint8_t type, ByteReader& in);
 
-    void AcceptOps(PeerId id, Peer& peer, const SceneOps& ops, uint32_t tick);
+    void AcceptOps(PeerId id, Peer& peer, const SceneOps& ops, uint32_t tick, uint32_t seen);
+    void SendOpsTo(PeerId id, Peer& peer, UserId author, uint32_t tick, const SceneOps& ops);
     SceneOps Correction(const SceneOp& rejected) const;
     void ApplyRemote(const SceneOps& ops);
     void SendLocalChanges(bool released, bool everything = false);
@@ -149,7 +165,8 @@ private:
 
     World& m_world;
     CollabCallbacks m_callbacks;
-    NetTransport m_net;
+    std::unique_ptr<NetTransport> m_net; // Set by the first Host or Join
+    std::string m_code;
     AssetScanner m_scanner;
     SceneSync m_sync;
     State m_state = State::Offline;
@@ -180,8 +197,11 @@ private:
     std::unordered_map<UserId, uint32_t> m_opsTick;    // Drag previews older than an edit are ignored
     std::deque<ChatLine> m_chat;
     size_t m_teammateEdits = 0;
+    uint32_t m_opsReceived = 0; // Joined: messages with edits from the host
     double m_now = 0.0, m_nextSync = 0.0, m_nextFields = 0.0, m_nextLive = 0.0, m_nextUsers = 0.0;
     bool m_wasInteracting = false;
+    Bytes m_sentLive;             // Without its number, to notice when nothing moves
+    double m_nextFullLive = 0.0;
     std::unordered_map<UserId, Bytes> m_liveOf; // Host: newest live state of each teammate, to pass on
 };
 

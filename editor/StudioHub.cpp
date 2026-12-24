@@ -294,7 +294,7 @@ void StudioApp::DrawHub() {
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(m_collab.IsActive());
-    if (ImGui::Button("Join Team Session...", bigButton)) m_openJoin = true;
+    if (ImGui::Button("Join a Friend...", bigButton)) m_openJoin = true;
     ImGui::EndDisabled();
     if (m_project.IsOpen()) {
         ImGui::SameLine();

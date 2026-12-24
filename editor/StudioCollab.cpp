@@ -5,10 +5,14 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <random>
 
 #include <imgui_stdlib.h>
 
+#include "editor/collab/DirectTransport.hpp"
+#include "editor/collab/OnlineConfig.hpp"
+#include "editor/collab/OnlineTransport.hpp"
 #include "engine/core/Json.hpp"
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
@@ -21,6 +25,7 @@ namespace {
 
 const ImVec4 kGood(0.35f, 0.92f, 0.45f, 1.0f);
 const ImVec4 kBad(0.98f, 0.45f, 0.45f, 1.0f);
+const ImVec4 kWait(1.0f, 0.80f, 0.35f, 1.0f);
 
 constexpr glm::vec3 kUserColors[] = {
     {0.95f, 0.35f, 0.35f}, {0.98f, 0.65f, 0.20f}, {0.45f, 0.85f, 0.35f}, {0.25f, 0.80f, 0.85f},
@@ -31,6 +36,11 @@ ImVec4 ToImVec4(const glm::vec3& c) { return ImVec4(c.r, c.g, c.b, 1.0f); }
 ImU32 ToImU32(const glm::vec3& c, float alpha = 1.0f) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, alpha)); }
 
 fs::path SettingsFile() { return GetStudioConfigDir() / "collab.json"; }
+
+std::string OnlineServers(const std::string& fromSettings) {
+    if (const char* v = std::getenv("LEGO_STUDIO_SERVERS"); v && *v) return v;
+    return fromSettings.empty() ? kOnlineServers : fromSettings;
+}
 
 // "192.168.1.5:7777" -> address and port. False if the port is not a number from 1 to 65535.
 bool SplitAddress(const std::string& text, std::string& address, uint16_t& port) {
@@ -44,6 +54,8 @@ bool SplitAddress(const std::string& text, std::string& address, uint16_t& port)
     const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), port);
     return error == std::errc() && end == digits.data() + digits.size() && port != 0;
 }
+
+bool LooksLikeAddress(const std::string& text) { return text.find_first_of(".:") != std::string::npos; }
 
 } // namespace
 
@@ -160,35 +172,52 @@ void StudioApp::LoadCollabSettings() {
     if (const JsonValue* j = root.Get("Color"); j && j->arr.size() == 3) {
         m_collabColor = glm::clamp(glm::vec3(j->arr[0].AsFloat(1), j->arr[1].AsFloat(1), j->arr[2].AsFloat(1)), 0.0f, 1.0f);
     }
-    if (const JsonValue* j = root.Get("LastAddress")) m_collabAddress = j->AsStr("");
+    if (const JsonValue* j = root.Get("LastAddress")) m_joinText = j->AsStr("");
+    if (const JsonValue* j = root.Get("Servers")) m_collabServers = j->AsStr("");
     if (const JsonValue* j = root.Get("HostPort")) m_collabPort = std::clamp(j->AsInt(m_collabPort), 1, 65535);
 }
 
 void StudioApp::SaveCollabSettings() const { // The password is not stored
     const glm::vec3& c = m_collabColor;
     WriteFileAtomic(SettingsFile(), "{ \"Name\": " + JsonEscape(m_collabName) + ", \"Color\": [" + std::to_string(c.r) + ", " + std::to_string(c.g) + ", " + std::to_string(c.b) +
-                    "], \"LastAddress\": " + JsonEscape(m_collabAddress) + ", \"HostPort\": " + std::to_string(m_collabPort) + " }\n");
+                    "], \"LastAddress\": " + JsonEscape(m_joinText) + ", \"HostPort\": " + std::to_string(m_collabPort) +
+                    (m_collabServers.empty() ? std::string() : ", \"Servers\": " + JsonEscape(m_collabServers)) + " }\n");
 }
 
-void StudioApp::HostTeamSession() {
+void StudioApp::HostTeamSession(bool online) {
     m_collabError.clear();
     m_collabPort = std::clamp(m_collabPort, 1, 65535);
     SaveCollabSettings();
-    if (!m_collab.Host(static_cast<uint16_t>(m_collabPort), m_collabPassword, m_collabName, m_collabColor, m_project, m_scenePath, m_collabError)) return;
-    m_collabAddresses = NetTransport::LocalAddresses();
-    Logger::Info("[Team Create] Hosting on port " + std::to_string(m_collabPort) + ".");
+    CollabRoute route;
+    if (online) {
+        route.servers = OnlineServers(m_collabServers);
+        route.code = OnlineTransport::MakeCode();
+    } else {
+        route.port = static_cast<uint16_t>(m_collabPort);
+        route.password = m_collabPassword;
+    }
+    if (!m_collab.Host(route, m_collabName, m_collabColor, m_project, m_scenePath, m_collabError)) return;
+    if (!online) m_collabAddresses = DirectTransport::LocalAddresses();
+    Logger::Info(online ? "[Team Create] Hosting online." : "[Team Create] Hosting on port " + std::to_string(m_collabPort) + ".");
 }
 
 void StudioApp::JoinTeamSession() {
     m_collabError.clear();
-    std::string address;
-    uint16_t port = 0;
-    if (!SplitAddress(m_collabAddress, address, port)) { m_collabError = "The port must be a number from 1 to 65535."; return; }
-    if (address.empty()) { m_collabError = "Enter the host's IP address."; return; }
+    CollabRoute route;
+    if (const auto code = OnlineTransport::ReadCode(m_joinText)) {
+        route.servers = OnlineServers(m_collabServers);
+        route.code = m_joinText = *code;
+    } else if (LooksLikeAddress(m_joinText)) {
+        if (!SplitAddress(m_joinText, route.address, route.port)) { m_collabError = "The port must be a number from 1 to 65535."; return; }
+        route.password = m_collabPassword;
+    } else {
+        m_collabError = m_joinText.empty() ? "Enter the code from your friend." : "That is not a join code. It looks like K7QF-2M9X.";
+        return;
+    }
     SaveCollabSettings();
-    RunGuarded([this, address, port] {
+    RunGuarded([this, route] {
         ExitPlayMode();
-        m_collab.Join(address, port, m_collabPassword, m_collabName, m_collabColor, m_collabError);
+        m_collab.Join(route, m_collabName, m_collabColor, m_collabError);
     });
 }
 
@@ -208,12 +237,12 @@ void StudioApp::LeaveTeamSession() {
 void StudioApp::DrawCollabMenu() {
     if (!ImGui::BeginMenu("Collaborate")) return;
     const bool active = m_collab.IsActive();
-    if (ImGui::MenuItem("Host Session...", nullptr, false, !active)) m_focusTeamPanel = true;
-    if (ImGui::MenuItem("Join Session...", nullptr, false, !active)) m_openJoin = true;
+    if (ImGui::MenuItem("Invite Friends", nullptr, false, !active && m_project.IsOpen())) { HostTeamSession(true); m_focusTeamPanel = true; }
+    if (ImGui::MenuItem("Join a Friend...", nullptr, false, !active)) m_openJoin = true;
     if (ImGui::MenuItem("Team Create Panel")) m_focusTeamPanel = true;
     if (active) {
         ImGui::Separator();
-        if (ImGui::MenuItem(m_collab.IsHost() ? "Stop Hosting" : "Leave Session")) LeaveTeamSession();
+        if (ImGui::MenuItem(m_collab.IsHost() ? "End Session" : "Leave Session")) LeaveTeamSession();
     }
     ImGui::EndMenu();
 }
@@ -224,14 +253,21 @@ void StudioApp::DrawUserFields() {
 }
 
 void StudioApp::DrawJoinModal() {
-    if (m_openJoin) { m_openJoin = false; m_collabError.clear(); ImGui::OpenPopup("Join Session"); }
+    if (m_openJoin) {
+        m_openJoin = false;
+        m_collabError.clear();
+        // A code that was just copied from a chat is most likely the one to join
+        const char* copied = ImGui::GetClipboardText();
+        if (const auto code = OnlineTransport::ReadCode(copied ? std::string(copied).substr(0, 64) : std::string())) m_joinText = *code;
+        ImGui::OpenPopup("Join a Friend");
+    }
     CenterNextModal(440.0f);
-    if (ImGui::BeginPopupModal("Join Session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal("Join a Friend", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         if (m_collab.IsActive()) ImGui::CloseCurrentPopup();
         ImGui::PushItemWidth(260.0f);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
-        bool join = ImGui::InputTextWithHint("Host IP:Port", "127.0.0.1:7777", &m_collabAddress, ImGuiInputTextFlags_EnterReturnsTrue);
-        ImGui::InputTextWithHint("Password", "Only if the host set one", &m_collabPassword, ImGuiInputTextFlags_Password);
+        bool join = ImGui::InputTextWithHint("Code", "K7QF-2M9X", &m_joinText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        if (LooksLikeAddress(m_joinText)) ImGui::InputTextWithHint("Password", "Only if the host set one", &m_collabPassword, ImGuiInputTextFlags_Password);
         DrawUserFields();
         ImGui::PopItemWidth();
         ImGui::PushTextWrapPos(420.0f);
@@ -256,6 +292,7 @@ void StudioApp::DrawJoinModal() {
         const bool connecting = m_collab.GetState() == CollabSession::State::Connecting;
         ImGui::TextUnformatted(connecting ? "Connecting..." : "Downloading project files...");
         ImGui::ProgressBar(connecting ? 0.0f : m_collab.DownloadProgress(), ImVec2(380, 0));
+        if (!connecting && m_collab.Connection() == NetTransport::Status::Reconnecting) ImGui::TextDisabled("Connection interrupted. Trying again...");
         const bool cancel = ImGui::Button("Cancel", ImVec2(110, 0));
         if (!joining || cancel) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
@@ -298,19 +335,30 @@ void StudioApp::DrawTeamPanel() {
     if (!m_collab.IsLive()) {
         ImGui::PushItemWidth(220.0f);
         DrawUserFields();
-        ImGui::SeparatorText("Host Session");
-        ImGui::InputInt("Port", &m_collabPort, 0);
-        ImGui::InputTextWithHint("Password", "Optional", &m_collabPassword, ImGuiInputTextFlags_Password);
         ImGui::PopItemWidth();
+        ImGui::Spacing();
         ImGui::BeginDisabled(m_collab.IsActive());
-        if (ImGui::Button("Start Hosting", ImVec2(150, 0))) HostTeamSession();
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.52f, 0.28f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.62f, 0.34f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.13f, 0.44f, 0.24f, 1.0f));
+        if (ImGui::Button("Invite Friends", ImVec2(150, 32))) HostTeamSession(true);
+        ImGui::PopStyleColor(3);
         ImGui::SameLine();
-        if (ImGui::Button("Join Session...", ImVec2(150, 0))) m_openJoin = true;
+        if (ImGui::Button("Join a Friend...", ImVec2(150, 32))) m_openJoin = true;
         ImGui::EndDisabled();
         ImGui::PushTextWrapPos();
         if (!m_collabError.empty()) ImGui::TextColored(kBad, "%s", m_collabError.c_str());
-        ImGui::TextDisabled("Same Wi-Fi: works right away. Over the internet: use Tailscale. Edits are not encrypted by Studio itself.");
+        ImGui::TextDisabled("You get a code to send to your friends. It works from anywhere, and everything is encrypted. Whoever has the code can edit this project while you host. Your PCs connect directly, so friends could see your internet address.");
         ImGui::PopTextWrapPos();
+        if (ImGui::CollapsingHeader("Without internet (same network)")) {
+            ImGui::PushItemWidth(220.0f);
+            ImGui::InputInt("Port", &m_collabPort, 0);
+            ImGui::InputTextWithHint("Password", "Optional", &m_collabPassword, ImGuiInputTextFlags_Password);
+            ImGui::PopItemWidth();
+            ImGui::BeginDisabled(m_collab.IsActive());
+            if (ImGui::Button("Host on This Network", ImVec2(170, 0))) HostTeamSession(false);
+            ImGui::EndDisabled();
+        }
         ImGui::End();
         return;
     }
@@ -318,10 +366,35 @@ void StudioApp::DrawTeamPanel() {
     const bool host = m_collab.IsHost();
     const bool wide = ImGui::GetContentRegionAvail().x >= 420.0f; // Chat beside the users, or below them
     if (wide) ImGui::BeginChild("Session", ImVec2(std::max(290.0f, ImGui::GetContentRegionAvail().x * 0.4f), 0));
-    const bool leave = ImGui::SmallButton(host ? "Stop Hosting" : "Leave");
-    ImGui::SameLine(); ImGui::TextColored(kGood, "%s", host ? "Hosting" : "Joined");
+    const bool leave = ImGui::SmallButton(host ? "End Session" : "Leave");
+    ImGui::SameLine();
+    const NetTransport::Status connection = m_collab.Connection();
+    const bool online = !m_collab.JoinCode().empty();
+    if (connection == NetTransport::Status::Online) ImGui::TextColored(kGood, "%s", host ? "Hosting" : "Joined");
+    else if (connection == NetTransport::Status::Unreachable) ImGui::TextColored(kBad, "No connection");
+    else ImGui::TextColored(kWait, "%s", connection == NetTransport::Status::Connecting ? "Going online..." : "Reconnecting...");
     ImGui::SameLine(); ImGui::TextDisabled("%s", m_project.config.name.c_str());
-    if (host) {
+    if (connection == NetTransport::Status::Unreachable) {
+        ImGui::PushTextWrapPos();
+        ImGui::TextDisabled("Could not go online. Check your internet connection. Studio keeps trying.");
+        ImGui::PopTextWrapPos();
+    } else if (connection == NetTransport::Status::Reconnecting) {
+        ImGui::TextDisabled("Keep working, nothing gets lost.");
+    } else if (m_collab.IsSlow()) {
+        ImGui::TextColored(kWait, "Slow connection");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Your networks do not allow a direct connection, so everything\ntakes a detour. Big files need a while. A VPN can cause this.");
+    }
+    if (host && online && connection != NetTransport::Status::Connecting && connection != NetTransport::Status::Unreachable) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Code:");
+        ImGui::SameLine();
+        ImGui::SetWindowFontScale(1.6f);
+        ImGui::TextColored(kGood, "%s", m_collab.JoinCode().c_str());
+        ImGui::SetWindowFontScale(1.0f);
+        ImGui::SameLine();
+        if (ImGui::Button("Copy Code")) ImGui::SetClipboardText(m_collab.JoinCode().c_str());
+        if (m_collab.Users().size() == 1) ImGui::TextDisabled("Send this code to your friends.");
+    } else if (host && !online) {
         for (const std::string& ip : m_collabAddresses) {
             const std::string address = ip + ":" + std::to_string(m_collabPort);
             ImGui::PushID(ip.c_str());

@@ -4,6 +4,8 @@
 #include <cmath>
 #include <random>
 
+#include "editor/collab/DirectTransport.hpp"
+#include "editor/collab/OnlineTransport.hpp"
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 #include "engine/core/Uuid.hpp"
@@ -14,9 +16,9 @@ namespace lego {
 
 namespace {
 
-constexpr uint32_t kProtocol = 1; // Change when messages change
+constexpr uint32_t kProtocol = 2; // Change when messages change
 constexpr size_t kChunkSize = 32 * 1024;
-constexpr size_t kMaxInFlight = 256 * 1024; // Small, so edits never wait long behind a big file
+constexpr size_t kMaxInFlight = 512 * 1024; // Small, so edits never wait long behind a big file
 constexpr size_t kMaxChat = 500;
 constexpr size_t kMaxSceneText = 31u * 1024u * 1024u;
 constexpr double kSyncInterval = 0.05;
@@ -74,7 +76,7 @@ bool ReadInfo(ByteReader& in, std::string& path, AssetInfo& info) {
     return in.Ok() && IsSyncedPath(path) && info.size <= kMaxSyncedFile;
 }
 
-const char* Explain(NetCloseReason reason, bool wasConnected) {
+const char* Explain(NetCloseReason reason, bool wasConnected, bool online) {
     switch (reason) {
         case NetCloseReason::Left:
         case NetCloseReason::HostStopped:     return "The host ended the session.";
@@ -84,9 +86,12 @@ const char* Explain(NetCloseReason reason, bool wasConnected) {
         case NetCloseReason::RoomFull:        return "The session is full.";
         case NetCloseReason::BadData:         return "The connection was closed because of unexpected data. Use the same Studio version on both PCs.";
         case NetCloseReason::AddressNotFound: return "That address was not found. Check the IP.";
+        case NetCloseReason::CodeNotFound:    return "No session has this code. Check it with the host, and that they are hosting right now. Every session gets a new code.";
+        case NetCloseReason::NoInternet:      return "Could not go online. Check your internet connection.";
         case NetCloseReason::Lost:            break;
     }
-    return wasConnected ? "The connection was lost." : "No answer. Check the IP and port, and that the host's firewall allows Lego Studio.";
+    if (wasConnected) return "The connection was lost.";
+    return online ? "The host did not answer. They may have lost their internet connection. Try again in a moment." : "No answer. Check the IP and port, and that the host's firewall allows Lego Studio.";
 }
 
 } // namespace
@@ -101,13 +106,22 @@ uint64_t CollabSession::FileLockId(const std::string& path) {
 // Starting and ending
 // -----------------------------------------------------------------------------
 
-bool CollabSession::Host(uint16_t port, const std::string& password, const std::string& userName, const glm::vec3& color,
+bool CollabSession::Host(const CollabRoute& route, const std::string& userName, const glm::vec3& color,
                          const Project& project, const std::string& scenePath, std::string& error)
 {
     Leave();
-    if (!m_net.Listen(port, kMaxUsers - 1, error)) return false;
+    if (route.port != 0) {
+        auto net = std::make_unique<DirectTransport>();
+        if (!net->Listen(route.port, kMaxUsers - 1, error)) return false;
+        m_net = std::move(net);
+    } else {
+        auto net = std::make_unique<OnlineTransport>();
+        if (!net->Host(route.servers, route.code, error)) return false;
+        m_net = std::move(net);
+        m_code = route.code;
+    }
     m_state = State::Hosting;
-    m_password = password;
+    m_password = route.port != 0 ? route.password : std::string();
     m_config = project.config;
     m_root = project.Root();
     m_scenePath = scenePath;
@@ -120,18 +134,25 @@ bool CollabSession::Host(uint16_t port, const std::string& password, const std::
     m_users[kHostId] = me;
     m_sync.Reset(m_world);
     m_scanner.Start(m_root);
-    AddChat(0, "Hosting on port " + std::to_string(port) + ".");
+    if (route.port != 0) AddChat(0, "Hosting on port " + std::to_string(route.port) + ".");
     return true;
 }
 
-bool CollabSession::Join(const std::string& address, uint16_t port, const std::string& password, const std::string& userName,
-                         const glm::vec3& color, std::string& error)
-{
+bool CollabSession::Join(const CollabRoute& route, const std::string& userName, const glm::vec3& color, std::string& error) {
     Leave();
-    if (address.empty()) { error = "Enter the host's IP address."; return false; }
-    if (!m_net.Connect(address, port, error)) return false;
+    if (route.port != 0) {
+        if (route.address.empty()) { error = "Enter the host's IP address."; return false; }
+        auto net = std::make_unique<DirectTransport>();
+        if (!net->Connect(route.address, route.port, error)) return false;
+        m_net = std::move(net);
+    } else {
+        auto net = std::make_unique<OnlineTransport>();
+        if (!net->Join(route.servers, route.code, error)) return false;
+        m_net = std::move(net);
+        m_code = route.code;
+    }
     m_state = State::Connecting;
-    m_password = password;
+    m_password = route.port != 0 ? route.password : std::string();
     m_userName = CleanText(userName, 32);
     m_color = color;
     return true;
@@ -140,7 +161,10 @@ bool CollabSession::Join(const std::string& address, uint16_t port, const std::s
 void CollabSession::Leave() {
     if (m_state == State::Offline) return;
     if (IsLive() && !m_local.playing) SendLocalChanges(true, true); // The last moments of work
-    m_net.Stop(IsHost() ? NetCloseReason::HostStopped : NetCloseReason::Left);
+    m_net->Stop(IsHost() ? NetCloseReason::HostStopped : NetCloseReason::Left);
+    m_code.clear();
+    m_sentLive.clear();
+    m_nextFullLive = 0.0;
     m_scanner.Stop();
     m_state = State::Offline;
     m_local = CollabLocalState{};
@@ -157,6 +181,7 @@ void CollabSession::Leave() {
     m_sentWants.clear();
     m_repair.clear();
     m_opsTick.clear();
+    m_opsReceived = 0;
     m_liveOf.clear();
     m_chat.clear();
     m_wasInteracting = false;
@@ -183,7 +208,7 @@ void CollabSession::Update(const CollabLocalState& local, float dt) {
     m_local = local;
     if (local.playing) { m_local.selected = m_local.editedScript = 0; m_local.interacting = false; } // Play has its own world
 
-    for (NetEvent& event : m_net.Poll()) {
+    for (NetEvent& event : m_net->Poll()) {
         HandleEvent(event);
         if (!IsActive()) return;
     }
@@ -192,8 +217,8 @@ void CollabSession::Update(const CollabLocalState& local, float dt) {
     if (!IsActive()) return;
 
     for (auto it = m_peers.begin(); IsHost() && it != m_peers.end(); ++it) {
-        if (it->second.stage == Stage::Greeting && m_now - it->second.since > 10.0) {
-            m_net.Close(it->first, NetCloseReason::WrongVersion); // Not a Lego Studio
+        if (it->second.stage == Stage::Greeting && m_now - it->second.since > 20.0) {
+            m_net->Close(it->first, NetCloseReason::WrongVersion); // Not a Lego Studio
             it->second.since = m_now;
         }
     }
@@ -230,7 +255,7 @@ void CollabSession::Update(const CollabLocalState& local, float dt) {
         }
     }
 
-    if (m_now >= m_nextLive) { m_nextLive = m_now + kSyncInterval; SendLive(); }
+    if (m_now >= m_nextLive) { m_nextLive = std::max(m_nextLive + kSyncInterval, m_now); SendLive(); }
     if (IsHost() && m_now >= m_nextUsers) { m_nextUsers = m_now + 2.0; SendUsers(); }
 
     // Glide between the 20 updates per second
@@ -252,13 +277,13 @@ void CollabSession::HandleEvent(NetEvent& event) {
         for (int i = 0; i < 16; ++i) peer.nonce += static_cast<char>(random());
         ByteWriter w = Message(Msg::Hello);
         w.Number(kProtocol).Text(LEGO_ENGINE_VERSION).Text(peer.nonce);
-        m_net.Send(event.peer, w.Take());
+        m_net->Send(event.peer, w.Take());
         return;
     }
 
     if (event.type == NetEvent::Type::Disconnected) {
         if (IsHost()) RemovePeer(event.peer, event.reason == NetCloseReason::Lost ? " lost the connection." : " left.");
-        else End(Explain(event.reason, m_peers.contains(event.peer)));
+        else End(Explain(event.reason, m_peers.contains(event.peer), !m_code.empty()));
         return;
     }
 
@@ -268,10 +293,10 @@ void CollabSession::HandleEvent(NetEvent& event) {
     const bool ok = IsHost() ? HandleHostMessage(event.peer, it->second, in) : HandleClientMessage(event.peer, it->second, in);
     if (ok || !IsActive()) return;
     if (IsHost()) {
-        m_net.Close(event.peer, NetCloseReason::BadData);
+        m_net->Close(event.peer, NetCloseReason::BadData);
         RemovePeer(event.peer, " was disconnected: unexpected data.");
     } else {
-        End(Explain(NetCloseReason::BadData, true));
+        End(Explain(NetCloseReason::BadData, true, !m_code.empty()));
     }
 }
 
@@ -295,7 +320,7 @@ void CollabSession::RemovePeer(PeerId id, const std::string& what) {
 void CollabSession::Broadcast(const Bytes& message, PeerId except, bool alsoDownloading) {
     for (const auto& [id, peer] : m_peers) {
         if (id == except || peer.stage == Stage::Greeting || (peer.stage == Stage::Downloading && !alsoDownloading)) continue;
-        m_net.Send(id, message);
+        m_net->Send(id, message);
     }
 }
 
@@ -310,14 +335,14 @@ bool CollabSession::HandleHostMessage(PeerId id, Peer& peer, ByteReader& in) {
         if (type != static_cast<uint8_t>(Msg::JoinRequest) || peer.user != 0) return false;
         const auto protocol = in.Number<uint32_t>();
         const std::string version = in.Text(64);
-        if (protocol != kProtocol || version != LEGO_ENGINE_VERSION) { m_net.Close(id, NetCloseReason::WrongVersion); return true; }
+        if (protocol != kProtocol || version != LEGO_ENGINE_VERSION) { m_net->Close(id, NetCloseReason::WrongVersion); return true; }
         const std::string proof = in.Text(64);
         CollabUser user;
         user.name = CleanText(in.Text(256), 32);
         user.color = ReadColor(in);
         if (!in.Ok()) return false;
-        if (proof != PasswordProof(peer.nonce, m_password)) { m_net.Close(id, NetCloseReason::WrongPassword); return true; }
-        if (m_users.size() >= kMaxUsers) { m_net.Close(id, NetCloseReason::RoomFull); return true; }
+        if (proof != PasswordProof(peer.nonce, m_password)) { m_net->Close(id, NetCloseReason::WrongPassword); return true; }
+        if (m_users.size() >= kMaxUsers) { m_net->Close(id, NetCloseReason::RoomFull); return true; }
 
         if (user.name.empty()) user.name = "Guest";
         const std::string base = user.name;
@@ -330,7 +355,7 @@ bool CollabSession::HandleHostMessage(PeerId id, Peer& peer, ByteReader& in) {
         ByteWriter w = Message(Msg::Welcome);
         w.Number(user.id).Text(SerializeProjectConfig(m_config)).Bool(m_filesKnown).Number(static_cast<uint32_t>(m_files.size()));
         for (const auto& [path, info] : m_files) WriteInfo(w, path, info);
-        m_net.Send(id, w.Take());
+        m_net->Send(id, w.Take());
         SendUsers();
         return true;
     }
@@ -349,10 +374,10 @@ bool CollabSession::HandleHostMessage(PeerId id, Peer& peer, ByteReader& in) {
             return true;
         }
         case Msg::Ops: {
-            const auto tick = in.Number<uint32_t>();
+            const auto tick = in.Number<uint32_t>(), seen = in.Number<uint32_t>();
             SceneOps ops;
             if (peer.stage != Stage::Live || !ReadSceneOps(in, ops)) return false;
-            AcceptOps(id, peer, ops, tick);
+            AcceptOps(id, peer, ops, tick, seen);
             return true;
         }
         case Msg::Repair: {
@@ -365,10 +390,7 @@ bool CollabSession::HandleHostMessage(PeerId id, Peer& peer, ByteReader& in) {
                 for (SceneOp& op : Correction(missing)) answer.push_back(std::move(op));
             }
             if (!in.Ok() || peer.stage != Stage::Live) return false;
-            ByteWriter w = Message(Msg::Ops);
-            w.Number(kHostId).Number(m_tick);
-            WriteSceneOps(w, answer);
-            m_net.Send(id, w.Take());
+            SendOpsTo(id, peer, kHostId, m_tick, answer);
             return true;
         }
         case Msg::LockWants: {
@@ -425,7 +447,7 @@ bool CollabSession::HandleHostMessage(PeerId id, Peer& peer, ByteReader& in) {
     }
 }
 
-void CollabSession::AcceptOps(PeerId id, Peer& peer, const SceneOps& ops, uint32_t tick) {
+void CollabSession::AcceptOps(PeerId id, Peer& peer, const SceneOps& ops, uint32_t tick, uint32_t seen) {
     m_opsTick[peer.user] = std::max(m_opsTick[peer.user], tick);
     if (!m_local.playing) { // Our own newest edits come first in the order
         SceneOps mine = m_sync.TakeStructureChanges(m_world);
@@ -437,7 +459,7 @@ void CollabSession::AcceptOps(PeerId id, Peer& peer, const SceneOps& ops, uint32
         const auto it = m_locks.find(uuid);
         return it != m_locks.end() && it->second != peer.user;
     };
-    SceneOps accepted, echo, corrections;
+    SceneOps accepted, echo, refused;
     for (const SceneOp& op : ops) {
         const entt::entity e = m_world.FindByUuid(op.uuid);
         bool allowed = !lockedByOther(op.uuid);
@@ -446,29 +468,31 @@ void CollabSession::AcceptOps(PeerId id, Peer& peer, const SceneOps& ops, uint32
             for (const SceneOp& child : SceneSync::DescribeSubtree(m_world, op.uuid)) allowed = allowed && !lockedByOther(child.uuid);
         }
         if (!allowed || !m_sync.Apply(m_world, op, m_callbacks.beforeDestroy)) {
-            for (SceneOp& fix : Correction(op)) corrections.push_back(std::move(fix));
+            refused.push_back(op);
             continue;
         }
         accepted.push_back(op);
-        // Without the lock someone else can edit it at the same moment. Hearing their own edits back
-        // in our order makes sure they end up with the same result.
-        const auto lock = m_locks.find(op.uuid);
-        if (op.type != SceneOp::Type::Create && op.type != SceneOp::Type::Delete && (lock == m_locks.end() || lock->second != peer.user)) echo.push_back(op);
+        // They did not know about a newer edit of the same Instance, which will replace theirs when it
+        // arrives. Hearing their own edit back after it makes sure everyone ends up with the same result.
+        // A delete is always confirmed: a description that is on its way would bring the Instance back.
+        const auto touched = peer.touched.find(op.uuid);
+        if (op.type == SceneOp::Type::Delete || (touched != peer.touched.end() && touched->second > seen)) echo.push_back(op);
     }
     m_teammateEdits += accepted.size();
-    if (!accepted.empty()) {
-        ByteWriter w = Message(Msg::Ops);
-        w.Number(peer.user).Number(tick);
-        WriteSceneOps(w, accepted);
-        Broadcast(w.Take(), id);
-    }
-    for (SceneOp& fix : corrections) echo.push_back(std::move(fix));
-    if (!echo.empty()) {
-        ByteWriter w = Message(Msg::Ops);
-        w.Number(kHostId).Number(m_tick);
-        WriteSceneOps(w, echo);
-        m_net.Send(id, w.Take());
-    }
+    for (auto& [other, p] : m_peers) if (other != id && p.stage == Stage::Live) SendOpsTo(other, p, peer.user, tick, accepted);
+    // Only now, so that it describes the scene after all of these edits
+    for (const SceneOp& op : refused) for (SceneOp& fix : Correction(op)) echo.push_back(std::move(fix));
+    SendOpsTo(id, peer, kHostId, m_tick, echo);
+}
+
+void CollabSession::SendOpsTo(PeerId id, Peer& peer, UserId author, uint32_t tick, const SceneOps& ops) {
+    if (ops.empty()) return;
+    ++peer.opsSent;
+    for (const SceneOp& op : ops) peer.touched[op.uuid] = peer.opsSent;
+    ByteWriter w = Message(Msg::Ops);
+    w.Number(author).Number(tick);
+    WriteSceneOps(w, ops);
+    m_net->Send(id, w.Take());
 }
 
 // What a teammate needs to undo an edit that was refused
@@ -508,7 +532,7 @@ bool CollabSession::HandleClientMessage(PeerId id, Peer& peer, ByteReader& in) {
             if (!in.Ok() || peer.stage != Stage::Greeting) return false;
             ByteWriter w = Message(Msg::JoinRequest);
             w.Number(kProtocol).Text(LEGO_ENGINE_VERSION).Text(PasswordProof(nonce, m_password)).Text(m_userName).Vec3(m_color);
-            m_net.Send(id, w.Take());
+            m_net->Send(id, w.Take());
             return true;
         }
         case Msg::Welcome: {
@@ -585,9 +609,12 @@ bool CollabSession::HandleClientMessage(PeerId id, Peer& peer, ByteReader& in) {
             const auto tick = in.Number<uint32_t>();
             SceneOps ops;
             if (!ReadSceneOps(in, ops)) return false;
-            if (m_state != State::Joined) return true;
-            m_opsTick[author] = std::max(m_opsTick[author], tick);
-            ApplyRemote(ops);
+            if (m_state == State::Joined) {
+                m_opsTick[author] = std::max(m_opsTick[author], tick);
+                ApplyRemote(ops);
+            }
+            // Counted like Peer::opsSent on the host. Only now: ApplyRemote first sends edits made without knowing these.
+            ++m_opsReceived;
             return true;
         }
         case Msg::Live: {
@@ -665,15 +692,15 @@ void CollabSession::SendLocalChanges(bool released, bool everything) {
 void CollabSession::SendOps(const SceneOps& ops) {
     if (ops.empty()) return;
     ByteWriter w = Message(Msg::Ops);
-    if (IsHost()) w.Number(kHostId);
-    w.Number(m_tick);
+    w.Number(m_tick).Number(m_opsReceived);
     WriteSceneOps(w, ops);
     if (w.Size() > NetTransport::kMaxMessage) { // Pasting a huge model: one message per Instance
         if (ops.size() > 1) for (const SceneOp& op : ops) SendOps({op});
         else Logger::Error("An edit is too large to send to teammates.");
         return;
     }
-    Broadcast(w.Take());
+    if (!IsHost()) return Broadcast(w.Take());
+    for (auto& [id, peer] : m_peers) if (peer.stage == Stage::Live) SendOpsTo(id, peer, kHostId, m_tick, ops);
 }
 
 void CollabSession::SendSnapshot(PeerId id) {
@@ -681,7 +708,7 @@ void CollabSession::SendSnapshot(PeerId id) {
     if (scene.size() > kMaxSceneText) { Logger::Error("The scene is too large for Team Create."); return; }
     ByteWriter w = Message(Msg::Snapshot);
     w.Text(m_scenePath).Text(scene);
-    m_net.Send(id, w.Take());
+    m_net->Send(id, w.Take());
 }
 
 void CollabSession::SceneReplaced(const std::string& scenePath) {
@@ -730,17 +757,24 @@ void CollabSession::SendLive() {
     mine.Number(dragged).Vec3(t.position).Quat(t.rotation).Vec3(t.size);
     const Bytes state = mine.Take();
 
+    // Nothing moved: once a second is enough
+    Bytes everything(state.begin() + sizeof(m_tick), state.end());
+    if (IsHost()) for (const auto& [user, live] : m_liveOf) everything.insert(everything.end(), live.begin() + sizeof(m_tick), live.end());
+    if (everything == m_sentLive && m_now < m_nextFullLive) return;
+    m_sentLive = std::move(everything);
+    m_nextFullLive = m_now + 1.0;
+
     if (!IsHost()) {
         ByteWriter w = Message(Msg::Live);
         w.Raw(state.data(), state.size());
-        if (!m_peers.empty()) m_net.Send(m_peers.begin()->first, w.Take(), NetChannel::Live);
+        if (!m_peers.empty()) m_net->Send(m_peers.begin()->first, w.Take(), NetChannel::Live);
         return;
     }
     ByteWriter w = Message(Msg::Live);
     w.Number(static_cast<uint32_t>(m_liveOf.size() + 1)).Number(kHostId).Raw(state.data(), state.size());
     for (const auto& [user, live] : m_liveOf) w.Number(user).Raw(live.data(), live.size());
     const Bytes message = w.Take();
-    for (const auto& [id, peer] : m_peers) if (peer.stage == Stage::Live) m_net.Send(id, message, NetChannel::Live);
+    for (const auto& [id, peer] : m_peers) if (peer.stage == Stage::Live) m_net->Send(id, message, NetChannel::Live);
 }
 
 void CollabSession::ApplyLive(UserId user, const SceneCamera& camera, bool playing, uint32_t tick, uint64_t dragged, const TransformValue& transform) {
@@ -811,7 +845,7 @@ const CollabUser* CollabSession::SubtreeLockedByOther(uint64_t uuid) const {
 void CollabSession::SendUsers() {
     if (!IsHost()) return;
     ByteWriter w = Message(Msg::Users);
-    for (const auto& [id, peer] : m_peers) if (peer.user != 0) m_users[peer.user].pingMs = m_net.PingMs(id);
+    for (const auto& [id, peer] : m_peers) if (peer.user != 0) m_users[peer.user].pingMs = m_net->PingMs(id);
     w.Number(static_cast<uint32_t>(m_users.size()));
     for (const auto& [id, user] : m_users) w.Number(id).Text(user.name).Vec3(user.color).Number(user.pingMs);
     Broadcast(w.Take(), 0, true);
@@ -820,7 +854,7 @@ void CollabSession::SendUsers() {
 void CollabSession::Kick(UserId user) {
     for (const auto& [id, peer] : m_peers) {
         if (!IsHost() || peer.user != user) continue;
-        m_net.Close(id, NetCloseReason::Kicked);
+        m_net->Close(id, NetCloseReason::Kicked);
         RemovePeer(id, " was removed by the host.");
         return;
     }
@@ -853,7 +887,7 @@ void CollabSession::AddChat(UserId from, const std::string& text) {
 void CollabSession::OfferFile(PeerId id, const std::string& path, const AssetInfo& info) {
     ByteWriter w = Message(Msg::FileOffer);
     WriteInfo(w, path, info);
-    m_net.Send(id, w.Take());
+    m_net->Send(id, w.Take());
 }
 
 void CollabSession::UpdateFiles() {
@@ -866,7 +900,7 @@ void CollabSession::UpdateFiles() {
             // Teammates who asked before we were ready
             for (auto& [id, peer] : m_peers) if (peer.stage == Stage::Downloading) {
                 for (const auto& [path, info] : m_files) OfferFile(id, path, info);
-                m_net.Send(id, Message(Msg::FilesListed).Take());
+                m_net->Send(id, Message(Msg::FilesListed).Take());
             }
         }
     } else if (scan) {
@@ -895,13 +929,13 @@ void CollabSession::UpdateFiles() {
             if (mine != m_files.end() && mine->second.hash == info.hash) continue;
             host.wanted[path] = info;
             m_downloadTotal += info.size;
-            m_net.Send(id, Message(Msg::FileRequest).Text(path).Take());
+            m_net->Send(id, Message(Msg::FileRequest).Text(path).Take());
         }
         m_scanner.ScanNow();
     }
     if (host.wanted.empty() && !m_readySent) {
         m_readySent = true;
-        m_net.Send(id, Message(Msg::Ready).Take());
+        m_net->Send(id, Message(Msg::Ready).Take());
     }
 }
 
@@ -924,7 +958,7 @@ bool CollabSession::HandleFileMessage(PeerId id, Peer& peer, uint8_t type, ByteR
             }
             peer.wanted[path] = info;
             if (m_state == State::Downloading) m_downloadTotal += info.size;
-            m_net.Send(id, Message(Msg::FileRequest).Text(path).Take());
+            m_net->Send(id, Message(Msg::FileRequest).Text(path).Take());
             return true;
         }
         case Msg::FileRequest: {
@@ -990,7 +1024,7 @@ bool CollabSession::HandleFileMessage(PeerId id, Peer& peer, uint8_t type, ByteR
 
 void CollabSession::SendFiles() {
     for (auto& [id, peer] : m_peers) {
-        while (m_net.UnsentBytes(id) < kMaxInFlight && (peer.sending || !peer.requested.empty())) {
+        while (m_net->UnsentBytes(id) < kMaxInFlight && (peer.sending || !peer.requested.empty())) {
             if (!peer.sending) {
                 Transfer t;
                 t.path = peer.requested.front();
@@ -999,13 +1033,13 @@ void CollabSession::SendFiles() {
                 const auto file = ResolveInside(m_root, t.path);
                 if (!file || !ReadFile(*file, t.data) || t.data.size() > kMaxSyncedFile) {
                     Logger::Warn("Could not send " + t.path + " to a teammate.");
-                    m_net.Send(id, Message(Msg::FileGone).Text(t.path).Take());
+                    m_net->Send(id, Message(Msg::FileGone).Text(t.path).Take());
                     continue;
                 }
                 ByteWriter w = Message(Msg::FileBegin);
                 w.Number(t.id);
                 WriteInfo(w, t.path, AssetInfo{HashBytes(t.data), t.data.size()});
-                m_net.Send(id, w.Take());
+                m_net->Send(id, w.Take());
                 peer.sending = std::move(t);
             }
             Transfer& t = *peer.sending;
@@ -1013,7 +1047,7 @@ void CollabSession::SendFiles() {
             if (size > 0) {
                 ByteWriter w = Message(Msg::FileData);
                 w.Number(t.id).Raw(t.data.data() + t.sent, size);
-                m_net.Send(id, w.Take());
+                m_net->Send(id, w.Take());
                 t.sent += size;
             }
             if (t.sent >= t.data.size()) peer.sending.reset();

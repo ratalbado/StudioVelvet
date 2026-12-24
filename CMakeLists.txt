@@ -328,12 +328,27 @@ add_executable(LegoStudio
     editor/collab/ByteStream.hpp
     editor/collab/CollabSession.hpp
     editor/collab/CollabSession.cpp
+    editor/collab/Crypto.hpp
+    editor/collab/Crypto.cpp
+    editor/collab/DirectTransport.hpp
+    editor/collab/DirectTransport.cpp
+    editor/collab/MqttClient.hpp
+    editor/collab/MqttClient.cpp
     editor/collab/NetTransport.hpp
     editor/collab/NetTransport.cpp
+    editor/collab/OnlineConfig.hpp
+    editor/collab/OnlineTransport.hpp
+    editor/collab/OnlineTransport.cpp
+    editor/collab/PeerSocket.hpp
+    editor/collab/PeerSocket.cpp
     editor/collab/SceneSync.hpp
     editor/collab/SceneSync.cpp
+    editor/collab/SecureLink.hpp
+    editor/collab/SecureLink.cpp
     editor/collab/Sha256.hpp
     editor/collab/Sha256.cpp
+    editor/collab/WebSocketClient.hpp
+    editor/collab/WebSocketClient.cpp
     editor/ProjectTemplates.hpp
     editor/ProjectTemplates.cpp
     editor/StudioApp.hpp
@@ -349,7 +364,7 @@ add_executable(LegoStudio
 target_link_libraries(LegoStudio PRIVATE LegoEngineCore imgui imguizmo enet)
 target_include_directories(LegoStudio PRIVATE ${enet_SOURCE_DIR}/include)
 if(WIN32)
-    target_link_libraries(LegoStudio PRIVATE ws2_32 winmm)
+    target_link_libraries(LegoStudio PRIVATE ws2_32 winmm winhttp bcrypt)
 endif()
 target_compile_definitions(LegoStudio PRIVATE LEGO_EDITOR=1)
 add_dependencies(LegoStudio LegoPlayer) # Export Game needs an up-to-date LegoPlayer beside it

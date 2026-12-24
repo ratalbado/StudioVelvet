@@ -105,7 +105,7 @@ private:
     CollabCallbacks MakeCollabCallbacks();
     std::optional<std::filesystem::path> OpenTeamCopy(const ProjectConfig& config, std::string& error);
     void UpdateCollab(float dt);
-    void HostTeamSession();
+    void HostTeamSession(bool online);
     void JoinTeamSession();
     void LeaveTeamSession();
     void LoadCollabSettings();
@@ -201,7 +201,7 @@ private:
     std::vector<DebugColliderBox> m_debugBoxes;
 
     CollabSession m_collab{m_editWorld, MakeCollabCallbacks()};
-    std::string m_collabName = "Builder", m_collabAddress, m_collabPassword, m_collabError, m_chatInput;
+    std::string m_collabName = "Builder", m_collabServers, m_joinText, m_collabPassword, m_collabError, m_chatInput;
     glm::vec3 m_collabColor{0.4f, 0.6f, 1.0f};
     int m_collabPort = CollabSession::kDefaultPort;
     std::vector<std::string> m_collabAddresses;
