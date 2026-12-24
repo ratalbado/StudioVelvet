@@ -1,0 +1,60 @@
+<rml>
+<head>
+    <title>Anime Action-RPG HUD</title>
+    <link type="text/rcss" href="hud.rcss"/>
+</head>
+<body>
+    <div id="hud-root">
+        <!-- Top-Left: Stylized Character Status & HP / Energy Bars -->
+        <div id="hero-card">
+            <div class="card-header">
+                <span class="hero-name">AETHER KNIGHT</span>
+                <span id="status-badge">LV. 80</span>
+            </div>
+            <div class="bar-track">
+                <div id="hp-fill" class="bar-fill hp-color"></div>
+            </div>
+            <div class="bar-meta">
+                <span id="hp-text">1000 / 1000 HP</span>
+                <span id="mouse-mode-hint">TAB: Lock Camera</span>
+            </div>
+            <div class="bar-track energy-track">
+                <div id="energy-fill" class="bar-fill energy-color"></div>
+            </div>
+        </div>
+
+        <!-- Top-Right: Menu Toggle Button -->
+        <div id="top-right">
+            <button id="menu-btn" class="hud-btn">MENU</button>
+        </div>
+
+        <!-- Bottom-Center: 3 Genshin/ZZZ-Style Skill Cooldown Slots -->
+        <div id="skill-bar">
+            <div id="skill-1" class="skill-slot">
+                <div class="skill-key">1</div>
+                <div class="skill-label">SLASH</div>
+                <div id="cd-1" class="skill-cd">READY</div>
+            </div>
+            <div id="skill-2" class="skill-slot">
+                <div class="skill-key">2</div>
+                <div class="skill-label">BURST</div>
+                <div id="cd-2" class="skill-cd">READY</div>
+            </div>
+            <div id="skill-3" class="skill-slot">
+                <div class="skill-key">3</div>
+                <div class="skill-label">HEAL</div>
+                <div id="cd-3" class="skill-cd">READY</div>
+            </div>
+        </div>
+
+        <!-- Center Overlay: Clickable Tactical Menu (Hidden by default) -->
+        <div id="menu-panel" class="hidden">
+            <div class="menu-title">TACTICAL MENU</div>
+            <div class="menu-subtitle">Click buttons below (gameProcessed = true)</div>
+            <button id="btn-heal" class="menu-action">RESTORE FULL HP</button>
+            <button id="btn-bloom" class="menu-action">TOGGLE HDR BLOOM</button>
+            <button id="btn-close-menu" class="menu-action menu-close">RESUME COMBAT</button>
+        </div>
+    </div>
+</body>
+</rml>

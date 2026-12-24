@@ -1,0 +1,79 @@
+#pragma once
+
+#include <cstdint>
+
+#include <glad/gl.h>
+#include <glm/glm.hpp>
+
+namespace lego {
+
+class Framebuffer {
+public:
+    Framebuffer() = default;
+    ~Framebuffer();
+
+    Framebuffer(const Framebuffer&) = delete;
+    Framebuffer& operator=(const Framebuffer&) = delete;
+
+    void Create(int width, int height);
+    void Resize(int width, int height);
+    void Destroy();
+
+    void Bind() const;
+    void BindDisplayTarget() const;
+    void Unbind() const;
+    void Clear(const glm::vec3& skyColor) const;
+
+    void CopyDepthForSoftParticles() const;
+
+    void ResolvePostProcess(
+        bool bloomEnabled,
+        float bloomThreshold,
+        float bloomIntensity,
+        bool outputToSwapchain = false,
+        int swapchainW = 0,
+        int swapchainH = 0
+    );
+
+    uint32_t ReadEntityIdAtPixel(int x, int y) const;
+
+    GLuint GetColorTexture() const { return m_displayTex; }
+    GLuint GetHdrTexture() const { return m_hdrColorTex; }
+    GLuint GetDepthCopyTexture() const { return m_depthCopyTex; }
+    int Width() const { return m_width; }
+    int Height() const { return m_height; }
+
+private:
+    static constexpr int kBloomLevels = 3;
+
+    void AllocateAttachments();
+    void EnsurePostShaders();
+    void DestroyPostShaders();
+
+    GLuint m_fbo = 0;
+    GLuint m_hdrColorTex = 0;
+    GLuint m_entityIdTex = 0;
+    GLuint m_depthTex = 0;
+
+    GLuint m_depthCopyFbo = 0;
+    GLuint m_depthCopyTex = 0;
+
+    GLuint m_bloomFbo[kBloomLevels]{};
+    GLuint m_bloomTex[kBloomLevels]{};
+    int    m_bloomW[kBloomLevels]{};
+    int    m_bloomH[kBloomLevels]{};
+
+    GLuint m_displayFbo = 0;
+    GLuint m_displayTex = 0;
+
+    GLuint m_quadVao = 0;
+    GLuint m_brightDownProg = 0;
+    GLuint m_kawaseDownProg = 0;
+    GLuint m_kawaseUpProg   = 0;
+    GLuint m_compositeProg  = 0;
+
+    int m_width = 0;
+    int m_height = 0;
+};
+
+} // namespace lego

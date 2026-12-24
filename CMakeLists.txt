@@ -1,0 +1,298 @@
+cmake_minimum_required(VERSION 3.24)
+project(LegoEngine VERSION 0.5.2 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+
+include(FetchContent)
+find_package(OpenGL REQUIRED)
+find_package(Threads REQUIRED)
+
+# ------------------------------------------------------------------------------
+# Dependencies (FetchContent)
+# ------------------------------------------------------------------------------
+
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    glfw
+    GIT_REPOSITORY https://github.com/glfw/glfw.git
+    GIT_TAG 3.4
+    GIT_SHALLOW TRUE
+)
+
+FetchContent_Declare(
+    glad
+    GIT_REPOSITORY https://github.com/Dav1dde/glad.git
+    GIT_TAG v2.0.8
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR cmake
+)
+
+set(GLM_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    glm
+    GIT_REPOSITORY https://github.com/g-truc/glm.git
+    GIT_TAG 1.0.1
+    GIT_SHALLOW TRUE
+)
+
+FetchContent_Declare(
+    entt
+    GIT_REPOSITORY https://github.com/skypjack/entt.git
+    GIT_TAG v3.14.0
+    GIT_SHALLOW TRUE
+)
+
+set(LUAU_BUILD_CLI OFF CACHE BOOL "" FORCE)
+set(LUAU_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LUAU_BUILD_WEB OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    luau
+    GIT_REPOSITORY https://github.com/luau-lang/luau.git
+    GIT_TAG 0.750
+    GIT_SHALLOW TRUE
+)
+
+set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
+set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
+set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
+set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
+set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+set(USE_SSE4_1 ON  CACHE BOOL "" FORCE)
+set(USE_SSE4_2 OFF CACHE BOOL "" FORCE)
+set(USE_AVX    OFF CACHE BOOL "" FORCE)
+set(USE_AVX2   OFF CACHE BOOL "" FORCE)
+set(USE_LZCNT  OFF CACHE BOOL "" FORCE)
+set(USE_TZCNT  OFF CACHE BOOL "" FORCE)
+set(USE_F16C   OFF CACHE BOOL "" FORCE)
+set(USE_FMADD  OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    JoltPhysics
+    GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+    GIT_TAG v5.3.0
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR Build
+)
+
+set(ozz_build_tests OFF CACHE BOOL "" FORCE)
+set(ozz_build_samples OFF CACHE BOOL "" FORCE)
+set(ozz_build_howtos OFF CACHE BOOL "" FORCE)
+set(ozz_build_tools OFF CACHE BOOL "" FORCE)
+set(ozz_build_fbx OFF CACHE BOOL "" FORCE)
+set(ozz_build_gltf OFF CACHE BOOL "" FORCE)
+set(ozz_build_data OFF CACHE BOOL "" FORCE)
+set(ozz_build_msvc_rt_dll ON CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    ozz_animation_dep
+    GIT_REPOSITORY https://github.com/guillaumeblanc/ozz-animation.git
+    GIT_TAG 0.17.0
+    GIT_SHALLOW TRUE
+)
+
+FetchContent_Declare(
+    cgltf
+    GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+    GIT_TAG v1.14
+    GIT_SHALLOW TRUE
+)
+FetchContent_Declare(
+    stb
+    GIT_REPOSITORY https://github.com/nothings/stb.git
+    GIT_TAG master
+    GIT_SHALLOW TRUE
+)
+
+set(MINIAUDIO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(MINIAUDIO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    miniaudio_dep
+    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+    GIT_TAG 0.11.22
+    GIT_SHALLOW TRUE
+)
+
+# Phase 5B: FreeType (static, zero external compression deps, overrides find_package(Freetype))
+set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
+set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    Freetype
+    GIT_REPOSITORY https://github.com/freetype/freetype.git
+    GIT_TAG VER-2-13-3
+    GIT_SHALLOW TRUE
+    OVERRIDE_FIND_PACKAGE
+)
+
+# Phase 5B: RmlUi 6.1 (Pure Core only — RMLUI_BACKEND NONE prevents any GLAD conflicts!)
+set(RMLUI_BACKEND "auto" CACHE STRING "" FORCE)
+set(RMLUI_SAMPLES OFF CACHE BOOL "" FORCE)
+set(RMLUI_TESTS OFF CACHE BOOL "" FORCE)
+set(RMLUI_LUA_BINDINGS OFF CACHE BOOL "" FORCE)
+set(RMLUI_SVG_PLUGIN OFF CACHE BOOL "" FORCE)
+set(RMLUI_LOTTIE_PLUGIN OFF CACHE BOOL "" FORCE)
+set(RMLUI_DEBUGGER OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    rmlui_dep
+    GIT_REPOSITORY https://github.com/mikke89/RmlUi.git
+    GIT_TAG 6.1
+    GIT_SHALLOW TRUE
+)
+
+FetchContent_Declare(
+    imgui
+    GIT_REPOSITORY https://github.com/ocornut/imgui.git
+    GIT_TAG docking
+    GIT_SHALLOW TRUE
+)
+
+set(IMGUIZMO_BUILD_EXAMPLE OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    imguizmo
+    GIT_REPOSITORY https://github.com/CedricGuillemet/ImGuizmo.git
+    GIT_TAG master
+    GIT_SHALLOW TRUE
+)
+
+# Make FreeType available FIRST and expose Freetype::Freetype alias before RmlUi configures
+FetchContent_MakeAvailable(Freetype)
+if(TARGET freetype AND NOT TARGET Freetype::Freetype)
+    add_library(Freetype::Freetype ALIAS freetype)
+endif()
+set(FREETYPE_FOUND TRUE CACHE BOOL "" FORCE)
+set(FREETYPE_LIBRARIES Freetype::Freetype CACHE STRING "" FORCE)
+set(FREETYPE_INCLUDE_DIRS "${freetype_SOURCE_DIR}/include" CACHE PATH "" FORCE)
+
+FetchContent_MakeAvailable(glfw glad glm entt luau JoltPhysics ozz_animation_dep cgltf stb miniaudio_dep rmlui_dep imgui)
+
+glad_add_library(glad STATIC REPRODUCIBLE API gl:core=3.3)
+
+add_library(imgui STATIC
+    ${imgui_SOURCE_DIR}/imgui.cpp
+    ${imgui_SOURCE_DIR}/imgui_draw.cpp
+    ${imgui_SOURCE_DIR}/imgui_tables.cpp
+    ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+    ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+    ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
+)
+target_include_directories(imgui PUBLIC
+    ${imgui_SOURCE_DIR}
+    ${imgui_SOURCE_DIR}/backends
+    ${imgui_SOURCE_DIR}/misc/cpp
+)
+target_link_libraries(imgui PUBLIC glfw glad OpenGL::GL)
+
+FetchContent_MakeAvailable(imguizmo)
+if(NOT TARGET imguizmo)
+    add_library(imguizmo STATIC ${imguizmo_SOURCE_DIR}/ImGuizmo.cpp)
+endif()
+target_include_directories(imguizmo PUBLIC ${imguizmo_SOURCE_DIR})
+target_link_libraries(imguizmo PUBLIC imgui)
+
+# ------------------------------------------------------------------------------
+# Runtime Library: lego_engine (ZERO Editor / ImGui dependencies)
+# ------------------------------------------------------------------------------
+add_library(lego_engine STATIC
+    engine/core/Log.hpp
+    engine/core/Log.cpp
+    engine/ecs/Components.hpp
+    engine/ecs/World.hpp
+    engine/ecs/World.cpp
+    engine/input/InputService.hpp
+    engine/input/InputService.cpp
+    engine/physics/PhysicsWorld.hpp
+    engine/physics/PhysicsWorld.cpp
+    engine/animation/AnimationSystem.hpp
+    engine/animation/AnimationSystem.cpp
+    engine/vfx/VfxTypes.hpp
+    engine/vfx/VfxSerializer.hpp
+    engine/vfx/VfxSerializer.cpp
+    engine/vfx/VfxSystem.hpp
+    engine/vfx/VfxSystem.cpp
+    engine/audio/AudioEngine.hpp
+    engine/audio/AudioEngine.cpp
+    engine/ui/UiSystem.hpp
+    engine/ui/UiSystem.cpp
+    engine/render/Framebuffer.hpp
+    engine/render/Framebuffer.cpp
+    engine/render/SceneRenderer.hpp
+    engine/render/SceneRenderer.cpp
+    engine/script/LuaEngine.hpp
+    engine/script/LuaEngine.cpp
+)
+target_include_directories(lego_engine
+    PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}
+    PRIVATE ${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR} ${miniaudio_dep_SOURCE_DIR}
+)
+target_link_libraries(lego_engine
+    PUBLIC
+        glfw
+        glad
+        OpenGL::GL
+        glm::glm
+        EnTT::EnTT
+        Luau.VM
+        Luau.Compiler
+    PRIVATE
+        Jolt
+        ozz_base
+        ozz_animation
+        ozz_animation_offline
+        RmlUi::Core
+        Freetype::Freetype
+        Threads::Threads
+)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(lego_engine PRIVATE dl m)
+elseif(APPLE)
+    target_link_libraries(lego_engine PRIVATE "-framework CoreAudio" "-framework AudioToolbox" "-framework CoreFoundation")
+endif()
+
+target_compile_definitions(lego_engine PUBLIC GLFW_INCLUDE_NONE RMLUI_STATIC_LIB)
+
+if(WIN32)
+    target_compile_definitions(lego_engine PUBLIC NOMINMAX _CRT_SECURE_NO_WARNINGS)
+endif()
+if(MSVC)
+    target_compile_options(lego_engine PRIVATE /W3 /utf-8)
+else()
+    target_compile_options(lego_engine PRIVATE -Wall -Wextra -Wno-unused-parameter)
+endif()
+
+# ------------------------------------------------------------------------------
+# Editor Executable: lego_studio
+# ------------------------------------------------------------------------------
+add_executable(lego_studio
+    editor/EditorCamera.hpp
+    editor/EditorCamera.cpp
+    editor/StudioApp.hpp
+    editor/StudioApp.cpp
+    editor/main.cpp
+)
+target_link_libraries(lego_studio PRIVATE lego_engine imgui imguizmo)
+if(MSVC)
+    target_compile_options(lego_studio PRIVATE /W3 /utf-8)
+endif()
+
+# ------------------------------------------------------------------------------
+# Standalone Player Stub: lego_player (Zero ImGui / Zero Editor Bloat)
+# ------------------------------------------------------------------------------
+add_executable(lego_player player/main.cpp)
+target_link_libraries(lego_player PRIVATE lego_engine)
+if(MSVC)
+    target_compile_options(lego_player PRIVATE /W3 /utf-8)
+endif()

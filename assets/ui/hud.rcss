@@ -1,0 +1,245 @@
+body {
+    font-family: "Segoe UI", "DejaVu Sans", sans-serif;
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    pointer-events: none;
+    color: #f4f7ff;
+}
+
+#hud-root {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.hidden {
+    display: none;
+}
+
+/* Top-Left Hero Status Card */
+#hero-card {
+    position: absolute;
+    top: 22dp;
+    left: 22dp;
+    width: 280dp;
+    padding: 12dp 16dp;
+    background-color: rgba(14, 18, 30, 205);
+    border-left: 4dp #38d9ff;
+    border-top: 1dp rgba(140, 220, 255, 80);
+    border-right: 1dp rgba(140, 220, 255, 50);
+    border-bottom: 1dp rgba(140, 220, 255, 50);
+    border-radius: 6dp;
+}
+
+.card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8dp;
+}
+
+.hero-name {
+    font-size: 15dp;
+    font-weight: bold;
+    color: #ffffff;
+}
+
+#status-badge {
+    font-size: 11dp;
+    font-weight: bold;
+    color: #101522;
+    background-color: #ffd15c;
+    padding: 2dp 7dp;
+    border-radius: 3dp;
+}
+
+.bar-track {
+    width: 100%;
+    height: 12dp;
+    background-color: rgba(255, 255, 255, 28);
+    border-radius: 3dp;
+    overflow: hidden;
+}
+
+.energy-track {
+    height: 6dp;
+    margin-top: 6dp;
+}
+
+.bar-fill {
+    height: 100%;
+    transition: width 0.16s quadratic-out;
+}
+
+.hp-color {
+    width: 100%;
+    background-color: #3be68c;
+}
+
+.hp-low {
+    background-color: #ff4757;
+}
+
+.energy-color {
+    width: 85%;
+    background-color: #38c9ff;
+}
+
+.bar-meta {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 5dp;
+    font-size: 11dp;
+    color: #c9d8f2;
+}
+
+/* Top-Right Menu Button */
+#top-right {
+    position: absolute;
+    top: 22dp;
+    right: 22dp;
+    pointer-events: auto;
+}
+
+.hud-btn {
+    display: block;
+    padding: 9dp 18dp;
+    font-size: 13dp;
+    font-weight: bold;
+    color: #ffffff;
+    background-color: rgba(18, 24, 40, 220);
+    border: 1.5dp #45d0ff;
+    border-radius: 5dp;
+    cursor: pointer;
+    transition: background-color 0.12s;
+}
+
+.hud-btn:hover, .hud-btn.hovered {
+    background-color: rgba(48, 165, 230, 230);
+    border-color: #ffffff;
+}
+
+/* Bottom-Center Skill Slots */
+#skill-bar {
+    position: absolute;
+    bottom: 24dp;
+    left: 50%;
+    width: 282dp;
+    margin-left: -141dp;
+    display: flex;
+    justify-content: space-between;
+    pointer-events: auto;
+}
+
+.skill-slot {
+    width: 84dp;
+    height: 78dp;
+    background-color: rgba(15, 19, 32, 220);
+    border: 2dp #48c9ff;
+    border-radius: 8dp;
+    text-align: center;
+    padding-top: 6dp;
+    box-sizing: border-box;
+    cursor: pointer;
+    transition: transform 0.1s, border-color 0.12s, background-color 0.12s;
+}
+
+.skill-slot:hover, .skill-slot.hovered {
+    border-color: #ffe066;
+    background-color: rgba(34, 52, 86, 235);
+    transform: translateY(-4dp);
+}
+
+.skill-slot.on-cooldown {
+    border-color: rgba(130, 140, 165, 140);
+    background-color: rgba(16, 18, 26, 200);
+}
+
+.skill-key {
+    font-size: 11dp;
+    font-weight: bold;
+    color: #ffd15c;
+}
+
+.skill-label {
+    font-size: 13dp;
+    font-weight: bold;
+    color: #ffffff;
+    margin-top: 4dp;
+}
+
+.skill-cd {
+    font-size: 11dp;
+    font-weight: bold;
+    color: #5cf2a4;
+    margin-top: 7dp;
+}
+
+.on-cooldown .skill-cd {
+    color: #ff8c66;
+}
+
+/* Center Tactical Menu Modal */
+#menu-panel {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 300dp;
+    margin-left: -150dp;
+    margin-top: -120dp;
+    padding: 20dp;
+    background-color: rgba(12, 16, 28, 240);
+    border: 2dp #48c9ff;
+    border-radius: 10dp;
+    pointer-events: auto;
+    text-align: center;
+}
+
+.menu-title {
+    font-size: 18dp;
+    font-weight: bold;
+    color: #ffd15c;
+    margin-bottom: 4dp;
+}
+
+.menu-subtitle {
+    font-size: 11dp;
+    color: #a9b8d4;
+    margin-bottom: 14dp;
+}
+
+.menu-action {
+    display: block;
+    width: 100%;
+    padding: 10dp;
+    margin-bottom: 8dp;
+    font-size: 13dp;
+    font-weight: bold;
+    color: #ffffff;
+    background-color: rgba(36, 52, 84, 230);
+    border: 1dp #52c8ff;
+    border-radius: 5dp;
+    cursor: pointer;
+}
+
+.menu-action:hover {
+    background-color: rgba(54, 150, 225, 240);
+}
+
+.menu-close {
+    background-color: rgba(165, 42, 62, 230);
+    border-color: #ff7a8a;
+    margin-bottom: 0;
+}
+
+.menu-close:hover {
+    background-color: rgba(215, 58, 82, 245);
+}

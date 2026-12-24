@@ -1,0 +1,78 @@
+#pragma once
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <entt/entt.hpp>
+#include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
+
+#include "engine/ecs/Components.hpp"
+
+namespace lego {
+
+class World {
+public:
+    World();
+
+    void ResetEmpty();
+    void PopulateDefaultScene();
+
+    entt::registry& Registry() { return m_registry; }
+    const entt::registry& Registry() const { return m_registry; }
+
+    entt::entity GetDataModel() const { return m_dataModel; }
+    entt::entity GetWorkspace() const { return m_workspace; }
+    entt::entity GetLighting() const { return m_lighting; }
+    entt::entity GetSoundService() const { return m_soundService; }
+    entt::entity GetStarterGui() const { return m_starterGui; }
+
+    const LightingComponent& GetLightingSettings() const;
+    const SoundServiceComponent& GetSoundServiceSettings() const;
+
+    bool IsValid(entt::entity entity) const {
+        return entity != entt::null && m_registry.valid(entity);
+    }
+
+    bool IsProtectedService(entt::entity entity) const {
+        return entity == m_dataModel    || entity == m_workspace ||
+               entity == m_lighting     || entity == m_soundService ||
+               entity == m_starterGui;
+    }
+
+    entt::entity CreateInstance(ClassType type, const std::string& name, entt::entity parent = entt::null);
+    entt::entity CreateInstanceByClassName(std::string_view className, entt::entity parent = entt::null);
+
+    void DestroyEntity(entt::entity entity);
+    entt::entity CloneEntity(entt::entity source, entt::entity newParent = entt::null);
+
+    bool SetParent(entt::entity child, entt::entity newParent, bool keepWorldTransform = false);
+    bool IsDescendantOf(entt::entity entity, entt::entity potentialAncestor) const;
+
+    entt::entity FindFirstChild(entt::entity parent, std::string_view name, bool recursive = false) const;
+    std::vector<entt::entity> GetChildren(entt::entity parent) const;
+
+    void MarkTransformDirty(entt::entity entity);
+    void UpdateTransforms();
+
+    glm::mat4 GetWorldMatrix(entt::entity entity);
+    void SetWorldTransform(entt::entity entity, const glm::vec3& worldPos, const glm::quat& worldRot);
+
+    void CloneTo(World& dst) const;
+
+private:
+    void UnlinkFromParent(entt::entity child);
+    void AppendChild(entt::entity parent, entt::entity child);
+    void DestroyRecursive(entt::entity entity);
+    void UpdateSubtreeTransforms(entt::entity entity, const glm::mat4& parentWorld, bool parentDirty);
+
+    entt::registry m_registry;
+    entt::entity m_dataModel    = entt::null;
+    entt::entity m_workspace    = entt::null;
+    entt::entity m_lighting     = entt::null;
+    entt::entity m_soundService = entt::null;
+    entt::entity m_starterGui   = entt::null;
+};
+
+} // namespace lego
