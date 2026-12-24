@@ -29,6 +29,7 @@ constexpr const char* kMtInstance         = "Lego.Instance";
 constexpr const char* kMtRunService       = "Lego.RunService";
 constexpr const char* kMtVfxService       = "Lego.VfxService";
 constexpr const char* kMtUserInputService = "Lego.UserInputService";
+constexpr const char* kMtSettings         = "Lego.Settings";
 constexpr const char* kMtSignal           = "Lego.Signal";
 constexpr const char* kMtConnection       = "Lego.Connection";
 constexpr const char* kEngineRegKey       = "__LEGO_ENGINE_PTR";
@@ -517,6 +518,59 @@ int UIS_NewIndex(lua_State* L) {
         return 0;
     }
     luaL_error(L, "'%s' is not a writable property of UserInputService", key);
+    return 0;
+}
+
+// Phase 5C: Settings (graphics quality; the running app applies changes on the next frame)
+GraphicsSettings& CheckGraphics(lua_State* L) {
+    LuaEngine* eng = GetEngine(L);
+    if (!eng || !eng->GetGraphics()) luaL_error(L, "Settings is not available here");
+    return *eng->GetGraphics();
+}
+
+// Works as both Settings.SetQuality("Low") and Settings:SetQuality("Low")
+int Settings_SetQuality(lua_State* L) {
+    const char* name = luaL_checkstring(L, lua_isuserdata(L, 1) ? 2 : 1);
+    GraphicsQuality quality;
+    if (!ParseGraphicsQuality(name, quality)) {
+        luaL_error(L, "Unknown quality '%s' (use Potato, Low, Medium or High)", name);
+    }
+    CheckGraphics(L).SetQuality(quality);
+    return 0;
+}
+
+int Settings_Index(lua_State* L) {
+    const char* key = luaL_checkstring(L, 2);
+    if (std::strcmp(key, "SetQuality") == 0) { lua_pushcfunction(L, Settings_SetQuality, "Settings.SetQuality"); return 1; }
+    const GraphicsSettings& g = CheckGraphics(L);
+    if (std::strcmp(key, "Quality") == 0)         { lua_pushstring(L, GraphicsQualityToString(g.quality)); return 1; }
+    if (std::strcmp(key, "RenderScale") == 0)     { lua_pushnumber(L, g.renderScale); return 1; }
+    if (std::strcmp(key, "ShadowsEnabled") == 0)  { lua_pushboolean(L, g.shadowsEnabled ? 1 : 0); return 1; }
+    if (std::strcmp(key, "BloomEnabled") == 0)    { lua_pushboolean(L, g.bloomEnabled ? 1 : 0); return 1; }
+    if (std::strcmp(key, "OutlinesEnabled") == 0) { lua_pushboolean(L, g.outlinesEnabled ? 1 : 0); return 1; }
+    if (std::strcmp(key, "MaxParticles") == 0)    { lua_pushinteger(L, g.maxParticles); return 1; }
+    if (std::strcmp(key, "VSync") == 0)           { lua_pushboolean(L, g.vsync ? 1 : 0); return 1; }
+    if (std::strcmp(key, "Fullscreen") == 0)      { lua_pushboolean(L, g.fullscreen ? 1 : 0); return 1; }
+    luaL_error(L, "'%s' is not a member of Settings", key);
+    return 0;
+}
+
+int Settings_NewIndex(lua_State* L) {
+    const char* key = luaL_checkstring(L, 2);
+    GraphicsSettings& g = CheckGraphics(L);
+    auto checkBool = [L]() { luaL_checktype(L, 3, LUA_TBOOLEAN); return lua_toboolean(L, 3) != 0; };
+    if (std::strcmp(key, "RenderScale") == 0)          g.renderScale = static_cast<float>(luaL_checknumber(L, 3));
+    else if (std::strcmp(key, "ShadowsEnabled") == 0)  g.shadowsEnabled = checkBool();
+    else if (std::strcmp(key, "BloomEnabled") == 0)    g.bloomEnabled = checkBool();
+    else if (std::strcmp(key, "OutlinesEnabled") == 0) g.outlinesEnabled = checkBool();
+    else if (std::strcmp(key, "MaxParticles") == 0) {
+        g.maxParticles = static_cast<int>(std::clamp(luaL_checknumber(L, 3), 0.0, static_cast<double>(GraphicsSettings::kMaxParticleLimit)));
+    }
+    else if (std::strcmp(key, "VSync") == 0)           g.vsync = checkBool();
+    else if (std::strcmp(key, "Fullscreen") == 0)      g.fullscreen = checkBool();
+    else if (std::strcmp(key, "Quality") == 0)         luaL_error(L, "Use Settings.SetQuality(\"...\") to change Quality");
+    else luaL_error(L, "'%s' is not a member of Settings", key);
+    g.Clamp();
     return 0;
 }
 
@@ -1276,6 +1330,11 @@ void LuaEngine::RegisterBindings() {
     SetFieldFn(m_L, -1, "__newindex", UIS_NewIndex);
     lua_pop(m_L, 1);
 
+    luaL_newmetatable(m_L, kMtSettings);
+    SetFieldFn(m_L, -1, "__index",    Settings_Index);
+    SetFieldFn(m_L, -1, "__newindex", Settings_NewIndex);
+    lua_pop(m_L, 1);
+
     luaL_newmetatable(m_L, kMtInstance);
     SetFieldFn(m_L, -1, "__index",    Instance_Index);
     SetFieldFn(m_L, -1, "__newindex", Instance_NewIndex);
@@ -1296,6 +1355,11 @@ void LuaEngine::RegisterBindings() {
     PushRunService(m_L);                           lua_setglobal(m_L, "RunService");
     PushVfxService(m_L);                           lua_setglobal(m_L, "VfxService");
     PushUserInputService(m_L);                     lua_setglobal(m_L, "UserInputService");
+
+    lua_newuserdata(m_L, 1);
+    luaL_getmetatable(m_L, kMtSettings);
+    lua_setmetatable(m_L, -2);
+    lua_setglobal(m_L, "Settings");
 }
 
 void LuaEngine::RunScriptEntity(entt::entity scriptEntity) {
@@ -1340,11 +1404,13 @@ void LuaEngine::RunScriptsRecursive(entt::entity entity) {
 
 bool LuaEngine::Start(
     World& world, PhysicsWorld* physics, AnimationManager* anim,
-    VfxManager* vfx, AudioEngine* audio, UiSystem* ui, InputService* input, GLFWwindow* window
+    VfxManager* vfx, AudioEngine* audio, UiSystem* ui, InputService* input, GLFWwindow* window,
+    GraphicsSettings* graphics
 ) {
     Stop();
     m_world = &world; m_physics = physics; m_anim = anim;
     m_vfx = vfx; m_audio = audio; m_ui = ui; m_input = input; m_window = window;
+    m_graphics = graphics;
     m_startTime = std::chrono::steady_clock::now();
 
     m_L = luaL_newstate();
@@ -1510,7 +1576,7 @@ void LuaEngine::Stop() {
     }
     m_world = nullptr; m_physics = nullptr; m_anim = nullptr;
     m_vfx = nullptr; m_audio = nullptr; m_ui = nullptr;
-    m_input = nullptr; m_window = nullptr;
+    m_input = nullptr; m_window = nullptr; m_graphics = nullptr;
     m_nextConnId = 1;
 }
 

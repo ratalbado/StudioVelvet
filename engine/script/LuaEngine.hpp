@@ -11,6 +11,7 @@
 
 #include "engine/animation/AnimationSystem.hpp"
 #include "engine/audio/AudioEngine.hpp"
+#include "engine/core/GraphicsSettings.hpp"
 #include "engine/ecs/World.hpp"
 #include "engine/input/InputService.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
@@ -45,7 +46,8 @@ public:
         AudioEngine* audio = nullptr,
         UiSystem* ui = nullptr,
         InputService* input = nullptr,
-        GLFWwindow* window = nullptr
+        GLFWwindow* window = nullptr,
+        GraphicsSettings* graphics = nullptr // Written by the Luau `Settings` API; the host applies it
     );
     void Step(float dt);
     void DispatchTouchEvents(const std::vector<TouchEvent>& events);
@@ -64,6 +66,7 @@ public:
     UiSystem* GetUi() const { return m_ui; }
     InputService* GetInput() const { return m_input; }
     GLFWwindow* GetWindow() const { return m_window; }
+    GraphicsSettings* GetGraphics() const { return m_graphics; }
 
     struct SignalConnection {
         int          id        = 0;
@@ -95,6 +98,7 @@ private:
     UiSystem* m_ui = nullptr;
     InputService* m_input = nullptr;
     GLFWwindow* m_window = nullptr;
+    GraphicsSettings* m_graphics = nullptr;
 
     int m_nextConnId = 1;
     std::vector<SignalConnection> m_connections;

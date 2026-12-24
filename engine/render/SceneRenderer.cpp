@@ -715,7 +715,9 @@ void SceneRenderer::Render(
 ) {
     world.UpdateTransforms();
 
-    const LightingComponent& lighting = world.GetLightingSettings();
+    LightingComponent lighting = world.GetLightingSettings();
+    lighting.shadowsEnabled = lighting.shadowsEnabled && m_graphics.shadowsEnabled;
+    lighting.outlineEnabled = lighting.outlineEnabled && m_graphics.outlinesEnabled;
     const glm::mat4 viewProj = projection * view;
     const glm::mat4 lightSpace = ComputeLightSpaceMatrix(lighting, cameraPos);
 

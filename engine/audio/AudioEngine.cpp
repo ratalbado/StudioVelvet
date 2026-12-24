@@ -238,10 +238,10 @@ struct AudioEngine::Impl {
 AudioEngine::AudioEngine() : m_impl(std::make_unique<Impl>()) {}
 AudioEngine::~AudioEngine() { Shutdown(); }
 
-bool AudioEngine::Init() {
+bool AudioEngine::Init(bool createStarterFiles) {
     if (m_impl->initialized) return true;
 
-    EnsureStarterAudioFiles();
+    if (createStarterFiles) EnsureStarterAudioFiles();
 
     ma_result res = ma_engine_init(nullptr, &m_impl->engine);
     if (res != MA_SUCCESS) {

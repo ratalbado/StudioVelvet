@@ -28,6 +28,10 @@ public:
     void Shutdown();
     void ReloadShaders();
 
+    // Caps live particles across every VfxSystem (ribbon trails are one mesh each and not counted).
+    // Particles over a lowered cap simply expire.
+    void SetMaxParticles(int maxParticles);
+
     // Steps all VfxSystem entities in `world` (SoA simulation, 3D Curl Noise,
     // Jolt particle collisions, Sub-Emitters, Bone attachment, autoDestroy cleanup).
     void Update(World& world, float dt, const PhysicsWorld* physics = nullptr, AnimationManager* anim = nullptr);

@@ -1,5 +1,6 @@
 #include "engine/vfx/VfxSerializer.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
@@ -7,6 +8,7 @@
 #include <map>
 #include <sstream>
 
+#include "engine/core/Json.hpp"
 #include "engine/core/Log.hpp"
 
 namespace lego {
@@ -158,7 +160,11 @@ std::string SerializeVfxSystemToJson(const VfxSystemComponent& sys) {
 bool DeserializeVfxSystemFromJson(const std::string& jsonText, VfxSystemComponent& outSys) {
     JVal root;
     JsonParser parser(jsonText);
-    if (!parser.Parse(root) || root.kind != JVal::Kind::Object) return false;
+    return parser.Parse(root) && DeserializeVfxSystem(root, outSys);
+}
+
+bool DeserializeVfxSystem(const JsonValue& root, VfxSystemComponent& outSys) {
+    if (root.kind != JVal::Kind::Object) return false;
 
     VfxSystemComponent sys;
     if (auto* v = root.Get("attachBone"))  sys.attachBone  = v->AsStr("");

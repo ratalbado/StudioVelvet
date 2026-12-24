@@ -131,6 +131,7 @@ bool StudioApp::Init() {
     });
 
     m_editWorld.PopulateDefaultScene();
+    MarkSceneSaved();
     m_anim.Update(m_editWorld, 0.0f);
 
     m_camera.position = glm::vec3(5.8f, 4.4f, 8.2f);
@@ -153,6 +154,7 @@ void StudioApp::EnterPlayMode() {
 
     m_editWorld.CloneTo(m_playWorld);
     m_isPlaying = true;
+    m_playGraphics = GraphicsSettings{};
 
     m_selected = m_playWorld.FindFirstChild(m_playWorld.GetStarterGui(), "MainHud");
     m_activeScript = m_playWorld.FindFirstChild(m_playWorld.GetWorkspace(), "HudCombatScript");
@@ -166,7 +168,7 @@ void StudioApp::EnterPlayMode() {
 
     m_physics.Start(m_playWorld);
     m_audio.StartPlayOnStartSounds(m_playWorld);
-    m_lua.Start(m_playWorld, &m_physics, &m_anim, &m_vfx, &m_audio, &m_ui, &m_input, m_window);
+    m_lua.Start(m_playWorld, &m_physics, &m_anim, &m_vfx, &m_audio, &m_ui, &m_input, m_window, &m_playGraphics);
 }
 
 void StudioApp::ExitPlayMode() {
@@ -273,16 +275,16 @@ void StudioApp::DrawMainMenuAndToolbar() {
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("File")) {
             if (ImGui::MenuItem("Reset Default Scene", nullptr, false, !m_isPlaying)) {
-                m_ui.UnloadAll();
-                m_audio.StopWorld(&m_editWorld);
-                m_vfx.ClearWorldRuntime(&m_editWorld);
-                m_anim.ClearWorldRuntime(&m_editWorld);
+                ClearEditRuntime();
                 m_editWorld.PopulateDefaultScene();
+                m_scenePath.clear(); // So Ctrl+S cannot overwrite the scene that was open
+                MarkSceneSaved();
                 m_anim.Update(m_editWorld, 0.0f);
                 m_selected = m_editWorld.FindFirstChild(m_editWorld.GetStarterGui(), "MainHud");
                 m_activeScript = m_editWorld.FindFirstChild(m_editWorld.GetWorkspace(), "HudCombatScript");
                 Logger::Info("Default scene reset.");
             }
+            DrawFileMenuSceneItems();
             ImGui::Separator();
             if (ImGui::MenuItem("Exit")) glfwSetWindowShouldClose(m_window, GLFW_TRUE);
             ImGui::EndMenu();
@@ -370,7 +372,20 @@ void StudioApp::DrawMainMenuAndToolbar() {
     ImGui::PopStyleVar();
 }
 
+// Settings changed by game scripts are previewed during Play Mode and undone on Stop.
+void StudioApp::ApplyGraphicsSettings() {
+    const GraphicsSettings settings = m_isPlaying ? m_playGraphics : GraphicsSettings{};
+    m_renderer.SetGraphicsSettings(settings);
+    m_vfx.SetMaxParticles(settings.maxParticles);
+    if (settings.vsync != m_appliedGraphics.vsync) glfwSwapInterval(settings.vsync ? 1 : 0);
+    if (settings.fullscreen && !m_appliedGraphics.fullscreen) {
+        Logger::Info("Settings.Fullscreen only takes effect in the exported game.");
+    }
+    m_appliedGraphics = settings;
+}
+
 void StudioApp::DrawViewportPanel(float dt) {
+    ApplyGraphicsSettings();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
     if (ImGui::Begin("3D Viewport")) {
         m_viewportHovered = ImGui::IsWindowHovered();
@@ -381,7 +396,7 @@ void StudioApp::DrawViewportPanel(float dt) {
 
         m_lastViewportMin  = contentPos;
         m_lastViewportSize = ImVec2(static_cast<float>(vpW), static_cast<float>(vpH));
-        m_viewportFbo.Resize(vpW, vpH);
+        m_viewportFbo.Resize(vpW, vpH, m_appliedGraphics.renderScale);
 
         ImGuiIO& io = ImGui::GetIO();
         bool lockedCursor = m_isPlaying && (m_input.GetMouseBehavior() == MouseBehavior::LockCenter);
@@ -434,7 +449,7 @@ void StudioApp::DrawViewportPanel(float dt) {
         m_viewportFbo.Clear(m_renderer.GetSkyColor(world));
         m_renderer.Render(world, view, proj, m_camera.position, m_isPlaying ? entt::null : m_selected, true, nowSec);
         m_viewportFbo.CopyDepthForSoftParticles();
-        m_vfx.Render(world, view, proj, m_camera.position, m_viewportFbo.GetDepthCopyTexture(), vpW, vpH, nowSec, &m_anim);
+        m_vfx.Render(world, view, proj, m_camera.position, m_viewportFbo.GetDepthCopyTexture(), m_viewportFbo.Width(), m_viewportFbo.Height(), nowSec, &m_anim);
         if (m_showColliders) {
             m_physics.GatherDebugBoxes(world, m_debugBoxes);
             m_renderer.RenderDebugColliders(m_debugBoxes, view, proj);
@@ -443,7 +458,7 @@ void StudioApp::DrawViewportPanel(float dt) {
 
         // 2. Dual-Kawase HDR Bloom + Tone-Mapping -> Display Texture (RGBA8)
         const auto& lc = world.GetLightingSettings();
-        m_viewportFbo.ResolvePostProcess(lc.bloomEnabled, lc.bloomThreshold, lc.bloomIntensity, false);
+        m_viewportFbo.ResolvePostProcess(lc.bloomEnabled && m_appliedGraphics.bloomEnabled, lc.bloomThreshold, lc.bloomIntensity, false);
 
         // 3. RmlUi Game HUD Overlay (AFTER Bloom/Tonemapping, BEFORE Dear ImGui!)
         m_ui.Update(world, vpW, vpH);
@@ -948,6 +963,9 @@ void StudioApp::Run() {
         if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_R)) {
             m_ui.ReloadAll(ActiveWorld());
         }
+        if (io.KeyCtrl && !m_isFlying && !m_isPlaying && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+            SaveScene();
+        }
         if (!io.WantTextInput && !m_isFlying && !m_isPlaying && ImGui::IsKeyPressed(ImGuiKey_Delete)) {
             DeleteSelected();
         }
@@ -962,6 +980,7 @@ void StudioApp::Run() {
         DrawPropertiesPanel();
         DrawScriptEditorPanel();
         DrawOutputConsolePanel();
+        DrawSceneModals();
 
         int fbW = 0, fbH = 0;
         glfwGetFramebufferSize(m_window, &fbW, &fbH);

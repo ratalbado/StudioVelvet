@@ -12,6 +12,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "engine/animation/AnimationSystem.hpp"
+#include "engine/core/GraphicsSettings.hpp"
 #include "engine/core/Log.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 #include "engine/vfx/VfxSerializer.hpp"
@@ -768,6 +769,8 @@ struct VfxManager::Impl {
     std::vector<RibbonGpuVertex> scratchRibbonVerts;
     std::vector<PendingSubSpawn> scratchSubSpawns;
     float globalTime = 0.0f;
+    int maxLiveParticles = GraphicsSettings::kMaxParticleLimit;
+    int liveParticles = 0; // Recounted every Update, then bumped by each spawn
 
     bool InitGpu() {
         instancedProg = CompileVfxShader(kVfxInstancedVertSrc, kVfxAnimeFragSrc, "VfxInstanced");
@@ -922,7 +925,8 @@ struct VfxManager::Impl {
         AnimationManager* anim
     ) {
         rt.Reserve(cfg.maxParticles);
-        if (rt.activeCount >= rt.capacity) return;
+        if (rt.activeCount >= rt.capacity || liveParticles >= maxLiveParticles) return;
+        ++liveParticles;
 
         glm::vec3 spawnPos(0.0f);
         glm::vec3 shapeNormal = cfg.baseDirection;
@@ -1089,6 +1093,8 @@ void VfxManager::ReloadShaders() {
     m_impl->customProgs.clear();
 }
 
+void VfxManager::SetMaxParticles(int maxParticles) { m_impl->maxLiveParticles = std::max(0, maxParticles); }
+
 void VfxManager::ClearWorldRuntime(const World* world) {
     for (auto it = m_impl->runtimes.begin(); it != m_impl->runtimes.end(); ) {
         if (it->first.world == world) it = m_impl->runtimes.erase(it);
@@ -1186,6 +1192,11 @@ int VfxManager::GetTotalActiveParticles(const World& world, entt::entity e) cons
 void VfxManager::Update(World& world, float dt, const PhysicsWorld* physics, AnimationManager* anim) {
     dt = std::clamp(dt, 0.0f, 0.05f);
     m_impl->globalTime += dt;
+    m_impl->liveParticles = 0;
+    for (const auto& [key, rt] : m_impl->runtimes) {
+        if (key.world != &world) continue;
+        for (const auto& er : rt.emitters) m_impl->liveParticles += er.activeCount; // Not ribbon points
+    }
 
     std::vector<entt::entity> toDestroy;
     auto view = world.Registry().view<VfxSystemComponent>();

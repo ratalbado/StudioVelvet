@@ -28,7 +28,7 @@ public:
 
     // Initializes RmlUi 6.x with our custom GLAD OpenGL 3.3 RenderInterface & SystemInterface
     // and generates starter Genshin/ZZZ-style assets/ui/hud.rml + hud.rcss if missing.
-    bool Init();
+    bool Init(bool createStarterFiles = true); // Exported games pass false
     void Shutdown();
     bool IsInitialized() const;
 

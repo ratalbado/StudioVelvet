@@ -15,8 +15,13 @@ public:
     Framebuffer(const Framebuffer&) = delete;
     Framebuffer& operator=(const Framebuffer&) = delete;
 
-    void Create(int width, int height);
-    void Resize(int width, int height);
+    // The player draws straight to the window and never click-picks, so it skips the
+    // entity-ID and display textures. Call before Create.
+    void SetGameOnly(bool gameOnly) { m_gameOnly = gameOnly; }
+
+    // `renderScale` shrinks only the 3D scene; the display target stays at width x height.
+    void Create(int width, int height, float renderScale = 1.0f);
+    void Resize(int width, int height, float renderScale = 1.0f);
     void Destroy();
 
     void Bind() const;
@@ -40,6 +45,7 @@ public:
     GLuint GetColorTexture() const { return m_displayTex; }
     GLuint GetHdrTexture() const { return m_hdrColorTex; }
     GLuint GetDepthCopyTexture() const { return m_depthCopyTex; }
+    // Size of the 3D scene (after renderScale)
     int Width() const { return m_width; }
     int Height() const { return m_height; }
 
@@ -47,6 +53,7 @@ private:
     static constexpr int kBloomLevels = 3;
 
     void AllocateAttachments();
+    void AllocateBloomTargets();
     void EnsurePostShaders();
     void DestroyPostShaders();
 
@@ -74,6 +81,9 @@ private:
 
     int m_width = 0;
     int m_height = 0;
+    int m_displayW = 0;
+    int m_displayH = 0;
+    bool m_gameOnly = false;
 };
 
 } // namespace lego

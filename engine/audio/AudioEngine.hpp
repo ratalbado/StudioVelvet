@@ -21,7 +21,7 @@ public:
 
     // Initializes miniaudio ma_engine + Master/BGM/SFX/Voice mixer groups
     // and generates lightweight starter .wav files in assets/audio/ if missing.
-    bool Init();
+    bool Init(bool createStarterFiles = true); // Exported games pass false
     void Shutdown();
     bool IsInitialized() const;
 

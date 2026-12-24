@@ -5,3 +5,4 @@ build/
 *.pdb
 *.lib
 imgui.ini
+exports/

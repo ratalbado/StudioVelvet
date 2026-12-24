@@ -717,11 +717,16 @@ struct UiSystem::Impl {
     std::unordered_map<entt::entity, LoadedScreenGui> docs;
     std::vector<UiCallbackEvent> pendingEvents;
 
+    // RmlUi frees a closed document on its next Context::Update and calls its listeners one last
+    // time while doing so. Listeners of closed documents wait here until that has happened.
+    std::vector<std::unique_ptr<DomEventBridge>> retiredListeners;
+
     bool prevLeftDown  = false;
     bool prevRightDown = false;
     int  vpW = 960, vpH = 540;
 
     void UnloadDoc(LoadedScreenGui& entry) {
+        for (auto& listener : entry.listeners) retiredListeners.push_back(std::move(listener));
         entry.listeners.clear();
         entry.clickRegistered.clear();
         entry.hoverRegistered.clear();
@@ -773,10 +778,10 @@ struct UiSystem::Impl {
 UiSystem::UiSystem() : m_impl(std::make_unique<Impl>()) {}
 UiSystem::~UiSystem() { Shutdown(); }
 
-bool UiSystem::Init() {
+bool UiSystem::Init(bool createStarterFiles) {
     if (m_impl->initialized) return true;
 
-    EnsureStarterHudFiles();
+    if (createStarterFiles) EnsureStarterHudFiles();
 
     if (!m_impl->renderInterface.Init()) return false;
 
@@ -809,6 +814,7 @@ void UiSystem::Shutdown() {
         m_impl->context = nullptr;
     }
     Rml::Shutdown();
+    m_impl->retiredListeners.clear();
     m_impl->renderInterface.Shutdown();
     m_impl->initialized = false;
 }
@@ -889,6 +895,7 @@ void UiSystem::Update(World& world, int viewportW, int viewportH) {
     }
 
     m_impl->context->Update();
+    m_impl->retiredListeners.clear();
 }
 
 void UiSystem::Render(int viewportW, int viewportH) {

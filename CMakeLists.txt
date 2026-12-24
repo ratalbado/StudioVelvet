@@ -7,6 +7,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 
+# Link the C++ runtime statically in every library, so an exported game is one .exe that
+# runs on PCs without the Visual C++ Redistributable.
+set(CMAKE_POLICY_DEFAULT_CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+set(USE_MSVC_RUNTIME_LIBRARY_DLL OFF CACHE BOOL "" FORCE) # GLFW
+set(LUAU_STATIC_CRT ON CACHE BOOL "" FORCE)
+
 include(FetchContent)
 find_package(OpenGL REQUIRED)
 find_package(Threads REQUIRED)
@@ -64,7 +71,7 @@ set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
 set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
 set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
 set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
-set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY ON CACHE BOOL "" FORCE)
 set(OVERRIDE_CXX_FLAGS OFF CACHE BOOL "" FORCE)
 set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
@@ -93,7 +100,7 @@ set(ozz_build_tools OFF CACHE BOOL "" FORCE)
 set(ozz_build_fbx OFF CACHE BOOL "" FORCE)
 set(ozz_build_gltf OFF CACHE BOOL "" FORCE)
 set(ozz_build_data OFF CACHE BOOL "" FORCE)
-set(ozz_build_msvc_rt_dll ON CACHE BOOL "" FORCE)
+set(ozz_build_msvc_rt_dll OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
     ozz_animation_dep
     GIT_REPOSITORY https://github.com/guillaumeblanc/ozz-animation.git
@@ -204,14 +211,21 @@ target_include_directories(imguizmo PUBLIC ${imguizmo_SOURCE_DIR})
 target_link_libraries(imguizmo PUBLIC imgui)
 
 # ------------------------------------------------------------------------------
-# Runtime Library: lego_engine (ZERO Editor / ImGui dependencies)
+# Runtime Library: LegoEngineCore (ZERO Editor / ImGui dependencies)
 # ------------------------------------------------------------------------------
-add_library(lego_engine STATIC
+add_library(LegoEngineCore STATIC
+    engine/core/GraphicsSettings.hpp
+    engine/core/GraphicsSettings.cpp
+    engine/core/Json.hpp
     engine/core/Log.hpp
     engine/core/Log.cpp
+    engine/core/Paths.hpp
+    engine/core/Paths.cpp
     engine/ecs/Components.hpp
     engine/ecs/World.hpp
     engine/ecs/World.cpp
+    engine/game/GameManifest.hpp
+    engine/game/GameManifest.cpp
     engine/input/InputService.hpp
     engine/input/InputService.cpp
     engine/physics/PhysicsWorld.hpp
@@ -231,14 +245,16 @@ add_library(lego_engine STATIC
     engine/render/Framebuffer.cpp
     engine/render/SceneRenderer.hpp
     engine/render/SceneRenderer.cpp
+    engine/scene/SceneSerializer.hpp
+    engine/scene/SceneSerializer.cpp
     engine/script/LuaEngine.hpp
     engine/script/LuaEngine.cpp
 )
-target_include_directories(lego_engine
+target_include_directories(LegoEngineCore
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}
     PRIVATE ${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR} ${miniaudio_dep_SOURCE_DIR}
 )
-target_link_libraries(lego_engine
+target_link_libraries(LegoEngineCore
     PUBLIC
         glfw
         glad
@@ -257,42 +273,52 @@ target_link_libraries(lego_engine
         Threads::Threads
 )
 if(UNIX AND NOT APPLE)
-    target_link_libraries(lego_engine PRIVATE dl m)
+    target_link_libraries(LegoEngineCore PRIVATE dl m)
 elseif(APPLE)
-    target_link_libraries(lego_engine PRIVATE "-framework CoreAudio" "-framework AudioToolbox" "-framework CoreFoundation")
+    target_link_libraries(LegoEngineCore PRIVATE "-framework CoreAudio" "-framework AudioToolbox" "-framework CoreFoundation")
 endif()
 
-target_compile_definitions(lego_engine PUBLIC GLFW_INCLUDE_NONE RMLUI_STATIC_LIB)
+target_compile_definitions(LegoEngineCore PUBLIC GLFW_INCLUDE_NONE RMLUI_STATIC_LIB)
 
 if(WIN32)
-    target_compile_definitions(lego_engine PUBLIC NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(LegoEngineCore PUBLIC NOMINMAX _CRT_SECURE_NO_WARNINGS)
 endif()
 if(MSVC)
-    target_compile_options(lego_engine PRIVATE /W3 /utf-8)
+    target_compile_options(LegoEngineCore PRIVATE /W3 /utf-8)
 else()
-    target_compile_options(lego_engine PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_compile_options(LegoEngineCore PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
 # ------------------------------------------------------------------------------
-# Editor Executable: lego_studio
+# Standalone Game Runtime: LegoPlayer (Zero ImGui / Zero Editor Bloat)
+# "File > Export Game..." copies and renames this .exe for every exported game.
 # ------------------------------------------------------------------------------
-add_executable(lego_studio
+add_executable(LegoPlayer player/player_main.cpp)
+target_link_libraries(LegoPlayer PRIVATE LegoEngineCore)
+target_compile_definitions(LegoPlayer PRIVATE LEGO_EDITOR=0)
+if(MSVC)
+    target_compile_options(LegoPlayer PRIVATE /W3 /utf-8)
+    # A game window without a console window behind it (still uses the portable main())
+    set_target_properties(LegoPlayer PROPERTIES WIN32_EXECUTABLE TRUE)
+    target_link_options(LegoPlayer PRIVATE /ENTRY:mainCRTStartup)
+endif()
+
+# ------------------------------------------------------------------------------
+# Editor Executable: LegoStudio
+# ------------------------------------------------------------------------------
+add_executable(LegoStudio
     editor/EditorCamera.hpp
     editor/EditorCamera.cpp
+    editor/GameExporter.hpp
+    editor/GameExporter.cpp
     editor/StudioApp.hpp
     editor/StudioApp.cpp
+    editor/StudioProject.cpp
     editor/main.cpp
 )
-target_link_libraries(lego_studio PRIVATE lego_engine imgui imguizmo)
+target_link_libraries(LegoStudio PRIVATE LegoEngineCore imgui imguizmo)
+target_compile_definitions(LegoStudio PRIVATE LEGO_EDITOR=1)
+add_dependencies(LegoStudio LegoPlayer) # Export Game needs an up-to-date LegoPlayer beside it
 if(MSVC)
-    target_compile_options(lego_studio PRIVATE /W3 /utf-8)
-endif()
-
-# ------------------------------------------------------------------------------
-# Standalone Player Stub: lego_player (Zero ImGui / Zero Editor Bloat)
-# ------------------------------------------------------------------------------
-add_executable(lego_player player/main.cpp)
-target_link_libraries(lego_player PRIVATE lego_engine)
-if(MSVC)
-    target_compile_options(lego_player PRIVATE /W3 /utf-8)
+    target_compile_options(LegoStudio PRIVATE /W3 /utf-8)
 endif()

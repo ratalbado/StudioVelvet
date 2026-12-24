@@ -1,6 +1,7 @@
 #include "engine/render/Framebuffer.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include "engine/core/Log.hpp"
@@ -178,20 +179,21 @@ void Framebuffer::DestroyPostShaders() {
     if (m_quadVao)        { glDeleteVertexArrays(1, &m_quadVao); m_quadVao = 0; }
 }
 
-void Framebuffer::Create(int width, int height) {
-    EnsurePostShaders();
-    m_width  = std::max(1, width);
-    m_height = std::max(1, height);
-    AllocateAttachments();
+void Framebuffer::Create(int width, int height, float renderScale) {
+    Resize(width, height, renderScale);
 }
 
-void Framebuffer::Resize(int width, int height) {
+void Framebuffer::Resize(int width, int height, float renderScale) {
     width  = std::max(1, width);
     height = std::max(1, height);
-    if (width == m_width && height == m_height && m_fbo != 0) return;
+    const int sceneW = std::max(1, static_cast<int>(std::lround(width * renderScale)));
+    const int sceneH = std::max(1, static_cast<int>(std::lround(height * renderScale)));
+    if (sceneW == m_width && sceneH == m_height && width == m_displayW && height == m_displayH && m_fbo != 0) return;
     EnsurePostShaders();
-    m_width  = width;
-    m_height = height;
+    m_width    = sceneW;
+    m_height   = sceneH;
+    m_displayW = width;
+    m_displayH = height;
     AllocateAttachments();
 }
 
@@ -229,12 +231,14 @@ void Framebuffer::AllocateAttachments() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_hdrColorTex, 0);
 
-    glGenTextures(1, &m_entityIdTex);
-    glBindTexture(GL_TEXTURE_2D, m_entityIdTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, m_width, m_height, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, m_entityIdTex, 0);
+    if (!m_gameOnly) {
+        glGenTextures(1, &m_entityIdTex);
+        glBindTexture(GL_TEXTURE_2D, m_entityIdTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, m_width, m_height, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, m_entityIdTex, 0);
+    }
 
     glGenTextures(1, &m_depthTex);
     glBindTexture(GL_TEXTURE_2D, m_depthTex);
@@ -246,7 +250,7 @@ void Framebuffer::AllocateAttachments() {
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, m_depthTex, 0);
 
     const GLenum drawBuffers[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
-    glDrawBuffers(2, drawBuffers);
+    glDrawBuffers(m_gameOnly ? 1 : 2, drawBuffers);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         Logger::Error("HDR Scene Framebuffer is incomplete!");
     }
@@ -265,7 +269,26 @@ void Framebuffer::AllocateAttachments() {
     glDrawBuffer(GL_NONE);
     glReadBuffer(GL_NONE);
 
-    // 3. 3-Level Dual-Kawase Bloom Pyramid (1/2, 1/4, 1/8 res RGBA16F)
+    // 3. Tone-Mapped RGBA8 Display FBO (for ImGui Viewport)
+    if (!m_gameOnly) {
+        glGenFramebuffers(1, &m_displayFbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_displayFbo);
+        glGenTextures(1, &m_displayTex);
+        glBindTexture(GL_TEXTURE_2D, m_displayTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, m_displayW, m_displayH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_displayTex, 0);
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+// 3-Level Dual-Kawase Bloom Pyramid (1/2, 1/4, 1/8 res RGBA16F).
+// Allocated on first use so games with bloom off never pay the video memory.
+void Framebuffer::AllocateBloomTargets() {
     int bw = m_width;
     int bh = m_height;
     for (int i = 0; i < kBloomLevels; ++i) {
@@ -286,18 +309,6 @@ void Framebuffer::AllocateAttachments() {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_bloomTex[i], 0);
     }
 
-    // 4. Tone-Mapped RGBA8 Display FBO (for ImGui Viewport)
-    glGenFramebuffers(1, &m_displayFbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, m_displayFbo);
-    glGenTextures(1, &m_displayTex);
-    glBindTexture(GL_TEXTURE_2D, m_displayTex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, m_width, m_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_displayTex, 0);
-
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
@@ -308,7 +319,7 @@ void Framebuffer::Bind() const {
 
 void Framebuffer::BindDisplayTarget() const {
     glBindFramebuffer(GL_FRAMEBUFFER, m_displayFbo);
-    glViewport(0, 0, m_width, m_height);
+    glViewport(0, 0, m_displayW, m_displayH);
 }
 
 void Framebuffer::Unbind() const {
@@ -318,8 +329,10 @@ void Framebuffer::Unbind() const {
 void Framebuffer::Clear(const glm::vec3& skyColor) const {
     glClearColor(skyColor.r, skyColor.g, skyColor.b, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    const GLuint zeroId = 0;
-    glClearBufferuiv(GL_COLOR, 1, &zeroId);
+    if (!m_gameOnly) {
+        const GLuint zeroId = 0;
+        glClearBufferuiv(GL_COLOR, 1, &zeroId);
+    }
 }
 
 void Framebuffer::CopyDepthForSoftParticles() const {
@@ -346,7 +359,9 @@ void Framebuffer::ResolvePostProcess(
     glBindVertexArray(m_quadVao);
 
     // Dual-Kawase Bloom pyramid (skipped cleanly when BloomEnabled == false)
-    if (bloomEnabled && bloomIntensity > 0.001f) {
+    bloomEnabled = bloomEnabled && bloomIntensity > 0.001f;
+    if (bloomEnabled) {
+        if (m_bloomFbo[0] == 0) AllocateBloomTargets();
         // 1. Bright extract + Downsample -> Mip 0 (1/2 res)
         glBindFramebuffer(GL_FRAMEBUFFER, m_bloomFbo[0]);
         glViewport(0, 0, m_bloomW[0], m_bloomH[0]);
@@ -392,7 +407,7 @@ void Framebuffer::ResolvePostProcess(
         glViewport(0, 0, std::max(1, swapchainW), std::max(1, swapchainH));
     } else {
         glBindFramebuffer(GL_FRAMEBUFFER, m_displayFbo);
-        glViewport(0, 0, m_width, m_height);
+        glViewport(0, 0, m_displayW, m_displayH);
     }
 
     glUseProgram(m_compositeProg);

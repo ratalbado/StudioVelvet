@@ -9,6 +9,7 @@
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
 
+#include "engine/core/GraphicsSettings.hpp"
 #include "engine/ecs/World.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 
@@ -38,6 +39,9 @@ public:
 
     void SetMeshDrawProvider(MeshDrawProvider provider);
     void ReloadShaders();
+
+    // Limits shadows & outlines without touching the scene's own Lighting properties.
+    void SetGraphicsSettings(const GraphicsSettings& settings) { m_graphics = settings; }
 
     void Render(
         World& world,
@@ -96,6 +100,7 @@ private:
 
     std::unordered_map<std::string, GLuint> m_customPrograms;
     MeshDrawProvider m_meshDrawProvider;
+    GraphicsSettings m_graphics;
 };
 
 } // namespace lego

@@ -9,6 +9,7 @@
 #include <ImGuizmo.h>
 
 #include "editor/EditorCamera.hpp"
+#include "editor/GameExporter.hpp"
 #include "engine/animation/AnimationSystem.hpp"
 #include "engine/audio/AudioEngine.hpp"
 #include "engine/ecs/World.hpp"
@@ -47,6 +48,20 @@ private:
     void DrawScriptEditorPanel();
     void DrawOutputConsolePanel();
 
+    // Scene files & Export Game (StudioProject.cpp)
+    void DrawFileMenuSceneItems();
+    void DrawSceneModals();
+    void DrawExportModal();
+    void RunExport();
+    void OpenScene(const std::string& path);
+    void SaveScene();
+    void MarkSceneSaved();
+    bool HasUnsavedChanges() const;
+    void ClearEditRuntime();
+    SceneCamera CurrentSceneCamera() const;
+
+    void ApplyGraphicsSettings();
+
     void InsertEntity(ClassType type, entt::entity parent);
     void DeleteSelected();
 
@@ -66,6 +81,21 @@ private:
     InputService m_input;
     LuaEngine m_lua;
     EditorCamera m_camera;
+
+    GraphicsSettings m_playGraphics;    // Changed by the Luau `Settings` API during Play Mode
+    GraphicsSettings m_appliedGraphics;
+
+    std::string m_scenePath;            // Empty until the scene is saved or opened
+    std::string m_savedScene;           // Last saved contents, to detect unsaved changes
+    std::string m_pendingOpenPath;
+    std::string m_saveAsName;
+    bool m_openSaveAs = false;
+    bool m_openExport = false;
+    GameExportOptions m_export;
+    GameExportResult m_exportResult;
+    std::string m_exportScene;          // Empty = the scene open in Studio
+    std::string m_exportFolder;         // Empty = exports/<game name>
+    std::vector<std::string> m_exportScenes;
 
     entt::entity m_selected = entt::null;
     entt::entity m_activeScript = entt::null;
