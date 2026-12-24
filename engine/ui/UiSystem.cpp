@@ -17,6 +17,7 @@
 #include <RmlUi/Core.h>
 
 #include "engine/core/Log.hpp"
+#include "engine/core/Paths.hpp"
 
 namespace lego {
 
@@ -90,7 +91,7 @@ constexpr const char* kStarterHudRml = R"RML(<rml>
 
 constexpr const char* kStarterHudRcss = R"RCSS(
 body {
-    font-family: "Segoe UI", "DejaVu Sans", sans-serif;
+    font-family: sans-serif;
     width: 100%;
     height: 100%;
     margin: 0;
@@ -98,6 +99,9 @@ body {
     pointer-events: none;
     color: #f4f7ff;
 }
+
+/* RmlUi has no built-in styles: without this every <div> flows like text */
+div { display: block; }
 
 #hud-root {
     position: relative;
@@ -331,38 +335,45 @@ body {
 }
 )RCSS";
 
-void EnsureStarterHudFiles() {
-    std::error_code ec;
-    std::filesystem::create_directories("assets/ui", ec);
-    if (!std::filesystem::exists("assets/ui/hud.rml")) {
-        std::ofstream out("assets/ui/hud.rml", std::ios::binary);
-        out << kStarterHudRml;
-    }
-    if (!std::filesystem::exists("assets/ui/hud.rcss")) {
-        std::ofstream out("assets/ui/hud.rcss", std::ios::binary);
-        out << kStarterHudRcss;
-    }
+} // namespace
+
+void WriteStarterHudFiles(const std::filesystem::path& projectRoot) {
+    const std::filesystem::path folder = projectRoot / "assets/ui";
+    if (!std::filesystem::exists(folder / "hud.rml")) WriteFileAtomic(folder / "hud.rml", kStarterHudRml);
+    if (!std::filesystem::exists(folder / "hud.rcss")) WriteFileAtomic(folder / "hud.rcss", kStarterHudRcss);
+}
+
+namespace {
+
+// RmlUi only knows a font by its exact family name and has no generic families. So the first font
+// found is also registered as "sans-serif", which .rcss files can rely on every PC to have.
+void RegisterSansSerif(const std::string& regular, const std::string& bold) {
+    static std::string regularData, boldData; // RmlUi keeps pointing at these
+    auto add = [](const std::string& data, Rml::Style::FontWeight weight) {
+        const Rml::Span<const Rml::byte> bytes(reinterpret_cast<const Rml::byte*>(data.data()), data.size());
+        Rml::LoadFontFace(bytes, "sans-serif", Rml::Style::FontStyle::Normal, weight, false);
+    };
+    if (!ReadFile(regular, regularData)) return;
+    add(regularData, Rml::Style::FontWeight::Normal);
+    add(ReadFile(bold, boldData) ? boldData : regularData, Rml::Style::FontWeight::Bold);
 }
 
 void LoadDefaultSystemFonts() {
-    const char* candidates[] = {
-        "assets/fonts/default.ttf",
-        "C:/Windows/Fonts/segoeui.ttf",
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/Library/Fonts/Arial.ttf"
+    const std::pair<const char*, const char*> candidates[] = { // Regular, bold
+        {"assets/fonts/default.ttf", ""},
+        {"C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/segoeuib.ttf"},
+        {"C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"},
+        {"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"},
+        {"/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"},
+        {"/System/Library/Fonts/Helvetica.ttc", ""},
+        {"/Library/Fonts/Arial.ttf", "/Library/Fonts/Arial Bold.ttf"}
     };
     bool loadedFallback = false;
-    for (const char* path : candidates) {
-        if (std::filesystem::exists(path)) {
-            if (Rml::LoadFontFace(path, !loadedFallback)) {
-                loadedFallback = true;
-            }
-        }
+    for (const auto& [regular, bold] : candidates) {
+        if (!std::filesystem::exists(regular) || !Rml::LoadFontFace(regular, !loadedFallback)) continue;
+        if (!loadedFallback) RegisterSansSerif(regular, bold);
+        loadedFallback = true;
+        if (std::filesystem::exists(bold)) Rml::LoadFontFace(bold);
     }
     if (!loadedFallback) {
         Logger::Warn("No system .ttf font found — place a font at assets/fonts/default.ttf for RmlUi text.");
@@ -778,10 +789,8 @@ struct UiSystem::Impl {
 UiSystem::UiSystem() : m_impl(std::make_unique<Impl>()) {}
 UiSystem::~UiSystem() { Shutdown(); }
 
-bool UiSystem::Init(bool createStarterFiles) {
+bool UiSystem::Init() {
     if (m_impl->initialized) return true;
-
-    if (createStarterFiles) EnsureStarterHudFiles();
 
     if (!m_impl->renderInterface.Init()) return false;
 

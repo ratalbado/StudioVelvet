@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(LegoEngine VERSION 0.5.2 LANGUAGES C CXX)
+project(LegoEngine VERSION 0.6.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -221,6 +221,8 @@ add_library(LegoEngineCore STATIC
     engine/core/Log.cpp
     engine/core/Paths.hpp
     engine/core/Paths.cpp
+    engine/core/Uuid.hpp
+    engine/core/Uuid.cpp
     engine/ecs/Components.hpp
     engine/ecs/World.hpp
     engine/ecs/World.cpp
@@ -228,6 +230,8 @@ add_library(LegoEngineCore STATIC
     engine/game/GameManifest.cpp
     engine/input/InputService.hpp
     engine/input/InputService.cpp
+    engine/project/Project.hpp
+    engine/project/Project.cpp
     engine/physics/PhysicsWorld.hpp
     engine/physics/PhysicsWorld.cpp
     engine/animation/AnimationSystem.hpp
@@ -278,7 +282,7 @@ elseif(APPLE)
     target_link_libraries(LegoEngineCore PRIVATE "-framework CoreAudio" "-framework AudioToolbox" "-framework CoreFoundation")
 endif()
 
-target_compile_definitions(LegoEngineCore PUBLIC GLFW_INCLUDE_NONE RMLUI_STATIC_LIB)
+target_compile_definitions(LegoEngineCore PUBLIC GLFW_INCLUDE_NONE RMLUI_STATIC_LIB LEGO_ENGINE_VERSION="${PROJECT_VERSION}")
 
 if(WIN32)
     target_compile_definitions(LegoEngineCore PUBLIC NOMINMAX _CRT_SECURE_NO_WARNINGS)
@@ -311,9 +315,15 @@ add_executable(LegoStudio
     editor/EditorCamera.cpp
     editor/GameExporter.hpp
     editor/GameExporter.cpp
+    editor/ProjectTemplates.hpp
+    editor/ProjectTemplates.cpp
     editor/StudioApp.hpp
     editor/StudioApp.cpp
+    editor/StudioAssets.cpp
+    editor/StudioHub.cpp
     editor/StudioProject.cpp
+    editor/UserFiles.hpp
+    editor/UserFiles.cpp
     editor/main.cpp
 )
 target_link_libraries(LegoStudio PRIVATE LegoEngineCore imgui imguizmo)

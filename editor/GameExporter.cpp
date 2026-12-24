@@ -4,15 +4,14 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
 #include <map>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
 
 #include "engine/core/Paths.hpp"
+#include "engine/project/Project.hpp"
 
 #ifdef _WIN32
     #define WIN32_LEAN_AND_MEAN
@@ -53,13 +52,6 @@ bool IsInside(const fs::path& path, const fs::path& folder) {
     return p.compare(0, f.size(), f) == 0;
 }
 
-std::string ReadText(const fs::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    return ss.str();
-}
-
 // Files that can name other files
 bool IsTextAsset(const fs::path& path) {
     static const std::set<std::string> kExtensions = {
@@ -73,15 +65,21 @@ bool IsTextAsset(const fs::path& path) {
 class AssetCollector {
 public:
     explicit AssetCollector(const fs::path& projectDir) : m_project(projectDir) {
-        std::error_code ec;
-        fs::recursive_directory_iterator it(m_project / "assets", fs::directory_options::skip_permission_denied, ec);
-        for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-            if (IsFile(it->path())) m_projectAssets.push_back(PathToUtf8(it->path().lexically_relative(m_project)));
+        for (const char* folder : {"assets", "scripts"}) {
+            std::error_code ec;
+            fs::recursive_directory_iterator it(m_project / folder, fs::directory_options::skip_permission_denied, ec);
+            for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+                if (IsFile(it->path())) m_projectAssets.push_back(PathToUtf8(it->path().lexically_relative(m_project)));
+            }
         }
     }
 
     const std::map<std::string, fs::path>& Files() const { return m_files; }
     const std::vector<std::string>& ProjectAssets() const { return m_projectAssets; }
+
+    // The scene file has its own copy of the contents, so the game does not need this file
+    void MarkEmbedded(const std::string& path) { m_embedded.insert(path); }
+    bool IsUnused(const std::string& path) const { return !m_files.contains(path) && !m_embedded.contains(path); }
     std::vector<std::string> warnings;
 
     void AddProjectFile(const std::string& relative) { Add(relative, m_project / PathFromUtf8(relative)); }
@@ -89,7 +87,7 @@ public:
     // A path typed into a property. Rewritten if the file lives outside the project,
     // because that location will not exist on another PC.
     void AddProperty(std::string& path, const std::string& owner) {
-        if (path.empty() || path.compare(0, 2, "__") == 0) return; // Built-in shapes and presets
+        if (path.empty() || IsBuiltInAsset(path)) return;
         const fs::path typed = PathFromUtf8(path);
         std::error_code ec;
         const fs::path source = fs::weakly_canonical(m_project / typed, ec); // An absolute `typed` replaces m_project
@@ -120,14 +118,16 @@ public:
         AddReferences(source, m_project, "");
 
         const std::string text = ToLower(source);
-        for (size_t pos = text.find("assets"); pos != std::string::npos; pos = text.find("assets", pos + 1)) {
-            const size_t end = std::min(text.find_first_of("\"'`]%{\r\n", pos), text.size());
-            std::string prefix = text.substr(pos, end - pos);
-            std::replace(prefix.begin(), prefix.end(), '\\', '/');
-            prefix.erase(std::unique(prefix.begin(), prefix.end(), [](char a, char b) { return a == '/' && b == '/'; }), prefix.end());
-            if (prefix.compare(0, 7, "assets/") != 0 || IsFile(m_project / PathFromText(prefix))) continue;
-            for (const std::string& asset : m_projectAssets) {
-                if (ToLower(asset).compare(0, prefix.size(), prefix) == 0) AddProjectFile(asset);
+        for (const std::string folder : {"assets", "scripts"}) {
+            for (size_t pos = text.find(folder); pos != std::string::npos; pos = text.find(folder, pos + 1)) {
+                const size_t end = std::min(text.find_first_of("\"'`]%{\r\n", pos), text.size());
+                std::string prefix = text.substr(pos, end - pos);
+                std::replace(prefix.begin(), prefix.end(), '\\', '/');
+                prefix.erase(std::unique(prefix.begin(), prefix.end(), [](char a, char b) { return a == '/' && b == '/'; }), prefix.end());
+                if (!prefix.starts_with(folder + "/") || IsFile(m_project / PathFromText(prefix))) continue;
+                for (const std::string& asset : m_projectAssets) {
+                    if (ToLower(asset).starts_with(prefix)) AddProjectFile(asset);
+                }
             }
         }
     }
@@ -140,7 +140,8 @@ private:
         if (!ec && IsInside(real, m_project)) target = PathToUtf8(real.lexically_relative(m_project));
         if (!m_files.emplace(target, source).second || !IsTextAsset(source)) return;
         const std::string ext = ToLower(PathToUtf8(source.extension()));
-        const std::string text = ReadText(source);
+        std::string text;
+        ReadFile(source, text);
         if (ext == ".lua" || ext == ".luau") AddScript(text);
         else AddReferences(text, source.parent_path(), PathToUtf8(PathFromUtf8(target).parent_path()));
     }
@@ -179,35 +180,27 @@ private:
     fs::path m_project;
     std::vector<std::string> m_projectAssets;
     std::map<std::string, fs::path> m_files;
+    std::set<std::string> m_embedded;
 };
 
 void CollectSceneAssets(World& world, AssetCollector& assets) {
     auto& reg = world.Registry();
     for (entt::entity e : reg.view<InstanceComponent>()) {
         const std::string& owner = reg.get<InstanceComponent>(e).name;
-        if (auto* c = reg.try_get<PartComponent>(e)) {
-            assets.AddProperty(c->customVertPath, owner);
-            assets.AddProperty(c->customFragPath, owner);
-        }
-        if (auto* c = reg.try_get<MeshPartComponent>(e))  assets.AddProperty(c->meshPath, owner);
-        if (auto* c = reg.try_get<SoundComponent>(e))     assets.AddProperty(c->audioPath, owner);
-        if (auto* c = reg.try_get<ScreenGuiComponent>(e)) assets.AddProperty(c->documentPath, owner);
-        if (auto* c = reg.try_get<ScriptComponent>(e))    assets.AddScript(c->source);
-        if (auto* c = reg.try_get<VfxSystemComponent>(e)) {
-            for (auto& emitter : c->emitters) {
-                assets.AddProperty(emitter.texturePath, owner);
-                assets.AddProperty(emitter.meshPath, owner);
-                assets.AddProperty(emitter.shapeMeshPath, owner);
-                assets.AddProperty(emitter.customFragPath, owner);
-            }
-        }
+        ForEachAssetPath(world, e, [&](std::string& path, AssetKind kind) {
+            if (kind == AssetKind::VfxPreset) { assets.MarkEmbedded(path); return; }
+            assets.AddProperty(path, owner);
+        });
+        if (auto* c = reg.try_get<ScriptComponent>(e); c && c->filePath.empty()) assets.AddScript(c->source);
     }
 }
 
 // Throws std::runtime_error with a user-facing message.
 void CheckOutputFolder(const fs::path& output, const fs::path& project) {
-    if (IsInside(project, output) || IsInside(output, project / "assets")) {
-        throw std::runtime_error("Pick a separate output folder, not the project folder itself or its assets folder.");
+    bool insideContent = false;
+    for (const char* folder : {"assets", "scenes", "scripts", Project::kAutosaveFolder}) insideContent |= IsInside(output, project / folder);
+    if (IsInside(project, output) || insideContent) {
+        throw std::runtime_error("Pick a separate output folder, not the project folder itself or a folder with its content.");
     }
     std::error_code ec;
     if (!fs::exists(output, ec)) return;
@@ -295,7 +288,7 @@ GameExportResult ExportGame(const World& scene, const SceneCamera& camera, const
         std::string unused;
         int unusedCount = 0;
         for (const std::string& asset : assets.ProjectAssets()) {
-            if (assets.Files().contains(asset) || asset.ends_with(".scene.json")) continue;
+            if (!assets.IsUnused(asset) || asset.ends_with(".scene.json")) continue;
             if (++unusedCount <= 8) unused += (unused.empty() ? "" : ", ") + asset;
         }
         if (unusedCount > 0) {

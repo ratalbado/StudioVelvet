@@ -3,9 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <fstream>
 #include <functional>
-#include <sstream>
+#include <utility>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -16,6 +15,7 @@
 #include <imgui_impl_opengl3.h>
 
 #include "engine/core/Log.hpp"
+#include "engine/core/Paths.hpp"
 #include "engine/vfx/VfxSerializer.hpp"
 
 namespace lego {
@@ -89,7 +89,7 @@ ImVec4 ClassBadgeColor(ClassType type) {
 
 StudioApp::~StudioApp() { Shutdown(); }
 
-bool StudioApp::Init() {
+bool StudioApp::Init(const std::string& projectToOpen) {
     if (!glfwInit()) { Logger::Error("Failed to initialize GLFW"); return false; }
 
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
@@ -99,7 +99,7 @@ bool StudioApp::Init() {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
 
-    m_window = glfwCreateWindow(1440, 860, "Lego Studio (RmlUi HUD + 3D Audio + Niagara VFX + HDR Bloom + ozz + Jolt + Luau)", nullptr, nullptr);
+    m_window = glfwCreateWindow(1440, 860, "Lego Studio", nullptr, nullptr);
     if (!m_window) { Logger::Error("Failed to create GLFW window"); glfwTerminate(); return false; }
 
     glfwMakeContextCurrent(m_window);
@@ -113,6 +113,10 @@ bool StudioApp::Init() {
     ImGuiIO& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    std::error_code ec;
+    std::filesystem::create_directories(GetStudioConfigDir(), ec);
+    m_iniPath = PathToUtf8(GetStudioConfigDir() / "imgui.ini"); // Not in the project: panel layout is personal
+    io.IniFilename = m_iniPath.c_str();
     ApplyStudioTheme();
 
     ImGui_ImplGlfw_InitForOpenGL(m_window, true);
@@ -120,7 +124,6 @@ bool StudioApp::Init() {
 
     if (!m_renderer.Init() || !m_vfx.Init()) return false;
     m_audio.Init();
-    m_ui.Init();
     m_viewportFbo.Create(960, 540);
 
     m_renderer.SetMeshDrawProvider([this](const World& w, entt::entity e, CustomMeshDraw& out) {
@@ -130,18 +133,16 @@ bool StudioApp::Init() {
         return m_anim.FillMeshCollider(w, e, out);
     });
 
-    m_editWorld.PopulateDefaultScene();
-    MarkSceneSaved();
-    m_anim.Update(m_editWorld, 0.0f);
+    // Files dropped on the window are imported into the project
+    glfwSetWindowUserPointer(m_window, this);
+    glfwSetDropCallback(m_window, [](GLFWwindow* window, int count, const char** paths) {
+        std::vector<std::filesystem::path> files;
+        for (int i = 0; i < count; ++i) files.push_back(PathFromUtf8(paths[i]));
+        static_cast<StudioApp*>(glfwGetWindowUserPointer(window))->ImportFiles(files);
+    });
 
-    m_camera.position = glm::vec3(5.8f, 4.4f, 8.2f);
-    m_camera.yawDeg   = -124.0f;
-    m_camera.pitchDeg = -18.0f;
-
-    m_selected = m_editWorld.FindFirstChild(m_editWorld.GetStarterGui(), "MainHud");
-    m_activeScript = m_editWorld.FindFirstChild(m_editWorld.GetWorkspace(), "HudCombatScript");
-
-    Logger::Info("Studio ready! Edit assets/ui/hud.rml & hud.rcss live (Reload UI), or press Play (F5) to test the interactive HUD!");
+    m_recent.Load();
+    if (!projectToOpen.empty()) OpenProject(std::filesystem::absolute(projectToOpen, ec));
     return true;
 }
 
@@ -151,13 +152,18 @@ void StudioApp::EnterPlayMode() {
     m_audio.StopWorld(&m_editWorld);
     m_ui.UnloadAll();
     m_input.Reset();
+    SaveAllFiles(); // Scripts and HUD files run from disk
 
     m_editWorld.CloneTo(m_playWorld);
     m_isPlaying = true;
     m_playGraphics = GraphicsSettings{};
 
-    m_selected = m_playWorld.FindFirstChild(m_playWorld.GetStarterGui(), "MainHud");
-    m_activeScript = m_playWorld.FindFirstChild(m_playWorld.GetWorkspace(), "HudCombatScript");
+    m_playCamera = m_cameraBeforePlay = CurrentSceneCamera();
+    m_scriptMovedCamera = false;
+
+    // Same Instances, different entity numbers
+    m_selected = m_playWorld.FindByUuid(m_editWorld.GetUuid(m_selected));
+    m_activeScript = m_playWorld.FindByUuid(m_editWorld.GetUuid(m_activeScript));
 
     m_anim.ClearWorldRuntime(&m_playWorld);
     m_anim.Update(m_playWorld, 0.0f);
@@ -168,7 +174,7 @@ void StudioApp::EnterPlayMode() {
 
     m_physics.Start(m_playWorld);
     m_audio.StartPlayOnStartSounds(m_playWorld);
-    m_lua.Start(m_playWorld, &m_physics, &m_anim, &m_vfx, &m_audio, &m_ui, &m_input, m_window, &m_playGraphics);
+    m_lua.Start(m_playWorld, &m_physics, &m_anim, &m_vfx, &m_audio, &m_ui, &m_input, m_window, &m_playGraphics, &m_playCamera);
 }
 
 void StudioApp::ExitPlayMode() {
@@ -183,19 +189,16 @@ void StudioApp::ExitPlayMode() {
     m_physics.Stop();
     m_vfx.ClearWorldRuntime(&m_playWorld);
     m_anim.ClearWorldRuntime(&m_playWorld);
+    const uint64_t selected = m_playWorld.GetUuid(m_selected), activeScript = m_playWorld.GetUuid(m_activeScript);
     m_playWorld.ResetEmpty();
     m_isPlaying = false;
+    m_selected = m_editWorld.FindByUuid(selected); // Null if it only existed during Play
+    m_activeScript = m_editWorld.FindByUuid(activeScript);
+    if (m_scriptMovedCamera) SetEditorCamera(m_cameraBeforePlay);
 
     m_anim.ResetWorldPlayback(m_editWorld);
     m_anim.Update(m_editWorld, 0.0f);
     m_vfx.ClearWorldRuntime(&m_editWorld);
-
-    if (!m_editWorld.IsValid(m_selected)) {
-        m_selected = m_editWorld.FindFirstChild(m_editWorld.GetStarterGui(), "MainHud");
-    }
-    if (!m_editWorld.IsValid(m_activeScript)) {
-        m_activeScript = m_editWorld.FindFirstChild(m_editWorld.GetWorkspace(), "HudCombatScript");
-    }
 }
 
 void StudioApp::BuildDefaultDockLayout(ImGuiID dockspaceId) {
@@ -213,6 +216,7 @@ void StudioApp::BuildDefaultDockLayout(ImGuiID dockspaceId) {
     ImGui::DockBuilderDockWindow("3D Viewport", dockMain);
     ImGui::DockBuilderDockWindow("Explorer", dockRight);
     ImGui::DockBuilderDockWindow("Properties", dockRightBottom);
+    ImGui::DockBuilderDockWindow("Asset Browser", dockBottom);
     ImGui::DockBuilderDockWindow("Output", dockBottom);
     ImGui::DockBuilderDockWindow("Script Editor", dockBottomRight);
     ImGui::DockBuilderFinish(dockspaceId);
@@ -252,7 +256,7 @@ void StudioApp::InsertEntity(ClassType type, entt::entity parent) {
     }
     m_selected = e;
     m_selectedEmitterIdx = 0;
-    if (type == ClassType::Script) m_activeScript = e;
+    if (type == ClassType::Script) { m_activeScript = e; m_activeFile = -1; }
 }
 
 void StudioApp::DeleteSelected() {
@@ -275,17 +279,22 @@ void StudioApp::DrawMainMenuAndToolbar() {
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("File")) {
             if (ImGui::MenuItem("Reset Default Scene", nullptr, false, !m_isPlaying)) {
-                ClearEditRuntime();
-                m_editWorld.PopulateDefaultScene();
-                m_scenePath.clear(); // So Ctrl+S cannot overwrite the scene that was open
-                MarkSceneSaved();
-                m_anim.Update(m_editWorld, 0.0f);
-                m_selected = m_editWorld.FindFirstChild(m_editWorld.GetStarterGui(), "MainHud");
-                m_activeScript = m_editWorld.FindFirstChild(m_editWorld.GetWorkspace(), "HudCombatScript");
-                Logger::Info("Default scene reset.");
+                RunGuarded([this] {
+                    ClearEditRuntime();
+                    WriteStarterAudioFiles(m_project.Root()); // The demo scene uses these
+                    WriteStarterHudFiles(m_project.Root());
+                    m_editWorld.PopulateDefaultScene();
+                    m_scenePath.clear(); // So Ctrl+S cannot overwrite the scene that was open
+                    MarkSceneSaved();
+                    m_anim.Update(m_editWorld, 0.0f);
+                    m_selected = m_editWorld.FindFirstChild(m_editWorld.GetStarterGui(), "MainHud");
+                    m_activeScript = m_editWorld.FindFirstChild(m_editWorld.GetWorkspace(), "HudCombatScript");
+                    Logger::Info("Default scene reset.");
+                });
             }
             DrawFileMenuSceneItems();
             ImGui::Separator();
+            if (ImGui::MenuItem("Switch Project / Project Hub")) ShowHub();
             if (ImGui::MenuItem("Exit")) glfwSetWindowShouldClose(m_window, GLFW_TRUE);
             ImGui::EndMenu();
         }
@@ -558,7 +567,7 @@ void StudioApp::DrawExplorerNode(entt::entity entity) {
     if (ImGui::IsItemClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) {
         m_selected = entity;
         m_selectedEmitterIdx = 0;
-        if (inst.classType == ClassType::Script) m_activeScript = entity;
+        if (inst.classType == ClassType::Script) { m_activeScript = entity; m_activeFile = -1; }
     }
 
     bool isProtected = w.IsProtectedService(entity);
@@ -843,7 +852,7 @@ void StudioApp::DrawPropertiesPanel() {
             if (ImGui::CollapsingHeader("Script", ImGuiTreeNodeFlags_DefaultOpen)) {
                 ImGui::Checkbox("Enabled", &sc->enabled);
                 ImGui::InputText("External File", &sc->filePath);
-                if (ImGui::Button("Open in Script Editor")) { m_activeScript = m_selected; ImGui::SetWindowFocus("Script Editor"); }
+                if (ImGui::Button("Open in Script Editor")) { m_activeScript = m_selected; m_activeFile = -1; m_focusScriptEditor = true; }
             }
         }
     }
@@ -851,10 +860,58 @@ void StudioApp::DrawPropertiesPanel() {
 }
 
 void StudioApp::DrawScriptEditorPanel() {
+    if (std::exchange(m_focusScriptEditor, false)) ImGui::SetNextWindowFocus();
+    m_scriptEditorFocused = false;
     if (ImGui::Begin("Script Editor")) {
+        m_scriptEditorFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
         World& w = ActiveWorld();
         auto& reg = w.Registry();
         auto view = reg.view<InstanceComponent, ScriptComponent>();
+
+        // Scripts in the scene, then project files that are open
+        auto drawPicker = [&](const char* current) {
+            ImGui::SetNextItemWidth(240.0f);
+            if (!ImGui::BeginCombo("##ScriptPicker", current)) return;
+            for (entt::entity e : view) {
+                ImGui::PushID(static_cast<int>(static_cast<uint32_t>(e)));
+                if (ImGui::Selectable(view.get<InstanceComponent>(e).name.c_str(), m_activeFile < 0 && e == m_activeScript)) { m_activeScript = e; m_activeFile = -1; }
+                ImGui::PopID();
+            }
+            if (!m_openFiles.empty()) ImGui::SeparatorText("Files");
+            for (int i = 0; i < static_cast<int>(m_openFiles.size()); ++i) {
+                const OpenTextFile& f = m_openFiles[static_cast<size_t>(i)];
+                if (ImGui::Selectable((f.path + (f.text != f.saved ? " *" : "")).c_str(), i == m_activeFile)) m_activeFile = i;
+            }
+            ImGui::EndCombo();
+        };
+        auto drawFile = [&](OpenTextFile& f) {
+            const bool changed = f.text != f.saved;
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!changed);
+            if (ImGui::Button("Save File")) SaveTextFile(f);
+            ImGui::EndDisabled();
+            ImGui::SameLine(); ImGui::TextDisabled("%s%s", f.path.c_str(), changed ? " (not saved)" : "");
+            ImGui::Separator();
+            if (m_scriptEditorFocused && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) SaveTextFile(f);
+            ImGui::PushID(f.path.c_str());
+            ImGui::InputTextMultiline("##FileText", &f.text, ImGui::GetContentRegionAvail(), ImGuiInputTextFlags_AllowTabInput);
+            ImGui::PopID();
+        };
+        if (m_activeFile >= static_cast<int>(m_openFiles.size())) m_activeFile = -1;
+        if (m_activeFile >= 0) {
+            OpenTextFile& f = m_openFiles[static_cast<size_t>(m_activeFile)];
+            drawPicker(f.path.c_str());
+            ImGui::SameLine();
+            if (ImGui::Button("Close") && f.text == f.saved) {
+                m_openFiles.erase(m_openFiles.begin() + m_activeFile);
+                m_activeFile = -1;
+            } else {
+                if (f.text != f.saved && ImGui::IsItemHovered()) ImGui::SetTooltip("Save the file first.");
+                drawFile(f);
+            }
+            ImGui::End();
+            return;
+        }
         if (!w.IsValid(m_activeScript) || !reg.all_of<ScriptComponent>(m_activeScript)) {
             m_activeScript = entt::null;
             for (entt::entity e : view) { m_activeScript = e; break; }
@@ -864,14 +921,16 @@ void StudioApp::DrawScriptEditorPanel() {
         auto& inst = reg.get<InstanceComponent>(m_activeScript);
         auto& sc = reg.get<ScriptComponent>(m_activeScript);
 
-        ImGui::SetNextItemWidth(200.0f);
-        if (ImGui::BeginCombo("##ScriptPicker", inst.name.c_str())) {
-            for (entt::entity e : view) {
-                if (ImGui::Selectable(view.get<InstanceComponent>(e).name.c_str(), e == m_activeScript)) m_activeScript = e;
-            }
-            ImGui::EndCombo();
-        }
+        drawPicker(inst.name.c_str());
         ImGui::SameLine(); ImGui::Checkbox("Enabled", &sc.enabled);
+        if (!sc.filePath.empty()) { // The code lives in a project file
+            const int index = LoadTextFile(sc.filePath);
+            if (index >= 0) { drawFile(m_openFiles[static_cast<size_t>(index)]); ImGui::End(); return; }
+            ImGui::TextColored(ImVec4(0.98f, 0.45f, 0.45f, 1.0f), "%s is missing. Fix External File in Properties.", sc.filePath.c_str());
+            if (ImGui::Button("Use the Script's Own Code")) sc.filePath.clear();
+            ImGui::End();
+            return;
+        }
         ImGui::Separator();
         ImGui::InputTextMultiline("##LuaSource", &sc.source, ImGui::GetContentRegionAvail(), ImGuiInputTextFlags_AllowTabInput);
     }
@@ -915,8 +974,13 @@ void StudioApp::DrawOutputConsolePanel() {
 void StudioApp::Run() {
     double prevTime = glfwGetTime();
 
-    while (!glfwWindowShouldClose(m_window)) {
+    while (!m_quit) {
         glfwPollEvents();
+        if (glfwWindowShouldClose(m_window)) {
+            glfwSetWindowShouldClose(m_window, GLFW_FALSE);
+            RunGuarded([this] { m_quit = true; });
+        }
+        UpdateAutosave();
 
         double now = glfwGetTime();
         float dt = static_cast<float>(std::clamp(now - prevTime, 0.0001, 0.1));
@@ -936,12 +1000,18 @@ void StudioApp::Run() {
                 m_lastUiConsumed,
                 m_isFlying
             );
+            const SceneCamera viewCamera = CurrentSceneCamera();
+            m_playCamera = viewCamera;
             m_lua.DispatchUiEvents(m_ui.ConsumeUiEvents());
             m_lua.DispatchInputEvents(m_input.ConsumeInputEvents(), m_input.ConsumeMouseDeltas());
 
             m_physics.Update(m_playWorld, dt);
             m_lua.DispatchTouchEvents(m_physics.ConsumeTouchEvents());
             m_lua.Step(dt);
+            if (m_playCamera != viewCamera) { // A script set workspace.CurrentCamera
+                SetEditorCamera(m_playCamera);
+                m_scriptMovedCamera = true;
+            }
             m_anim.Update(m_playWorld, dt);
             m_vfx.Update(m_playWorld, dt, &m_physics, &m_anim);
         } else {
@@ -957,30 +1027,43 @@ void StudioApp::Run() {
         ImGui::NewFrame();
         ImGuizmo::BeginFrame();
 
-        if (ImGui::IsKeyPressed(ImGuiKey_F5)) {
-            if (m_isPlaying) ExitPlayMode(); else EnterPlayMode();
-        }
-        if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_R)) {
-            m_ui.ReloadAll(ActiveWorld());
-        }
-        if (io.KeyCtrl && !m_isFlying && !m_isPlaying && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
-            SaveScene();
-        }
-        if (!io.WantTextInput && !m_isFlying && !m_isPlaying && ImGui::IsKeyPressed(ImGuiKey_Delete)) {
-            DeleteSelected();
-        }
+        if (m_showHub) {
+            DrawHub();
+        } else {
+            if (ImGui::IsKeyPressed(ImGuiKey_F5)) {
+                if (m_isPlaying) ExitPlayMode(); else EnterPlayMode();
+            }
+            if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_R)) {
+                m_ui.ReloadAll(ActiveWorld());
+            }
+            if (io.KeyCtrl && !m_isFlying && !m_isPlaying && !m_scriptEditorFocused && ImGui::IsKeyPressed(ImGuiKey_S, false)) {
+                SaveScene();
+            }
+            if (!io.WantTextInput && !m_isFlying && !m_isPlaying && ImGui::IsKeyPressed(ImGuiKey_Delete)) {
+                DeleteSelected();
+            }
 
-        ImGuiID dockspaceId = ImGui::GetID("LegoStudioDockSpace");
-        ImGui::DockSpaceOverViewport(dockspaceId, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
-        if (!m_dockLayoutBuilt) BuildDefaultDockLayout(dockspaceId);
+            ImGuiID dockspaceId = ImGui::GetID("LegoStudioDockSpace");
+            ImGui::DockSpaceOverViewport(dockspaceId, ImGui::GetMainViewport(), ImGuiDockNodeFlags_None);
+            if (!m_dockLayoutBuilt) BuildDefaultDockLayout(dockspaceId);
 
-        DrawMainMenuAndToolbar();
-        DrawViewportPanel(dt);
-        DrawExplorerPanel();
-        DrawPropertiesPanel();
-        DrawScriptEditorPanel();
-        DrawOutputConsolePanel();
-        DrawSceneModals();
+            DrawMainMenuAndToolbar();
+            DrawViewportPanel(dt);
+            DrawExplorerPanel();
+            DrawPropertiesPanel();
+            DrawScriptEditorPanel();
+            DrawAssetBrowserPanel();
+            DrawOutputConsolePanel();
+            DrawSceneModals();
+            DrawNewAssetModal();
+            DrawRecoveryModal();
+
+            // When a Properties field was just edited, keep file paths inside the project
+            const bool editing = ImGui::IsAnyItemActive();
+            if (m_wasEditingItem && !editing) MakeAssetPathsRelative(m_selected);
+            m_wasEditingItem = editing;
+        }
+        DrawUnsavedModal();
 
         int fbW = 0, fbH = 0;
         glfwGetFramebufferSize(m_window, &fbW, &fbH);
@@ -998,8 +1081,7 @@ void StudioApp::Run() {
 void StudioApp::Shutdown() {
     if (!m_window) return;
 
-    ExitPlayMode();
-    m_ui.Shutdown();
+    CloseProject();
     m_audio.Shutdown();
     m_vfx.Shutdown();
     m_anim.Shutdown();

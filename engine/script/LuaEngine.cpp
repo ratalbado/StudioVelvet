@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <functional>
 #include <optional>
 #include <sstream>
@@ -16,6 +15,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "engine/core/Log.hpp"
+#include "engine/core/Paths.hpp"
 #include "engine/vfx/VfxSerializer.hpp"
 
 namespace lego {
@@ -30,6 +30,7 @@ constexpr const char* kMtRunService       = "Lego.RunService";
 constexpr const char* kMtVfxService       = "Lego.VfxService";
 constexpr const char* kMtUserInputService = "Lego.UserInputService";
 constexpr const char* kMtSettings         = "Lego.Settings";
+constexpr const char* kMtCamera           = "Lego.Camera";
 constexpr const char* kMtSignal           = "Lego.Signal";
 constexpr const char* kMtConnection       = "Lego.Connection";
 constexpr const char* kEngineRegKey       = "__LEGO_ENGINE_PTR";
@@ -189,23 +190,24 @@ int LuaPrint(lua_State* L) { Logger::Info(FormatLuaArgs(L)); return 0; }
 int LuaWarn(lua_State* L)  { Logger::Warn(FormatLuaArgs(L)); return 0; }
 int LuaTick(lua_State* L)  { LuaEngine* e = GetEngine(L); lua_pushnumber(L, e ? e->ElapsedSeconds() : 0.0); return 1; }
 
+// Scripts can come from a teammate or a downloaded project, so `fs` only reaches files inside the
+// project folder (the game's own folder once exported).
 int LuaFsReadFile(lua_State* L) {
-    const char* path = luaL_checkstring(L, 1);
-    std::ifstream in(path, std::ios::binary);
-    if (!in) { lua_pushnil(L); lua_pushstring(L, "Failed to open file"); return 2; }
-    std::ostringstream ss; ss << in.rdbuf();
-    std::string data = ss.str();
+    std::string data;
+    const auto path = ResolveInside(std::filesystem::current_path(), luaL_checkstring(L, 1));
+    if (!path || !ReadFile(*path, data)) {
+        lua_pushnil(L);
+        lua_pushstring(L, path ? "Failed to open file" : "Only files inside the project folder can be read");
+        return 2;
+    }
     lua_pushlstring(L, data.data(), data.size());
     return 1;
 }
 
 int LuaFsWriteFile(lua_State* L) {
-    const char* path = luaL_checkstring(L, 1);
     size_t len = 0; const char* data = luaL_checklstring(L, 2, &len);
-    std::ofstream out(path, std::ios::binary);
-    if (!out) { lua_pushboolean(L, 0); return 1; }
-    out.write(data, static_cast<std::streamsize>(len));
-    lua_pushboolean(L, out.good() ? 1 : 0);
+    const auto path = ResolveInside(std::filesystem::current_path(), luaL_checkstring(L, 1));
+    lua_pushboolean(L, path && WriteFileAtomic(*path, std::string(data, len)) ? 1 : 0);
     return 1;
 }
 
@@ -571,6 +573,49 @@ int Settings_NewIndex(lua_State* L) {
     else if (std::strcmp(key, "Quality") == 0)         luaL_error(L, "Use Settings.SetQuality(\"...\") to change Quality");
     else luaL_error(L, "'%s' is not a member of Settings", key);
     g.Clamp();
+    return 0;
+}
+
+// -----------------------------------------------------------------------------
+// workspace.CurrentCamera
+// -----------------------------------------------------------------------------
+
+void PushCamera(lua_State* L) {
+    lua_newuserdata(L, 1); luaL_getmetatable(L, kMtCamera); lua_setmetatable(L, -2);
+}
+
+SceneCamera& CheckCamera(lua_State* L) {
+    LuaEngine* eng = GetEngine(L);
+    if (!eng || !eng->GetCamera()) luaL_error(L, "CurrentCamera is not available here");
+    return *eng->GetCamera();
+}
+
+int Camera_Index(lua_State* L) {
+    const char* key = luaL_checkstring(L, 2);
+    const SceneCamera& c = CheckCamera(L);
+    if (std::strcmp(key, "CFrame") == 0) {
+        PushCFrame(L, glm::inverse(glm::lookAt(c.position, c.position + c.GetForward(), glm::vec3(0.0f, 1.0f, 0.0f))));
+        return 1;
+    }
+    if (std::strcmp(key, "Position") == 0)    { PushVector3(L, c.position); return 1; }
+    if (std::strcmp(key, "FieldOfView") == 0) { lua_pushnumber(L, c.fovDeg); return 1; }
+    luaL_error(L, "'%s' is not a member of Camera", key);
+    return 0;
+}
+
+int Camera_NewIndex(lua_State* L) {
+    const char* key = luaL_checkstring(L, 2);
+    SceneCamera& c = CheckCamera(L);
+    if (std::strcmp(key, "CFrame") == 0) { // The camera has no roll, only its direction is used
+        const glm::mat4 m = CheckCFrame(L, 3);
+        const glm::vec3 position(m[3]);
+        if (!std::isfinite(position.x + position.y + position.z)) luaL_error(L, "Camera position is not a number");
+        c.position = position;
+        c.LookAlong(-glm::vec3(m[2]));
+    }
+    else if (std::strcmp(key, "Position") == 0)    c.position = CheckVector3(L, 3);
+    else if (std::strcmp(key, "FieldOfView") == 0) c.fovDeg = static_cast<float>(std::clamp(luaL_checknumber(L, 3), 10.0, 120.0));
+    else luaL_error(L, "'%s' is not a member of Camera", key);
     return 0;
 }
 
@@ -950,6 +995,7 @@ int Instance_Index(lua_State* L) {
     if (std::strcmp(key, "Raycast") == 0 && self == world->GetWorkspace()) {
         lua_pushcfunction(L, Workspace_Raycast, "Workspace.Raycast"); return 1;
     }
+    if (std::strcmp(key, "CurrentCamera") == 0 && self == world->GetWorkspace()) { PushCamera(L); return 1; }
     if (std::strcmp(key, "GetService") == 0 && self == world->GetDataModel()) {
         lua_pushcfunction(L, Instance_GetService, "DataModel.GetService"); return 1;
     }
@@ -1335,6 +1381,11 @@ void LuaEngine::RegisterBindings() {
     SetFieldFn(m_L, -1, "__newindex", Settings_NewIndex);
     lua_pop(m_L, 1);
 
+    luaL_newmetatable(m_L, kMtCamera);
+    SetFieldFn(m_L, -1, "__index",    Camera_Index);
+    SetFieldFn(m_L, -1, "__newindex", Camera_NewIndex);
+    lua_pop(m_L, 1);
+
     luaL_newmetatable(m_L, kMtInstance);
     SetFieldFn(m_L, -1, "__index",    Instance_Index);
     SetFieldFn(m_L, -1, "__newindex", Instance_NewIndex);
@@ -1366,11 +1417,20 @@ void LuaEngine::RunScriptEntity(entt::entity scriptEntity) {
     auto& reg = m_world->Registry();
     const auto& inst = reg.get<InstanceComponent>(scriptEntity);
     const auto& sc = reg.get<ScriptComponent>(scriptEntity);
-    if (!sc.enabled || sc.source.empty()) return;
+    if (!sc.enabled) return;
+    std::string source = sc.source;
+    if (!sc.filePath.empty()) { // A script stored in the project's scripts/ folder
+        const auto path = ResolveInside(std::filesystem::current_path(), sc.filePath);
+        if (!path || !ReadFile(*path, source)) {
+            Logger::Error("[" + inst.name + "] Script file not found in the project: " + sc.filePath);
+            return;
+        }
+    }
+    if (source.empty()) return;
 
     lua_CompileOptions opts{}; opts.optimizationLevel = 1; opts.debugLevel = 1;
     size_t sz = 0;
-    char* bc = luau_compile(sc.source.data(), sc.source.size(), &opts, &sz);
+    char* bc = luau_compile(source.data(), source.size(), &opts, &sz);
     if (!bc) { Logger::Error("[" + inst.name + "] Failed to compile Luau"); return; }
 
     int st = luau_load(m_L, ("=" + inst.name).c_str(), bc, sz, 0);
@@ -1405,12 +1465,13 @@ void LuaEngine::RunScriptsRecursive(entt::entity entity) {
 bool LuaEngine::Start(
     World& world, PhysicsWorld* physics, AnimationManager* anim,
     VfxManager* vfx, AudioEngine* audio, UiSystem* ui, InputService* input, GLFWwindow* window,
-    GraphicsSettings* graphics
+    GraphicsSettings* graphics, SceneCamera* camera
 ) {
     Stop();
     m_world = &world; m_physics = physics; m_anim = anim;
     m_vfx = vfx; m_audio = audio; m_ui = ui; m_input = input; m_window = window;
     m_graphics = graphics;
+    m_camera = camera;
     m_startTime = std::chrono::steady_clock::now();
 
     m_L = luaL_newstate();

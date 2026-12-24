@@ -1,5 +1,7 @@
 #pragma once
 
+#include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -10,11 +12,14 @@
 
 #include "editor/EditorCamera.hpp"
 #include "editor/GameExporter.hpp"
+#include "editor/ProjectTemplates.hpp"
+#include "editor/UserFiles.hpp"
 #include "engine/animation/AnimationSystem.hpp"
 #include "engine/audio/AudioEngine.hpp"
 #include "engine/ecs/World.hpp"
 #include "engine/input/InputService.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
+#include "engine/project/Project.hpp"
 #include "engine/render/Framebuffer.hpp"
 #include "engine/render/SceneRenderer.hpp"
 #include "engine/script/LuaEngine.hpp"
@@ -23,12 +28,14 @@
 
 namespace lego {
 
+void CenterNextModal(float width);
+
 class StudioApp {
 public:
     StudioApp() = default;
     ~StudioApp();
 
-    bool Init();
+    bool Init(const std::string& projectToOpen); // Empty = start on the Project Hub
     void Run();
     void Shutdown();
 
@@ -53,12 +60,45 @@ private:
     void DrawSceneModals();
     void DrawExportModal();
     void RunExport();
-    void OpenScene(const std::string& path);
+    bool OpenScene(const std::string& path);
+    void OpenSceneGuarded(const std::string& path);
+    void ReplaceEditWorld(const World& world, const SceneCamera& camera);
     void SaveScene();
     void MarkSceneSaved();
     bool HasUnsavedChanges() const;
     void ClearEditRuntime();
     SceneCamera CurrentSceneCamera() const;
+    void SetEditorCamera(const SceneCamera& camera);
+
+    // Projects (StudioHub.cpp)
+    void ShowHub();
+    void DrawHub();
+    void DrawNewProjectModal();
+    bool OpenProject(const std::filesystem::path& folderOrFile);
+    void CloseProject();
+    void RunGuarded(std::function<void()> action); // Asks about unsaved work first
+    void DrawUnsavedModal();
+    void UpdateAutosave();
+    void RemoveAutosave();
+    void DrawRecoveryModal();
+
+    // Project files (StudioAssets.cpp)
+    struct OpenTextFile { std::string path, text, saved; };
+    struct AssetEntry { std::string name; bool isFolder; std::uintmax_t size; };
+    enum class NewAsset { Script, Scene, VfxPreset, Folder };
+    void DrawAssetBrowserPanel();
+    void DrawNewAssetModal();
+    void RefreshAssetList();
+    void BeginCreateAsset(NewAsset kind);
+    void OpenAsset(const std::string& path);
+    void InsertAsset(const std::string& path);
+    std::string ImportFile(const std::filesystem::path& source, const std::string& folder); // Returns the new path
+    void ImportFiles(const std::vector<std::filesystem::path>& files);
+    int  LoadTextFile(const std::string& path); // Index into m_openFiles, -1 on failure
+    bool SaveTextFile(OpenTextFile& file);
+    bool SaveAllFiles();
+    void OnAssetChanged(const std::string& path);
+    void MakeAssetPathsRelative(entt::entity entity);
 
     void ApplyGraphicsSettings();
 
@@ -82,12 +122,43 @@ private:
     LuaEngine m_lua;
     EditorCamera m_camera;
 
+    Project m_project;
+    ProjectLock m_projectLock;
+    RecentProjects m_recent;
+    bool m_showHub = true;
+    bool m_quit = false;
+    std::string m_iniPath;
+    std::string m_hubError, m_hubSearch, m_openProjectPath;
+    std::string m_newProjectName, m_newProjectFolder, m_newProjectError;
+    int m_newProjectTemplate = 0;
+
+    std::function<void()> m_guardedAction;
+    std::vector<std::string> m_unsavedItems;
+    bool m_openUnsavedModal = false;
+    bool m_recoveryPending = false;     // An auto-save from a crash waits for the user's decision
+    double m_lastAutosaveTime = 0.0;
+
+    std::string m_assetFolder;          // Shown in the Asset Browser. Empty = project root
+    std::vector<AssetEntry> m_assetEntries;
+    double m_assetRefreshTime = 0.0;
+    NewAsset m_newAssetKind = NewAsset::Script;
+    std::string m_newAssetName;
+    bool m_openNewAsset = false;
+    std::vector<OpenTextFile> m_openFiles;
+    int m_activeFile = -1;              // Shown in the Script Editor instead of m_activeScript
+    bool m_focusScriptEditor = false;
+    bool m_scriptEditorFocused = false;
+    bool m_wasEditingItem = false;
+
+    SceneCamera m_playCamera;           // workspace.CurrentCamera during Play Mode
+    SceneCamera m_cameraBeforePlay;
+    bool m_scriptMovedCamera = false;
+
     GraphicsSettings m_playGraphics;    // Changed by the Luau `Settings` API during Play Mode
     GraphicsSettings m_appliedGraphics;
 
     std::string m_scenePath;            // Empty until the scene is saved or opened
     std::string m_savedScene;           // Last saved contents, to detect unsaved changes
-    std::string m_pendingOpenPath;
     std::string m_saveAsName;
     bool m_openSaveAs = false;
     bool m_openExport = false;

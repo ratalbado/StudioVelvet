@@ -1,13 +1,14 @@
 #include "engine/scene/SceneSerializer.hpp"
 
+#include <algorithm>
 #include <cmath>
-#include <fstream>
-#include <optional>
+#include <map>
 #include <sstream>
 
 #include "engine/core/Json.hpp"
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
+#include "engine/core/Uuid.hpp"
 #include "engine/vfx/VfxSerializer.hpp"
 
 namespace lego {
@@ -51,71 +52,32 @@ private:
     bool m_first = true;
 };
 
+// Collects { key, JSON text } pairs with the same calls as ObjectWriter.
+class PropertyList {
+public:
+    explicit PropertyList(InstanceProperties& out) : m_out(out) {}
+    template <typename T>
+    void Field(const char* key, const T& value) { m_out.emplace_back(key, ToJson(value)); }
+    template <typename WriteFn>
+    void Object(const char* key, WriteFn&& write) {
+        std::ostringstream os;
+        ObjectWriter object(os);
+        write(object, os);
+        object.End();
+        m_out.emplace_back(key, os.str());
+    }
+
+private:
+    InstanceProperties& m_out;
+};
+
 void WriteChildren(std::ostringstream& os, const World& world, entt::entity parent, int depth);
 
 void WriteEntity(std::ostringstream& os, const World& world, entt::entity e, int depth) {
-    const auto& reg  = world.Registry();
-    const auto& inst = reg.get<InstanceComponent>(e);
-
     ObjectWriter obj(os);
-    obj.Field("class", std::string(ClassTypeToString(inst.classType))).Field("name", inst.name);
-
-    if (const auto* tr = reg.try_get<TransformComponent>(e)) {
-        obj.Field("position", tr->position).Field("rotation", tr->rotation).Field("size", tr->size);
-    }
-    if (const auto* c = reg.try_get<PartComponent>(e)) {
-        obj.Key("part");
-        ObjectWriter(os).Field("color", c->color)
-            .Field("customVertPath", c->customVertPath).Field("customFragPath", c->customFragPath).End();
-    }
-    if (const auto* c = reg.try_get<PhysicsBodyComponent>(e)) {
-        obj.Key("physics");
-        ObjectWriter(os).Field("anchored", c->anchored).Field("canCollide", c->canCollide)
-            .Field("friction", c->friction).Field("restitution", c->restitution)
-            .Field("linearVelocity", c->linearVelocity).Field("angularVelocity", c->angularVelocity).End();
-    }
-    if (const auto* c = reg.try_get<MeshPartComponent>(e)) {
-        obj.Key("mesh");
-        ObjectWriter(os).Field("path", c->meshPath).End();
-    }
-    if (const auto* c = reg.try_get<AnimatorComponent>(e)) {
-        obj.Key("animator");
-        ObjectWriter(os).Field("clip", c->currentClip).Field("speed", c->speed)
-            .Field("looped", c->looped).Field("playing", c->playing).End();
-    }
-    if (const auto* c = reg.try_get<SoundComponent>(e)) {
-        obj.Key("sound");
-        ObjectWriter(os).Field("path", c->audioPath).Field("volume", c->volume).Field("pitch", c->pitch)
-            .Field("looped", c->looped).Field("playOnStart", c->playOnStart).Field("spatial3D", c->spatial3D)
-            .Field("minDistance", c->minDistance).Field("maxDistance", c->maxDistance).Field("group", c->group).End();
-    }
-    if (const auto* c = reg.try_get<ScreenGuiComponent>(e)) {
-        obj.Key("gui");
-        ObjectWriter(os).Field("path", c->documentPath).Field("enabled", c->enabled).Field("zIndex", c->zIndex).End();
-    }
-    if (const auto* c = reg.try_get<ScriptComponent>(e)) {
-        obj.Key("script");
-        ObjectWriter(os).Field("source", c->source).Field("filePath", c->filePath).Field("enabled", c->enabled).End();
-    }
-    if (const auto* c = reg.try_get<VfxSystemComponent>(e)) {
-        obj.Key("vfx");
-        ObjectWriter vfx(os);
-        vfx.Field("presetPath", c->presetPath);
-        vfx.Key("params");
-        ObjectWriter params(os);
-        for (const auto& [name, value] : c->params) {
-            params.Key(name);
-            ObjectWriter p(os);
-            p.Field("type", static_cast<int>(value.type));
-            if (value.type == VfxParamType::Float) p.Field("value", value.f);
-            else p.Field("value", value.v);
-            p.End();
-        }
-        params.End();
-        vfx.Key("system") << SerializeVfxSystemToJson(*c);
-        vfx.End();
-    }
-
+    obj.Field("class", std::string(ClassTypeToString(world.Registry().get<InstanceComponent>(e).classType)));
+    obj.Field("uuid", UuidToString(world.GetUuid(e)));
+    for (const auto& [key, json] : SerializeInstanceProperties(world, e)) obj.Key(key) << json;
     if (!world.GetChildren(e).empty()) {
         obj.Key("children");
         WriteChildren(os, world, e, depth);
@@ -146,20 +108,14 @@ void Read(const JsonValue& o, const char* key, int& v)         { if (auto* j = o
 void Read(const JsonValue& o, const char* key, float& v)       { if (auto* j = o.Get(key)) v = j->AsFloat(v); }
 void Read(const JsonValue& o, const char* key, std::string& v) { if (auto* j = o.Get(key)) v = j->AsStr(v); }
 void Read(const JsonValue& o, const char* key, glm::vec3& v)   { if (auto* j = o.Get(key)) v = j->AsVec3(v); }
-void Read(const JsonValue& o, const char* key, glm::quat& v) {
-    if (auto* j = o.Get(key)) {
-        const glm::vec4 q = j->AsVec4({v.w, v.x, v.y, v.z});
-        const glm::quat r(q.x, q.y, q.z, q.w);
-        if (glm::dot(r, r) > 1e-8f) v = glm::normalize(r);
-    }
-}
 
-std::optional<ClassType> ParseInstanceClass(const std::string& name) {
-    for (ClassType t : {ClassType::Folder, ClassType::Part, ClassType::MeshPart, ClassType::VfxSystem,
-                        ClassType::Sound, ClassType::ScreenGui, ClassType::Script}) {
-        if (name == ClassTypeToString(t)) return t;
-    }
-    return std::nullopt;
+void ReadValue(const JsonValue& j, glm::vec3& v) { v = j.AsVec3(v); }
+void ReadValue(const JsonValue& j, glm::quat& v) {
+    const glm::vec4 q = j.AsVec4({v.w, v.x, v.y, v.z});
+    const glm::quat r(q.x, q.y, q.z, q.w);
+    // Leave unit quaternions alone, so saving and loading never changes the last digit
+    const float length2 = glm::dot(r, r);
+    if (length2 > 1e-8f) v = std::abs(length2 - 1.0f) < 1e-5f ? r : glm::normalize(r);
 }
 
 bool ValidateChildren(const JsonValue& owner, std::string& error) {
@@ -169,7 +125,7 @@ bool ValidateChildren(const JsonValue& owner, std::string& error) {
     for (const auto& c : children->arr) {
         const JsonValue* cls = c.Get("class");
         const std::string name = cls ? cls->AsStr("") : "";
-        if (!ParseInstanceClass(name)) { error = "unknown class '" + name + "'"; return false; }
+        if (!InstanceClassFromString(name)) { error = "unknown class '" + name + "'"; return false; }
         if (!ValidateChildren(c, error)) return false;
     }
     return true;
@@ -178,77 +134,13 @@ bool ValidateChildren(const JsonValue& owner, std::string& error) {
 void LoadChildren(const JsonValue& owner, World& world, entt::entity parent);
 
 void LoadEntity(const JsonValue& j, World& world, entt::entity parent) {
-    std::string name = "Instance";
-    Read(j, "name", name);
-    const ClassType type = *ParseInstanceClass(j.Get("class")->AsStr(""));
-    const entt::entity e = world.CreateInstance(type, name, parent);
-    auto& reg = world.Registry();
-
-    auto& tr = reg.get<TransformComponent>(e);
-    Read(j, "position", tr.position);
-    Read(j, "rotation", tr.rotation);
-    Read(j, "size", tr.size);
-
-    if (auto* c = reg.try_get<PartComponent>(e)) if (auto* o = j.Get("part")) {
-        Read(*o, "color", c->color);
-        Read(*o, "customVertPath", c->customVertPath);
-        Read(*o, "customFragPath", c->customFragPath);
+    const ClassType type = *InstanceClassFromString(j.Get("class")->AsStr(""));
+    const entt::entity e = world.CreateInstance(type, "Instance", parent);
+    if (const JsonValue* uuid = j.Get("uuid")) {
+        // Keeps the new random id if the file has none, or has the same one twice after a hand merge
+        if (const auto value = UuidFromString(uuid->AsStr(""))) world.SetUuid(e, *value);
     }
-    if (auto* c = reg.try_get<PhysicsBodyComponent>(e)) if (auto* o = j.Get("physics")) {
-        Read(*o, "anchored", c->anchored);
-        Read(*o, "canCollide", c->canCollide);
-        Read(*o, "friction", c->friction);
-        Read(*o, "restitution", c->restitution);
-        Read(*o, "linearVelocity", c->linearVelocity);
-        Read(*o, "angularVelocity", c->angularVelocity);
-    }
-    if (auto* c = reg.try_get<MeshPartComponent>(e)) if (auto* o = j.Get("mesh")) {
-        Read(*o, "path", c->meshPath);
-    }
-    if (auto* c = reg.try_get<AnimatorComponent>(e)) if (auto* o = j.Get("animator")) {
-        Read(*o, "clip", c->currentClip);
-        Read(*o, "speed", c->speed);
-        Read(*o, "looped", c->looped);
-        Read(*o, "playing", c->playing);
-    }
-    if (auto* c = reg.try_get<SoundComponent>(e)) if (auto* o = j.Get("sound")) {
-        Read(*o, "path", c->audioPath);
-        Read(*o, "volume", c->volume);
-        Read(*o, "pitch", c->pitch);
-        Read(*o, "looped", c->looped);
-        Read(*o, "playOnStart", c->playOnStart);
-        Read(*o, "spatial3D", c->spatial3D);
-        Read(*o, "minDistance", c->minDistance);
-        Read(*o, "maxDistance", c->maxDistance);
-        Read(*o, "group", c->group);
-    }
-    if (auto* c = reg.try_get<ScreenGuiComponent>(e)) if (auto* o = j.Get("gui")) {
-        Read(*o, "path", c->documentPath);
-        Read(*o, "enabled", c->enabled);
-        Read(*o, "zIndex", c->zIndex);
-    }
-    if (auto* c = reg.try_get<ScriptComponent>(e)) if (auto* o = j.Get("script")) {
-        Read(*o, "source", c->source);
-        Read(*o, "filePath", c->filePath);
-        Read(*o, "enabled", c->enabled);
-    }
-    if (auto* c = reg.try_get<VfxSystemComponent>(e)) if (auto* o = j.Get("vfx")) {
-        if (auto* system = o->Get("system")) DeserializeVfxSystem(*system, *c);
-        Read(*o, "presetPath", c->presetPath);
-        c->params.clear();
-        if (auto* params = o->Get("params")) {
-            for (const auto& [key, p] : params->obj) {
-                VfxParamValue value;
-                int kind = 0;
-                Read(p, "type", kind);
-                value.type = (kind == 1) ? VfxParamType::Vector3 : (kind == 2) ? VfxParamType::Color3 : VfxParamType::Float;
-                if (value.type == VfxParamType::Float) Read(p, "value", value.f);
-                else Read(p, "value", value.v);
-                c->params[key] = value;
-            }
-        }
-    }
-
+    for (const auto& [key, value] : j.obj) ApplyInstanceProperty(world, e, key, value);
     LoadChildren(j, world, e);
 }
 
@@ -266,28 +158,219 @@ glm::vec3 SceneCamera::GetForward() const {
     return glm::normalize(glm::vec3(std::cos(yaw) * std::cos(pitch), std::sin(pitch), std::sin(yaw) * std::cos(pitch)));
 }
 
+std::optional<ClassType> InstanceClassFromString(const std::string& name) {
+    for (ClassType t : {ClassType::Folder, ClassType::Part, ClassType::MeshPart, ClassType::VfxSystem,
+                        ClassType::Sound, ClassType::ScreenGui, ClassType::Script}) {
+        if (name == ClassTypeToString(t)) return t;
+    }
+    return std::nullopt;
+}
+
+InstanceProperties SerializeInstanceProperties(const World& world, entt::entity e) {
+    const auto& reg = world.Registry();
+    InstanceProperties result;
+    PropertyList out(result);
+
+    if (const auto* c = reg.try_get<LightingComponent>(e)) {
+        out.Object("lighting", [&](ObjectWriter& o, std::ostringstream&) {
+            o.Field("sunDirection", c->sunDirection).Field("sunColor", c->sunColor)
+                .Field("shadowColor", c->shadowColor).Field("ambientColor", c->ambientColor)
+                .Field("celSteps", c->celSteps).Field("celSmoothness", c->celSmoothness)
+                .Field("rimColor", c->rimColor).Field("rimStrength", c->rimStrength)
+                .Field("outlineEnabled", c->outlineEnabled).Field("outlineThickness", c->outlineThickness)
+                .Field("outlineColor", c->outlineColor).Field("shadowsEnabled", c->shadowsEnabled)
+                .Field("fogEnabled", c->fogEnabled).Field("fogStart", c->fogStart).Field("fogEnd", c->fogEnd)
+                .Field("fogColor", c->fogColor).Field("bloomEnabled", c->bloomEnabled)
+                .Field("bloomThreshold", c->bloomThreshold).Field("bloomIntensity", c->bloomIntensity);
+        });
+    }
+    if (const auto* c = reg.try_get<SoundServiceComponent>(e)) {
+        out.Object("soundService", [&](ObjectWriter& o, std::ostringstream&) {
+            o.Field("masterVolume", c->masterVolume).Field("bgmVolume", c->bgmVolume)
+                .Field("sfxVolume", c->sfxVolume).Field("voiceVolume", c->voiceVolume);
+        });
+    }
+    if (world.IsProtectedService(e)) return result; // Nothing else about a service can be edited
+
+    out.Field("name", reg.get<InstanceComponent>(e).name);
+    if (const auto* c = reg.try_get<TransformComponent>(e)) {
+        out.Field("position", c->position);
+        out.Field("rotation", c->rotation);
+        out.Field("size", c->size);
+    }
+    if (const auto* c = reg.try_get<PartComponent>(e)) {
+        out.Object("part", [&](ObjectWriter& o, std::ostringstream&) {
+            o.Field("color", c->color).Field("customVertPath", c->customVertPath).Field("customFragPath", c->customFragPath);
+        });
+    }
+    if (const auto* c = reg.try_get<PhysicsBodyComponent>(e)) {
+        out.Object("physics", [&](ObjectWriter& o, std::ostringstream&) {
+            o.Field("anchored", c->anchored).Field("canCollide", c->canCollide)
+                .Field("friction", c->friction).Field("restitution", c->restitution)
+                .Field("linearVelocity", c->linearVelocity).Field("angularVelocity", c->angularVelocity);
+        });
+    }
+    if (const auto* c = reg.try_get<MeshPartComponent>(e)) {
+        out.Object("mesh", [&](ObjectWriter& o, std::ostringstream&) { o.Field("path", c->meshPath); });
+    }
+    if (const auto* c = reg.try_get<AnimatorComponent>(e)) {
+        out.Object("animator", [&](ObjectWriter& o, std::ostringstream&) {
+            o.Field("clip", c->currentClip).Field("speed", c->speed).Field("looped", c->looped).Field("playing", c->playing);
+        });
+    }
+    if (const auto* c = reg.try_get<SoundComponent>(e)) {
+        out.Object("sound", [&](ObjectWriter& o, std::ostringstream&) {
+            o.Field("path", c->audioPath).Field("volume", c->volume).Field("pitch", c->pitch)
+                .Field("looped", c->looped).Field("playOnStart", c->playOnStart).Field("spatial3D", c->spatial3D)
+                .Field("minDistance", c->minDistance).Field("maxDistance", c->maxDistance).Field("group", c->group);
+        });
+    }
+    if (const auto* c = reg.try_get<ScreenGuiComponent>(e)) {
+        out.Object("gui", [&](ObjectWriter& o, std::ostringstream&) {
+            o.Field("path", c->documentPath).Field("enabled", c->enabled).Field("zIndex", c->zIndex);
+        });
+    }
+    if (const auto* c = reg.try_get<ScriptComponent>(e)) {
+        out.Object("script", [&](ObjectWriter& o, std::ostringstream&) {
+            o.Field("source", c->source).Field("filePath", c->filePath).Field("enabled", c->enabled);
+        });
+    }
+    if (const auto* c = reg.try_get<VfxSystemComponent>(e)) {
+        out.Object("vfx", [&](ObjectWriter& vfx, std::ostringstream& os) {
+            vfx.Field("presetPath", c->presetPath);
+            vfx.Key("params");
+            ObjectWriter params(os);
+            const std::map<std::string, VfxParamValue> sorted(c->params.begin(), c->params.end()); // Same text every time
+            for (const auto& [name, value] : sorted) {
+                params.Key(name);
+                ObjectWriter p(os);
+                p.Field("type", static_cast<int>(value.type));
+                if (value.type == VfxParamType::Float) p.Field("value", value.f);
+                else p.Field("value", value.v);
+                p.End();
+            }
+            params.End();
+            vfx.Key("system") << SerializeVfxSystemToJson(*c);
+        });
+    }
+    return result;
+}
+
+void ApplyInstanceProperty(World& world, entt::entity e, const std::string& key, const JsonValue& o) {
+    auto& reg = world.Registry();
+    if (world.IsProtectedService(e)) {
+        if (auto* c = reg.try_get<LightingComponent>(e); c && key == "lighting") {
+            Read(o, "sunDirection", c->sunDirection);         Read(o, "sunColor", c->sunColor);
+            Read(o, "shadowColor", c->shadowColor);           Read(o, "ambientColor", c->ambientColor);
+            Read(o, "celSteps", c->celSteps);                 Read(o, "celSmoothness", c->celSmoothness);
+            Read(o, "rimColor", c->rimColor);                 Read(o, "rimStrength", c->rimStrength);
+            Read(o, "outlineEnabled", c->outlineEnabled);     Read(o, "outlineThickness", c->outlineThickness);
+            Read(o, "outlineColor", c->outlineColor);         Read(o, "shadowsEnabled", c->shadowsEnabled);
+            Read(o, "fogEnabled", c->fogEnabled);             Read(o, "fogStart", c->fogStart);
+            Read(o, "fogEnd", c->fogEnd);                     Read(o, "fogColor", c->fogColor);
+            Read(o, "bloomEnabled", c->bloomEnabled);         Read(o, "bloomThreshold", c->bloomThreshold);
+            Read(o, "bloomIntensity", c->bloomIntensity);
+        }
+        if (auto* c = reg.try_get<SoundServiceComponent>(e); c && key == "soundService") {
+            Read(o, "masterVolume", c->masterVolume);         Read(o, "bgmVolume", c->bgmVolume);
+            Read(o, "sfxVolume", c->sfxVolume);               Read(o, "voiceVolume", c->voiceVolume);
+        }
+        return;
+    }
+
+    if (key == "name") { auto& name = reg.get<InstanceComponent>(e).name; name = o.AsStr(name); return; }
+    if (auto* c = reg.try_get<TransformComponent>(e); c && (key == "position" || key == "rotation" || key == "size")) {
+        if (key == "position") ReadValue(o, c->position);
+        else if (key == "rotation") ReadValue(o, c->rotation);
+        else ReadValue(o, c->size);
+        world.MarkTransformDirty(e);
+        return;
+    }
+    if (auto* c = reg.try_get<PartComponent>(e); c && key == "part") {
+        Read(o, "color", c->color);
+        Read(o, "customVertPath", c->customVertPath);
+        Read(o, "customFragPath", c->customFragPath);
+    }
+    if (auto* c = reg.try_get<PhysicsBodyComponent>(e); c && key == "physics") {
+        Read(o, "anchored", c->anchored);
+        Read(o, "canCollide", c->canCollide);
+        Read(o, "friction", c->friction);
+        Read(o, "restitution", c->restitution);
+        Read(o, "linearVelocity", c->linearVelocity);
+        Read(o, "angularVelocity", c->angularVelocity);
+    }
+    if (auto* c = reg.try_get<MeshPartComponent>(e); c && key == "mesh") Read(o, "path", c->meshPath);
+    if (auto* c = reg.try_get<AnimatorComponent>(e); c && key == "animator") {
+        Read(o, "clip", c->currentClip);
+        Read(o, "speed", c->speed);
+        Read(o, "looped", c->looped);
+        Read(o, "playing", c->playing);
+    }
+    if (auto* c = reg.try_get<SoundComponent>(e); c && key == "sound") {
+        Read(o, "path", c->audioPath);
+        Read(o, "volume", c->volume);
+        Read(o, "pitch", c->pitch);
+        Read(o, "looped", c->looped);
+        Read(o, "playOnStart", c->playOnStart);
+        Read(o, "spatial3D", c->spatial3D);
+        Read(o, "minDistance", c->minDistance);
+        Read(o, "maxDistance", c->maxDistance);
+        Read(o, "group", c->group);
+    }
+    if (auto* c = reg.try_get<ScreenGuiComponent>(e); c && key == "gui") {
+        Read(o, "path", c->documentPath);
+        Read(o, "enabled", c->enabled);
+        Read(o, "zIndex", c->zIndex);
+    }
+    if (auto* c = reg.try_get<ScriptComponent>(e); c && key == "script") {
+        Read(o, "source", c->source);
+        Read(o, "filePath", c->filePath);
+        Read(o, "enabled", c->enabled);
+    }
+    if (auto* c = reg.try_get<VfxSystemComponent>(e); c && key == "vfx") {
+        if (auto* system = o.Get("system")) DeserializeVfxSystem(*system, *c);
+        Read(o, "presetPath", c->presetPath);
+        c->params.clear();
+        if (auto* params = o.Get("params")) {
+            for (const auto& [name, p] : params->obj) {
+                VfxParamValue value;
+                int kind = 0;
+                Read(p, "type", kind);
+                value.type = (kind == 1) ? VfxParamType::Vector3 : (kind == 2) ? VfxParamType::Color3 : VfxParamType::Float;
+                if (value.type == VfxParamType::Float) Read(p, "value", value.f);
+                else Read(p, "value", value.v);
+                c->params[name] = value;
+            }
+        }
+    }
+}
+
+bool IsInstanceProperty(const std::string& key) {
+    static constexpr const char* kKeys[] = {
+        "name", "position", "rotation", "size", "part", "physics", "mesh", "animator", "sound", "gui", "script", "vfx",
+        "lighting", "soundService"
+    };
+    return std::any_of(std::begin(kKeys), std::end(kKeys), [&](const char* k) { return key == k; });
+}
+
+void SceneCamera::LookAlong(const glm::vec3& direction) {
+    const float length = glm::length(direction);
+    if (length < 1e-6f) return;
+    const glm::vec3 d = direction / length;
+    pitchDeg = glm::degrees(std::asin(glm::clamp(d.y, -1.0f, 1.0f)));
+    pitchDeg = glm::clamp(pitchDeg, -89.0f, 89.0f);
+    if (std::abs(d.x) + std::abs(d.z) > 1e-6f) yawDeg = glm::degrees(std::atan2(d.z, d.x));
+}
+
 std::string SerializeScene(const World& world, const SceneCamera& camera) {
     std::ostringstream os;
     os << "{\n  \"format\": \"lego-scene\",\n  \"version\": 1,\n  \"camera\": ";
     ObjectWriter(os).Field("position", camera.position).Field("yaw", camera.yawDeg)
         .Field("pitch", camera.pitchDeg).Field("fov", camera.fovDeg).End();
 
-    const LightingComponent& l = world.GetLightingSettings();
-    os << ",\n  \"lighting\": ";
-    ObjectWriter(os).Field("sunDirection", l.sunDirection).Field("sunColor", l.sunColor)
-        .Field("shadowColor", l.shadowColor).Field("ambientColor", l.ambientColor)
-        .Field("celSteps", l.celSteps).Field("celSmoothness", l.celSmoothness)
-        .Field("rimColor", l.rimColor).Field("rimStrength", l.rimStrength)
-        .Field("outlineEnabled", l.outlineEnabled).Field("outlineThickness", l.outlineThickness)
-        .Field("outlineColor", l.outlineColor).Field("shadowsEnabled", l.shadowsEnabled)
-        .Field("fogEnabled", l.fogEnabled).Field("fogStart", l.fogStart).Field("fogEnd", l.fogEnd)
-        .Field("fogColor", l.fogColor).Field("bloomEnabled", l.bloomEnabled)
-        .Field("bloomThreshold", l.bloomThreshold).Field("bloomIntensity", l.bloomIntensity).End();
-
-    const SoundServiceComponent& s = world.GetSoundServiceSettings();
-    os << ",\n  \"soundService\": ";
-    ObjectWriter(os).Field("masterVolume", s.masterVolume).Field("bgmVolume", s.bgmVolume)
-        .Field("sfxVolume", s.sfxVolume).Field("voiceVolume", s.voiceVolume).End();
+    for (entt::entity service : {world.GetLighting(), world.GetSoundService()}) {
+        for (const auto& [key, json] : SerializeInstanceProperties(world, service)) os << ",\n  " << JsonEscape(key) << ": " << json;
+    }
 
     const std::pair<const char*, entt::entity> containers[] = {
         {"game", world.GetDataModel()}, {"Workspace", world.GetWorkspace()}, {"Lighting", world.GetLighting()},
@@ -327,24 +410,8 @@ bool DeserializeScene(const std::string& json, World& world, SceneCamera& camera
         Read(*c, "pitch", camera.pitchDeg);
         Read(*c, "fov", camera.fovDeg);
     }
-    if (auto* o = root.Get("lighting")) {
-        auto& l = world.Registry().get<LightingComponent>(world.GetLighting());
-        Read(*o, "sunDirection", l.sunDirection);         Read(*o, "sunColor", l.sunColor);
-        Read(*o, "shadowColor", l.shadowColor);           Read(*o, "ambientColor", l.ambientColor);
-        Read(*o, "celSteps", l.celSteps);                 Read(*o, "celSmoothness", l.celSmoothness);
-        Read(*o, "rimColor", l.rimColor);                 Read(*o, "rimStrength", l.rimStrength);
-        Read(*o, "outlineEnabled", l.outlineEnabled);     Read(*o, "outlineThickness", l.outlineThickness);
-        Read(*o, "outlineColor", l.outlineColor);         Read(*o, "shadowsEnabled", l.shadowsEnabled);
-        Read(*o, "fogEnabled", l.fogEnabled);             Read(*o, "fogStart", l.fogStart);
-        Read(*o, "fogEnd", l.fogEnd);                     Read(*o, "fogColor", l.fogColor);
-        Read(*o, "bloomEnabled", l.bloomEnabled);         Read(*o, "bloomThreshold", l.bloomThreshold);
-        Read(*o, "bloomIntensity", l.bloomIntensity);
-    }
-    if (auto* o = root.Get("soundService")) {
-        auto& s = world.Registry().get<SoundServiceComponent>(world.GetSoundService());
-        Read(*o, "masterVolume", s.masterVolume);         Read(*o, "bgmVolume", s.bgmVolume);
-        Read(*o, "sfxVolume", s.sfxVolume);               Read(*o, "voiceVolume", s.voiceVolume);
-    }
+    if (auto* o = root.Get("lighting")) ApplyInstanceProperty(world, world.GetLighting(), "lighting", *o);
+    if (auto* o = root.Get("soundService")) ApplyInstanceProperty(world, world.GetSoundService(), "soundService", *o);
 
     auto load = [&](const char* name, entt::entity parent) {
         if (auto* service = services->Get(name)) LoadChildren(*service, world, parent);
@@ -359,30 +426,19 @@ bool DeserializeScene(const std::string& json, World& world, SceneCamera& camera
 }
 
 bool SaveSceneFile(const std::string& path, const World& world, const SceneCamera& camera) {
-    const std::filesystem::path file = PathFromUtf8(path);
-    std::error_code ec;
-    if (file.has_parent_path()) std::filesystem::create_directories(file.parent_path(), ec);
-
-    std::ofstream out(file, std::ios::binary);
-    out << SerializeScene(world, camera);
-    out.close();
-    if (!out) {
-        Logger::Error("Failed to save scene: " + path);
-        return false;
-    }
-    return true;
+    if (WriteFileAtomic(PathFromUtf8(path), SerializeScene(world, camera))) return true;
+    Logger::Error("Failed to save scene: " + path);
+    return false;
 }
 
 bool LoadSceneFile(const std::string& path, World& world, SceneCamera& camera) {
-    std::ifstream in(PathFromUtf8(path), std::ios::binary);
-    if (!in) {
+    std::string text;
+    if (!ReadFile(PathFromUtf8(path), text)) {
         Logger::Error("Could not open scene: " + path);
         return false;
     }
-    std::ostringstream ss;
-    ss << in.rdbuf();
     std::string error;
-    if (!DeserializeScene(ss.str(), world, camera, error)) {
+    if (!DeserializeScene(text, world, camera, error)) {
         Logger::Error("Could not load scene " + path + ": " + error);
         return false;
     }

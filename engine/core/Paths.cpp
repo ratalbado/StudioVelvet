@@ -1,5 +1,11 @@
 #include "engine/core/Paths.hpp"
 
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <sstream>
+#include <system_error>
+
 #ifdef _WIN32
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN
@@ -40,6 +46,76 @@ std::filesystem::path PathFromUtf8(const std::string& utf8) {
 std::string PathToUtf8(const std::filesystem::path& path) {
     const std::u8string s = path.generic_u8string();
     return std::string(s.begin(), s.end());
+}
+
+namespace {
+
+// Names like "con" or "nul.txt" open a device on Windows instead of a file
+bool IsDeviceName(const std::string& part) {
+    std::string stem = part.substr(0, part.find('.'));
+    for (char& c : stem) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul") return true;
+    return stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && std::isdigit(static_cast<unsigned char>(stem[3]));
+}
+
+} // namespace
+
+std::optional<std::filesystem::path> ResolveInside(const std::filesystem::path& root, const std::string& relative) {
+    std::string text = relative;
+    std::replace(text.begin(), text.end(), '\\', '/');
+    if (text.empty() || text.size() > 1024 || text.front() == '/') return std::nullopt;
+
+    std::istringstream parts(text);
+    std::string part, clean;
+    while (std::getline(parts, part, '/')) {
+        if (part.empty() || part == ".") continue;
+        if (part == ".." || part.back() == ' ' || part.back() == '.' || IsDeviceName(part)) return std::nullopt;
+        for (const char c : part) {
+            if (static_cast<unsigned char>(c) < 32 || std::string_view("<>:\"|?*").find(c) != std::string_view::npos) return std::nullopt;
+        }
+        clean += (clean.empty() ? "" : "/") + part;
+    }
+    if (clean.empty()) return std::nullopt;
+
+    try {
+        std::error_code ec;
+        const std::filesystem::path base = std::filesystem::weakly_canonical(root, ec);
+        const std::filesystem::path full = base / PathFromUtf8(clean);
+        const std::filesystem::path real = std::filesystem::weakly_canonical(full, ec); // Follows links
+        if (ec) return std::nullopt;
+        const std::filesystem::path inside = real.lexically_relative(base);
+        if (inside.empty() || *inside.begin() == "..") return std::nullopt;
+        return full;
+    } catch (const std::system_error&) { // Not valid UTF-8
+        return std::nullopt;
+    }
+}
+
+bool ReadFile(const std::filesystem::path& path, std::string& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    out = ss.str();
+    return true;
+}
+
+bool WriteFileAtomic(const std::filesystem::path& path, const std::string& data) {
+    std::error_code ec;
+    if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
+    std::filesystem::path temp = path;
+    temp += ".tmp";
+    {
+        std::ofstream out(temp, std::ios::binary);
+        out << data;
+        out.close();
+        if (!out) { std::filesystem::remove(temp, ec); return false; }
+    }
+    std::filesystem::rename(temp, path, ec);
+    if (!ec) return true;
+    std::error_code ignored;
+    std::filesystem::remove(temp, ignored);
+    return false;
 }
 
 } // namespace lego

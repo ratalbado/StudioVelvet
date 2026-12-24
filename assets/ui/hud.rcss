@@ -1,5 +1,5 @@
 body {
-    font-family: "Segoe UI", "DejaVu Sans", sans-serif;
+    font-family: sans-serif;
     position: fixed;
     top: 0;
     left: 0;
@@ -12,6 +12,9 @@ body {
     pointer-events: none;
     color: #f4f7ff;
 }
+
+/* RmlUi has no built-in styles: without this every <div> flows like text */
+div { display: block; }
 
 #hud-root {
     position: relative;

@@ -49,6 +49,12 @@ struct InstanceComponent {
     ClassType classType = ClassType::Part;
 };
 
+// Permanent identity of an Instance: the same on every PC, in saved scenes and across Play/Stop
+// (entt::entity numbers are not). Change it only through World::SetUuid.
+struct UuidComponent {
+    uint64_t value = 0;
+};
+
 struct HierarchyComponent {
     entt::entity parent      = entt::null;
     entt::entity firstChild  = entt::null;

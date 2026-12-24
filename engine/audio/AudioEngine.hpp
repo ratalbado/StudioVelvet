@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -11,6 +12,9 @@
 
 namespace lego {
 
+// Generates the four small .wav files of the default scene in <projectRoot>/assets/audio, if missing.
+void WriteStarterAudioFiles(const std::filesystem::path& projectRoot);
+
 class AudioEngine {
 public:
     AudioEngine();
@@ -19,9 +23,8 @@ public:
     AudioEngine(const AudioEngine&) = delete;
     AudioEngine& operator=(const AudioEngine&) = delete;
 
-    // Initializes miniaudio ma_engine + Master/BGM/SFX/Voice mixer groups
-    // and generates lightweight starter .wav files in assets/audio/ if missing.
-    bool Init(bool createStarterFiles = true); // Exported games pass false
+    // Initializes miniaudio ma_engine + Master/BGM/SFX/Voice mixer groups.
+    bool Init();
     void Shutdown();
     bool IsInitialized() const;
 

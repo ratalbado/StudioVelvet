@@ -15,6 +15,7 @@
 #include "engine/ecs/World.hpp"
 #include "engine/input/InputService.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
+#include "engine/scene/SceneSerializer.hpp"
 #include "engine/ui/UiSystem.hpp"
 #include "engine/vfx/VfxSystem.hpp"
 
@@ -47,7 +48,8 @@ public:
         UiSystem* ui = nullptr,
         InputService* input = nullptr,
         GLFWwindow* window = nullptr,
-        GraphicsSettings* graphics = nullptr // Written by the Luau `Settings` API; the host applies it
+        GraphicsSettings* graphics = nullptr, // Written by the Luau `Settings` API; the host applies it
+        SceneCamera* camera = nullptr         // workspace.CurrentCamera; the host renders from it
     );
     void Step(float dt);
     void DispatchTouchEvents(const std::vector<TouchEvent>& events);
@@ -67,6 +69,7 @@ public:
     InputService* GetInput() const { return m_input; }
     GLFWwindow* GetWindow() const { return m_window; }
     GraphicsSettings* GetGraphics() const { return m_graphics; }
+    SceneCamera* GetCamera() const { return m_camera; }
 
     struct SignalConnection {
         int          id        = 0;
@@ -99,6 +102,7 @@ private:
     InputService* m_input = nullptr;
     GLFWwindow* m_window = nullptr;
     GraphicsSettings* m_graphics = nullptr;
+    SceneCamera* m_camera = nullptr;
 
     int m_nextConnId = 1;
     std::vector<SignalConnection> m_connections;

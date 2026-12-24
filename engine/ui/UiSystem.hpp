@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -18,6 +19,9 @@ struct UiCallbackEvent {
     bool         hoverIn   = false; // Valid when !isClick
 };
 
+// Writes the default HUD (assets/ui/hud.rml + hud.rcss) into a project, if missing.
+void WriteStarterHudFiles(const std::filesystem::path& projectRoot);
+
 class UiSystem {
 public:
     UiSystem();
@@ -26,9 +30,9 @@ public:
     UiSystem(const UiSystem&) = delete;
     UiSystem& operator=(const UiSystem&) = delete;
 
-    // Initializes RmlUi 6.x with our custom GLAD OpenGL 3.3 RenderInterface & SystemInterface
-    // and generates starter Genshin/ZZZ-style assets/ui/hud.rml + hud.rcss if missing.
-    bool Init(bool createStarterFiles = true); // Exported games pass false
+    // Initializes RmlUi 6.x with our custom GLAD OpenGL 3.3 RenderInterface & SystemInterface.
+    // Loads assets/fonts/default.ttf if the current project has one.
+    bool Init();
     void Shutdown();
     bool IsInitialized() const;
 

@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include <entt/entt.hpp>
@@ -41,6 +42,11 @@ public:
                entity == m_starterGui;
     }
 
+    // Permanent Instance ids (see UuidComponent). The services always have the same five.
+    uint64_t GetUuid(entt::entity entity) const;
+    entt::entity FindByUuid(uint64_t uuid) const;       // entt::null if there is none
+    bool SetUuid(entt::entity entity, uint64_t uuid);   // False if another Instance has it
+
     entt::entity CreateInstance(ClassType type, const std::string& name, entt::entity parent = entt::null);
     entt::entity CreateInstanceByClassName(std::string_view className, entt::entity parent = entt::null);
 
@@ -67,7 +73,10 @@ private:
     void DestroyRecursive(entt::entity entity);
     void UpdateSubtreeTransforms(entt::entity entity, const glm::mat4& parentWorld, bool parentDirty);
 
+    void AssignUuid(entt::entity entity, uint64_t uuid);
+
     entt::registry m_registry;
+    std::unordered_map<uint64_t, entt::entity> m_byUuid;
     entt::entity m_dataModel    = entt::null;
     entt::entity m_workspace    = entt::null;
     entt::entity m_lighting     = entt::null;

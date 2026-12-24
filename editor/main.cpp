@@ -1,8 +1,9 @@
 #include "editor/StudioApp.hpp"
 
-int main() {
+// LegoStudio [project folder or project.lego.json]
+int main(int argc, char** argv) {
     lego::StudioApp app;
-    if (!app.Init()) {
+    if (!app.Init(argc > 1 ? argv[1] : "")) {
         return 1;
     }
     app.Run();

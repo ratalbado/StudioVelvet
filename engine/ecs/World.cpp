@@ -4,6 +4,8 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "engine/core/Uuid.hpp"
+
 namespace lego {
 
 namespace {
@@ -213,12 +215,15 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- Smooth WASD hero movement when not holding right-mouse fly camera!
+    -- Smooth WASD hero movement (relative to the camera) when not holding right-mouse fly camera!
     if not menuOpen and not UserInputService:IsMouseButtonDown("MouseButton2") then
         local mx = (UserInputService:IsKeyDown("D") and 1 or 0) - (UserInputService:IsKeyDown("A") and 1 or 0)
         local mz = (UserInputService:IsKeyDown("S") and 1 or 0) - (UserInputService:IsKeyDown("W") and 1 or 0)
         if mx ~= 0 or mz ~= 0 then
-            local move = Vector3.new(mx, 0, mz).Unit * (6.5 * dt)
+            local look = workspace.CurrentCamera.CFrame.LookVector
+            local forward = Vector3.new(look.X, 0, look.Z).Unit
+            local right = forward:Cross(Vector3.yAxis)
+            local move = (right * mx - forward * mz).Unit * (6.5 * dt)
             hero.Position = hero.Position + move
         end
     end
@@ -233,11 +238,14 @@ World::World() {
 
 void World::ResetEmpty() {
     m_registry.clear();
+    m_byUuid.clear();
+    uint64_t serviceUuid = 1;
 
     auto makeService = [&](const char* name, ClassType type) {
         entt::entity e = m_registry.create();
         m_registry.emplace<InstanceComponent>(e, InstanceComponent{name, type});
         m_registry.emplace<HierarchyComponent>(e);
+        AssignUuid(e, serviceUuid++);
         m_registry.emplace<TransformComponent>(e, TransformComponent{
             glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(1.0f), glm::mat4(1.0f)
         });
@@ -257,6 +265,30 @@ void World::ResetEmpty() {
     AppendChild(m_dataModel, m_lighting);
     AppendChild(m_dataModel, m_soundService);
     AppendChild(m_dataModel, m_starterGui);
+}
+
+void World::AssignUuid(entt::entity entity, uint64_t uuid) {
+    m_registry.emplace_or_replace<UuidComponent>(entity, UuidComponent{uuid});
+    m_byUuid[uuid] = entity;
+}
+
+uint64_t World::GetUuid(entt::entity entity) const {
+    const auto* c = IsValid(entity) ? m_registry.try_get<UuidComponent>(entity) : nullptr;
+    return c ? c->value : 0;
+}
+
+entt::entity World::FindByUuid(uint64_t uuid) const {
+    const auto it = m_byUuid.find(uuid);
+    return it != m_byUuid.end() ? it->second : entt::null;
+}
+
+bool World::SetUuid(entt::entity entity, uint64_t uuid) {
+    if (!IsValid(entity) || IsProtectedService(entity) || uuid < kFirstRandomUuid) return false;
+    const entt::entity owner = FindByUuid(uuid);
+    if (owner != entt::null) return owner == entity;
+    m_byUuid.erase(GetUuid(entity));
+    AssignUuid(entity, uuid);
+    return true;
 }
 
 const LightingComponent& World::GetLightingSettings() const {
@@ -383,6 +415,7 @@ entt::entity World::CreateInstance(ClassType type, const std::string& name, entt
     entt::entity e = m_registry.create();
     m_registry.emplace<InstanceComponent>(e, InstanceComponent{name, type});
     m_registry.emplace<HierarchyComponent>(e);
+    AssignUuid(e, GenerateUuid());
 
     TransformComponent tr;
     if (type == ClassType::Part) {
@@ -503,6 +536,7 @@ bool World::SetParent(entt::entity child, entt::entity newParent, bool keepWorld
 
 void World::DestroyRecursive(entt::entity entity) {
     for (entt::entity c : GetChildren(entity)) DestroyRecursive(c);
+    m_byUuid.erase(GetUuid(entity));
     m_registry.destroy(entity);
 }
 
@@ -519,6 +553,7 @@ entt::entity World::CloneEntity(entt::entity source, entt::entity newParent) {
     entt::entity dst = m_registry.create();
     m_registry.emplace<InstanceComponent>(dst, srcInst);
     m_registry.emplace<HierarchyComponent>(dst);
+    AssignUuid(dst, GenerateUuid());
 
     if (auto* tr = m_registry.try_get<TransformComponent>(source)) {
         m_registry.emplace<TransformComponent>(dst, *tr);
@@ -629,6 +664,7 @@ void World::SetWorldTransform(entt::entity entity, const glm::vec3& worldPos, co
 
 void World::CloneTo(World& dst) const {
     dst.m_registry.clear();
+    dst.m_byUuid.clear();
     std::unordered_map<entt::entity, entt::entity> remap;
 
     auto view = m_registry.view<InstanceComponent>();
@@ -644,6 +680,7 @@ void World::CloneTo(World& dst) const {
     for (entt::entity srcEnt : view) {
         entt::entity dstEnt = remap[srcEnt];
         dst.m_registry.emplace<InstanceComponent>(dstEnt, m_registry.get<InstanceComponent>(srcEnt));
+        dst.AssignUuid(dstEnt, GetUuid(srcEnt));
 
         const auto& srcH = m_registry.get<HierarchyComponent>(srcEnt);
         HierarchyComponent dstH;

@@ -103,8 +103,8 @@ int main() {
     lego::Framebuffer sceneFbo;
     sceneFbo.SetGameOnly(true);
     if (!renderer.Init() || !vfx.Init()) return Fail("Could not set up the graphics shaders.");
-    audio.Init(false);
-    ui.Init(false);
+    audio.Init();
+    ui.Init();
 
     renderer.SetMeshDrawProvider([&](const lego::World& w, entt::entity e, lego::CustomMeshDraw& out) {
         return anim.FillMeshDraw(w, e, out);
@@ -120,11 +120,9 @@ int main() {
     ui.Update(world, std::max(1, winW), std::max(1, winH));
     physics.Start(world);
     audio.StartPlayOnStartSounds(world);
-    lua.Start(world, &physics, &anim, &vfx, &audio, &ui, &input, window, &settings);
+    lua.Start(world, &physics, &anim, &vfx, &audio, &ui, &input, window, &settings, &camera);
 
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
-    const glm::vec3 forward = camera.GetForward();
-    const glm::mat4 view = glm::lookAt(camera.position, camera.position + forward, up);
 
     double prevTime = glfwGetTime();
     while (!glfwWindowShouldClose(window)) {
@@ -160,6 +158,8 @@ int main() {
         physics.Update(world, dt);
         lua.DispatchTouchEvents(physics.ConsumeTouchEvents());
         lua.Step(dt);
+        const glm::vec3 forward = camera.GetForward(); // Scripts can move workspace.CurrentCamera
+        const glm::mat4 view = glm::lookAt(camera.position, camera.position + forward, up);
         anim.Update(world, dt);
         vfx.SetMaxParticles(settings.maxParticles);
         vfx.Update(world, dt, &physics, &anim);

@@ -3,8 +3,6 @@
 #include "editor/StudioApp.hpp"
 
 #include <algorithm>
-#include <fstream>
-#include <sstream>
 
 #include <imgui_stdlib.h>
 
@@ -17,29 +15,20 @@ namespace lego {
 
 namespace {
 
-constexpr const char* kSceneFolder    = "assets/scenes";
-constexpr const char* kSceneExtension = ".scene.json";
-
-std::vector<std::string> ListSceneFiles() {
-    std::vector<std::string> scenes;
-    std::error_code ec;
-    for (const auto& entry : fs::directory_iterator(kSceneFolder, ec)) {
-        const std::string path = PathToUtf8(entry.path());
-        if (path.ends_with(kSceneExtension)) scenes.push_back(path);
-    }
-    std::sort(scenes.begin(), scenes.end());
-    return scenes;
-}
-
-void CenterNextModal(float width) {
-    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Appearing);
-}
+constexpr const char* kSceneFolder    = Project::kSceneFolder;
+constexpr const char* kSceneExtension = Project::kSceneExtension;
 
 } // namespace
 
 SceneCamera StudioApp::CurrentSceneCamera() const {
     return SceneCamera{m_camera.position, m_camera.yawDeg, m_camera.pitchDeg, m_camera.fovDeg};
+}
+
+void StudioApp::SetEditorCamera(const SceneCamera& camera) {
+    m_camera.position = camera.position;
+    m_camera.yawDeg   = camera.yawDeg;
+    m_camera.pitchDeg = camera.pitchDeg;
+    m_camera.fovDeg   = camera.fovDeg;
 }
 
 void StudioApp::ClearEditRuntime() {
@@ -53,41 +42,48 @@ void StudioApp::ClearEditRuntime() {
 void StudioApp::MarkSceneSaved() { m_savedScene = SerializeScene(m_editWorld, SceneCamera{}); }
 bool StudioApp::HasUnsavedChanges() const { return SerializeScene(m_editWorld, SceneCamera{}) != m_savedScene; }
 
-void StudioApp::OpenScene(const std::string& path) {
-    World loaded;
-    SceneCamera camera;
-    if (!LoadSceneFile(path, loaded, camera)) return; // Reason is in the Output panel
+void StudioApp::OpenSceneGuarded(const std::string& path) {
+    if (m_isPlaying) { Logger::Info("Stop Play Mode before opening another scene."); return; }
+    RunGuarded([this, path] { OpenScene(path); });
+}
 
+void StudioApp::ReplaceEditWorld(const World& world, const SceneCamera& camera) {
     ClearEditRuntime();
-    loaded.CloneTo(m_editWorld);
+    world.CloneTo(m_editWorld);
     m_anim.Update(m_editWorld, 0.0f);
-    m_camera.position = camera.position;
-    m_camera.yawDeg   = camera.yawDeg;
-    m_camera.pitchDeg = camera.pitchDeg;
-    m_camera.fovDeg   = camera.fovDeg;
+    SetEditorCamera(camera);
     m_selected = entt::null;
     m_activeScript = entt::null;
     m_selectedEmitterIdx = 0;
+}
+
+bool StudioApp::OpenScene(const std::string& path) {
+    World loaded;
+    SceneCamera camera;
+    const auto file = m_project.ResolvePath(path);
+    if (!file || !LoadSceneFile(PathToUtf8(*file), loaded, camera)) return false; // Reason is in the Output panel
+    ReplaceEditWorld(loaded, camera);
     m_scenePath = path;
     MarkSceneSaved();
     Logger::Info("Opened scene: " + path);
+    return true;
 }
 
 void StudioApp::SaveScene() {
     if (m_scenePath.empty()) { m_openSaveAs = true; return; }
+    for (entt::entity e : m_editWorld.Registry().view<InstanceComponent>()) MakeAssetPathsRelative(e);
     if (!SaveSceneFile(m_scenePath, m_editWorld, CurrentSceneCamera())) return;
     MarkSceneSaved();
     Logger::Info("Saved scene: " + m_scenePath);
 }
 
 void StudioApp::DrawFileMenuSceneItems() {
+    if (ImGui::MenuItem("New Scene...", nullptr, false, !m_isPlaying)) BeginCreateAsset(NewAsset::Scene);
     if (ImGui::BeginMenu("Open Scene", !m_isPlaying)) {
-        const std::vector<std::string> scenes = ListSceneFiles();
+        const std::vector<std::string> scenes = m_project.ListScenes();
         if (scenes.empty()) ImGui::TextDisabled("No saved scenes yet");
         for (const std::string& path : scenes) {
-            if (!ImGui::MenuItem(path.c_str(), nullptr, path == m_scenePath)) continue;
-            if (HasUnsavedChanges()) m_pendingOpenPath = path; // Ask first
-            else OpenScene(path);
+            if (ImGui::MenuItem(path.c_str(), nullptr, path == m_scenePath)) OpenSceneGuarded(path);
         }
         ImGui::EndMenu();
     }
@@ -134,24 +130,6 @@ void StudioApp::DrawSceneModals() {
         ImGui::EndPopup();
     }
 
-    // --- Unsaved changes ---
-    if (!m_pendingOpenPath.empty() && !ImGui::IsPopupOpen("Unsaved Changes")) ImGui::OpenPopup("Unsaved Changes");
-    CenterNextModal(420.0f);
-    if (ImGui::BeginPopupModal("Unsaved Changes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("The current scene has changes that are not saved.");
-        if (ImGui::Button("Open Without Saving")) {
-            OpenScene(m_pendingOpenPath);
-            m_pendingOpenPath.clear();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
-            m_pendingOpenPath.clear();
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
-    }
-
     DrawExportModal();
 }
 
@@ -159,7 +137,15 @@ void StudioApp::DrawExportModal() {
     if (m_openExport) {
         m_openExport = false;
         m_exportResult = GameExportResult{};
-        m_exportScenes = ListSceneFiles();
+        m_exportScenes = m_project.ListScenes();
+        const ProjectConfig& config = m_project.config;
+        m_export.manifest.gameName     = config.name;
+        m_export.manifest.windowWidth  = config.defaultWindowWidth;
+        m_export.manifest.windowHeight = config.defaultWindowHeight;
+        m_export.manifest.graphics.SetQuality(config.defaultQuality);
+        // Empty = the open scene with its unsaved changes, if that is the startup scene
+        const bool listed = std::find(m_exportScenes.begin(), m_exportScenes.end(), config.startupScene) != m_exportScenes.end();
+        m_exportScene = listed && config.startupScene != m_scenePath ? config.startupScene : "";
         ImGui::OpenPopup("Export Game");
     }
     CenterNextModal(560.0f);
@@ -212,6 +198,17 @@ void StudioApp::DrawExportModal() {
         }
     }
     ImGui::SameLine();
+    if (ImGui::Button("Save as Project Defaults")) {
+        ProjectConfig& config = m_project.config;
+        config.name = m.gameName;
+        config.startupScene = m_exportScene.empty() ? (m_scenePath.empty() ? config.startupScene : m_scenePath) : m_exportScene;
+        config.defaultWindowWidth  = m.windowWidth;
+        config.defaultWindowHeight = m.windowHeight;
+        config.defaultQuality = m.graphics.quality;
+        if (m_project.Save()) Logger::Info("Saved the export settings to project.lego.json.");
+        else Logger::Error("Could not save project.lego.json.");
+    }
+    ImGui::SameLine();
     if (ImGui::Button("Close", ImVec2(110, 0))) ImGui::CloseCurrentPopup();
 
     ImGui::PushTextWrapPos(540.0f);
@@ -231,7 +228,8 @@ void StudioApp::RunExport() {
     GameManifest& m = m_export.manifest;
     m.windowWidth  = std::clamp(m.windowWidth, 320, 7680);
     m.windowHeight = std::clamp(m.windowHeight, 240, 4320);
-    m_export.projectDir = fs::current_path();
+    m_export.projectDir = m_project.Root();
+    SaveAllFiles(); // Scripts and HUD files still open in the editor
 #ifdef _WIN32
     m_export.playerExe = GetExecutableDir() / "LegoPlayer.exe";
 #else

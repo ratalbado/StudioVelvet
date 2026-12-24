@@ -1,12 +1,17 @@
 #pragma once
 
+#include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <glm/glm.hpp>
 
 #include "engine/ecs/World.hpp"
 
 namespace lego {
+
+struct JsonValue;
 
 // Where the game looks from. Stored in the scene file so an exported game opens on
 // the same view the Studio camera had when the scene was saved.
@@ -16,8 +21,20 @@ struct SceneCamera {
     float pitchDeg = -18.0f;
     float fovDeg   = 60.0f;
 
+    bool operator==(const SceneCamera&) const = default;
     glm::vec3 GetForward() const;
+    void LookAlong(const glm::vec3& direction); // Sets yaw and pitch
 };
+
+// Everything stored about one Instance except its id and children: "name", "position", "part",
+// "script", ... each with its value as JSON text. Scene files and Team Create both use this list.
+using InstanceProperties = std::vector<std::pair<std::string, std::string>>;
+InstanceProperties SerializeInstanceProperties(const World& world, entt::entity entity);
+void ApplyInstanceProperty(World& world, entt::entity entity, const std::string& key, const JsonValue& value);
+bool IsInstanceProperty(const std::string& key);
+
+// Classes that can be created, i.e. not services
+std::optional<ClassType> InstanceClassFromString(const std::string& name);
 
 std::string SerializeScene(const World& world, const SceneCamera& camera);
 

@@ -898,6 +898,8 @@ bool AnimationManager::PreloadMesh(const std::string& path) { return m_impl->Get
 
 void AnimationManager::ReloadMesh(const std::string& path) {
     m_impl->cache.erase(path);
+    // Pose buffers were sized for the old skeleton
+    std::erase_if(m_impl->runtimes, [&](const auto& entry) { return entry.second && entry.second->boundMeshPath == path; });
     m_impl->GetOrLoad(path);
 }
 

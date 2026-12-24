@@ -1093,6 +1093,28 @@ void VfxManager::ReloadShaders() {
     m_impl->customProgs.clear();
 }
 
+void VfxManager::ReloadAsset(const std::string& path) {
+    if (const auto it = m_impl->textures.find(path); it != m_impl->textures.end()) {
+        if (it->second) glDeleteTextures(1, &it->second);
+        m_impl->textures.erase(it);
+    }
+    if (const auto it = m_impl->meshes.find(path); it != m_impl->meshes.end() && !path.starts_with("__")) {
+        it->second.Destroy();
+        m_impl->meshes.erase(it);
+    }
+}
+
+void VfxManager::ClearAssetCache() {
+    for (auto& [path, texture] : m_impl->textures) if (texture) glDeleteTextures(1, &texture);
+    m_impl->textures.clear();
+    std::erase_if(m_impl->meshes, [](auto& entry) {
+        if (entry.first.starts_with("__")) return false; // Built-in shapes
+        entry.second.Destroy();
+        return true;
+    });
+    ReloadShaders();
+}
+
 void VfxManager::SetMaxParticles(int maxParticles) { m_impl->maxLiveParticles = std::max(0, maxParticles); }
 
 void VfxManager::ClearWorldRuntime(const World* world) {

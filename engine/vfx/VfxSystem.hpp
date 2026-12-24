@@ -27,6 +27,8 @@ public:
     bool Init();
     void Shutdown();
     void ReloadShaders();
+    void ReloadAsset(const std::string& path); // A texture or mesh file changed on disk
+    void ClearAssetCache();                    // Forget every loaded file, e.g. for another project
 
     // Caps live particles across every VfxSystem (ribbon trails are one mesh each and not counted).
     // Particles over a lowered cap simply expire.

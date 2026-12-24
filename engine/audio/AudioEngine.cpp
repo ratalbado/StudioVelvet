@@ -69,7 +69,9 @@ void WriteMonoWav16(const std::filesystem::path& path, int sampleRate, const std
     }
 }
 
-void EnsureStarterAudioFiles() {
+} // namespace
+
+void WriteStarterAudioFiles(const std::filesystem::path& projectRoot) {
     constexpr int kRate = 44100;
     uint32_t rng = 0xCAFEBABEu;
     auto whiteNoise = [&]() -> float {
@@ -91,7 +93,7 @@ void EnsureStarterAudioFiles() {
                           + std::sin(2.0f * kPi * (2350.0f - 1200.0f * u) * t) * 0.14f;
             buf[i] = (lp * 0.95f + shimmer) * env * 0.75f;
         }
-        WriteMonoWav16("assets/audio/anime_slash.wav", kRate, buf);
+        WriteMonoWav16(projectRoot / "assets/audio/anime_slash.wav", kRate, buf);
     }
 
     // 2. Impact Explosion (punchy sub-bass drop + filtered crackle)
@@ -110,7 +112,7 @@ void EnsureStarterAudioFiles() {
             float crack = lp * std::exp(-u * 3.8f) * 1.15f;
             buf[i] = std::tanh((sub * 0.9f + crack) * 1.3f) * 0.75f;
         }
-        WriteMonoWav16("assets/audio/impact_boom.wav", kRate, buf);
+        WriteMonoWav16(projectRoot / "assets/audio/impact_boom.wav", kRate, buf);
     }
 
     // 3. Seamless Looping 3D Crystal Aura Hum (ideal for testing 3D panning & distance fade!)
@@ -125,7 +127,7 @@ void EnsureStarterAudioFiles() {
                     + std::sin(2.0f * kPi * 660.0f * t) * 0.08f * mod;
             buf[i] = s * 0.35f;
         }
-        WriteMonoWav16("assets/audio/aura_hum.wav", kRate, buf);
+        WriteMonoWav16(projectRoot / "assets/audio/aura_hum.wav", kRate, buf);
     }
 
     // 4. Clean UI Click
@@ -136,9 +138,11 @@ void EnsureStarterAudioFiles() {
             float env = std::exp(-t * 90.0f);
             buf[i] = std::sin(2.0f * kPi * 1250.0f * t) * env * 0.55f;
         }
-        WriteMonoWav16("assets/audio/ui_click.wav", kRate, buf);
+        WriteMonoWav16(projectRoot / "assets/audio/ui_click.wav", kRate, buf);
     }
 }
+
+namespace {
 
 struct SoundVoice {
     std::unique_ptr<ma_sound> sound; // Heap-allocated for stable internal node pointers
@@ -238,10 +242,8 @@ struct AudioEngine::Impl {
 AudioEngine::AudioEngine() : m_impl(std::make_unique<Impl>()) {}
 AudioEngine::~AudioEngine() { Shutdown(); }
 
-bool AudioEngine::Init(bool createStarterFiles) {
+bool AudioEngine::Init() {
     if (m_impl->initialized) return true;
-
-    if (createStarterFiles) EnsureStarterAudioFiles();
 
     ma_result res = ma_engine_init(nullptr, &m_impl->engine);
     if (res != MA_SUCCESS) {
