@@ -57,7 +57,9 @@ constexpr const char* kLauncherScript = R"LUA(-- Physics launcher
 --   R          : remove launched blocks
 local UserInputService = game:GetService("UserInputService")
 
-local LAUNCH_IMPULSE = 900
+-- A Part weighs 1000 per cubic stud, and speed = impulse / weight
+local LAUNCH_IMPULSE = 70000
+local POP_IMPULSE = 30000
 local MAX_SHOTS = 40
 
 local shots = {}
@@ -86,7 +88,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
         Launch()
     elseif input.KeyCode == "Space" and arena then
         for _, block in arena:GetChildren() do
-            block:ApplyImpulse(Vector3.new(0, 350, 0))
+            block:ApplyImpulse(Vector3.new(0, POP_IMPULSE, 0))
         end
     elseif input.KeyCode == "R" then
         for _, block in shots do block:Destroy() end

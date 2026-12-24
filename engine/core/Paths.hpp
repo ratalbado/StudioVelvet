@@ -20,6 +20,9 @@ std::optional<std::filesystem::path> ResolveInside(const std::filesystem::path& 
 
 bool ReadFile(const std::filesystem::path& path, std::string& out);
 // Writes a temporary file first, so a crash or full disk cannot leave a half-written file behind.
+// Renames, replacing `to`. Tries for up to half a second: on Windows this fails while another
+// program, e.g. a virus scanner, has one of the files open.
+bool RenameFile(const std::filesystem::path& from, const std::filesystem::path& to);
 bool WriteFileAtomic(const std::filesystem::path& path, const std::string& data);
 
 } // namespace lego

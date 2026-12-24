@@ -183,7 +183,15 @@ set(FREETYPE_FOUND TRUE CACHE BOOL "" FORCE)
 set(FREETYPE_LIBRARIES Freetype::Freetype CACHE STRING "" FORCE)
 set(FREETYPE_INCLUDE_DIRS "${freetype_SOURCE_DIR}/include" CACHE PATH "" FORCE)
 
-FetchContent_MakeAvailable(glfw glad glm entt luau JoltPhysics ozz_animation_dep cgltf stb miniaudio_dep rmlui_dep imgui)
+# Phase 6B: ENet (reliable UDP) for Team Create. Linked to LegoStudio only, never to exported games.
+FetchContent_Declare(
+    enet
+    GIT_REPOSITORY https://github.com/lsalzman/enet.git
+    GIT_TAG v1.3.18
+    GIT_SHALLOW TRUE
+)
+
+FetchContent_MakeAvailable(enet glfw glad glm entt luau JoltPhysics ozz_animation_dep cgltf stb miniaudio_dep rmlui_dep imgui)
 
 glad_add_library(glad STATIC REPRODUCIBLE API gl:core=3.3)
 
@@ -315,18 +323,34 @@ add_executable(LegoStudio
     editor/EditorCamera.cpp
     editor/GameExporter.hpp
     editor/GameExporter.cpp
+    editor/collab/AssetSync.hpp
+    editor/collab/AssetSync.cpp
+    editor/collab/ByteStream.hpp
+    editor/collab/CollabSession.hpp
+    editor/collab/CollabSession.cpp
+    editor/collab/NetTransport.hpp
+    editor/collab/NetTransport.cpp
+    editor/collab/SceneSync.hpp
+    editor/collab/SceneSync.cpp
+    editor/collab/Sha256.hpp
+    editor/collab/Sha256.cpp
     editor/ProjectTemplates.hpp
     editor/ProjectTemplates.cpp
     editor/StudioApp.hpp
     editor/StudioApp.cpp
     editor/StudioAssets.cpp
+    editor/StudioCollab.cpp
     editor/StudioHub.cpp
     editor/StudioProject.cpp
     editor/UserFiles.hpp
     editor/UserFiles.cpp
     editor/main.cpp
 )
-target_link_libraries(LegoStudio PRIVATE LegoEngineCore imgui imguizmo)
+target_link_libraries(LegoStudio PRIVATE LegoEngineCore imgui imguizmo enet)
+target_include_directories(LegoStudio PRIVATE ${enet_SOURCE_DIR}/include)
+if(WIN32)
+    target_link_libraries(LegoStudio PRIVATE ws2_32 winmm)
+endif()
 target_compile_definitions(LegoStudio PRIVATE LEGO_EDITOR=1)
 add_dependencies(LegoStudio LegoPlayer) # Export Game needs an up-to-date LegoPlayer beside it
 if(MSVC)

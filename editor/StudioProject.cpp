@@ -40,10 +40,14 @@ void StudioApp::ClearEditRuntime() {
 
 // Moving the camera does not count as a change, so it is left out of the comparison.
 void StudioApp::MarkSceneSaved() { m_savedScene = SerializeScene(m_editWorld, SceneCamera{}); }
-bool StudioApp::HasUnsavedChanges() const { return SerializeScene(m_editWorld, SceneCamera{}) != m_savedScene; }
+bool StudioApp::HasUnsavedChanges() const {
+    if (IsGuest()) return false; // The host has everything already
+    return SerializeScene(m_editWorld, SceneCamera{}) != m_savedScene;
+}
 
 void StudioApp::OpenSceneGuarded(const std::string& path) {
     if (m_isPlaying) { Logger::Info("Stop Play Mode before opening another scene."); return; }
+    if (IsGuest()) { Logger::Info("Only the host can open another scene."); return; }
     RunGuarded([this, path] { OpenScene(path); });
 }
 
@@ -66,20 +70,23 @@ bool StudioApp::OpenScene(const std::string& path) {
     m_scenePath = path;
     MarkSceneSaved();
     Logger::Info("Opened scene: " + path);
+    m_collab.SceneReplaced(path);
     return true;
 }
 
 void StudioApp::SaveScene() {
+    if (IsGuest()) { m_collab.RequestSave(); return; }
     if (m_scenePath.empty()) { m_openSaveAs = true; return; }
-    for (entt::entity e : m_editWorld.Registry().view<InstanceComponent>()) MakeAssetPathsRelative(e);
-    if (!SaveSceneFile(m_scenePath, m_editWorld, CurrentSceneCamera())) return;
+    for (entt::entity e : m_editWorld.Registry().view<InstanceComponent>()) MakeAssetPathsRelative(m_editWorld, e);
+    if (!SaveSceneFile(m_scenePath, m_editWorld, m_isPlaying ? m_cameraBeforePlay : CurrentSceneCamera())) return;
     MarkSceneSaved();
+    m_collab.SceneSaved(m_scenePath);
     Logger::Info("Saved scene: " + m_scenePath);
 }
 
 void StudioApp::DrawFileMenuSceneItems() {
     if (ImGui::MenuItem("New Scene...", nullptr, false, !m_isPlaying)) BeginCreateAsset(NewAsset::Scene);
-    if (ImGui::BeginMenu("Open Scene", !m_isPlaying)) {
+    if (ImGui::BeginMenu("Open Scene", !m_isPlaying && !IsGuest())) {
         const std::vector<std::string> scenes = m_project.ListScenes();
         if (scenes.empty()) ImGui::TextDisabled("No saved scenes yet");
         for (const std::string& path : scenes) {
@@ -88,7 +95,7 @@ void StudioApp::DrawFileMenuSceneItems() {
         ImGui::EndMenu();
     }
     if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, !m_isPlaying)) SaveScene();
-    if (ImGui::MenuItem("Save Scene As...", nullptr, false, !m_isPlaying)) m_openSaveAs = true;
+    if (ImGui::MenuItem("Save Scene As...", nullptr, false, !m_isPlaying && !IsGuest())) m_openSaveAs = true;
     ImGui::Separator();
     if (ImGui::MenuItem("Export Game...", nullptr, false, !m_isPlaying)) m_openExport = true;
 }

@@ -100,10 +100,15 @@ int StudioApp::LoadTextFile(const std::string& path) {
 
 bool StudioApp::SaveTextFile(OpenTextFile& file) {
     if (file.text == file.saved) return true;
+    if (const CollabUser* user = FileLockedByTeammate(file.path)) {
+        Logger::Warn("Not saved: " + user->name + " is editing " + file.path + ".");
+        return false;
+    }
     const auto full = m_project.ResolvePath(file.path);
     if (!full || !WriteFileAtomic(*full, file.text)) { Logger::Error("Could not save " + file.path); return false; }
     file.saved = file.text;
     Logger::Info("Saved " + file.path);
+    m_collab.FilesChanged();
     OnAssetChanged(file.path);
     return true;
 }
@@ -137,8 +142,7 @@ void StudioApp::OnAssetChanged(const std::string& path) {
 
 // Paths typed or pasted into Properties: "C:\...\MyGame\assets\a.wav" becomes "assets/a.wav", and a
 // file from elsewhere is copied into the project. Teammates and exported games then have it too.
-void StudioApp::MakeAssetPathsRelative(entt::entity entity) {
-    World& world = ActiveWorld();
+void StudioApp::MakeAssetPathsRelative(World& world, entt::entity entity) {
     if (!world.IsValid(entity) || !m_project.IsOpen()) return;
     ForEachAssetPath(world, entity, [&](std::string& path, AssetKind kind) {
         if (path.empty() || IsBuiltInAsset(path) || path == "AnimeSlash" || path == "ImpactExplosion") return;
@@ -177,6 +181,7 @@ std::string StudioApp::ImportFile(const fs::path& source, const std::string& fol
         return "";
     }
     Logger::Info("Imported " + path);
+    m_collab.FilesChanged();
     if (LowerName(path).ends_with(".gltf")) Logger::Warn("A .gltf often needs a .bin and textures next to it. A .glb has everything in one file.");
     OnAssetChanged(path);
     return path;

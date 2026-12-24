@@ -142,6 +142,7 @@ bool StudioApp::Init(const std::string& projectToOpen) {
     });
 
     m_recent.Load();
+    LoadCollabSettings();
     if (!projectToOpen.empty()) OpenProject(std::filesystem::absolute(projectToOpen, ec));
     return true;
 }
@@ -156,6 +157,7 @@ void StudioApp::EnterPlayMode() {
 
     m_editWorld.CloneTo(m_playWorld);
     m_isPlaying = true;
+    m_teammateEditsAtPlay = m_collab.TeammateEdits();
     m_playGraphics = GraphicsSettings{};
 
     m_playCamera = m_cameraBeforePlay = CurrentSceneCamera();
@@ -196,6 +198,12 @@ void StudioApp::ExitPlayMode() {
     m_activeScript = m_editWorld.FindByUuid(activeScript);
     if (m_scriptMovedCamera) SetEditorCamera(m_cameraBeforePlay);
 
+    // Teammates kept editing m_editWorld during Play, so it is up to date already
+    for (const std::string& path : std::exchange(m_assetsChangedDuringPlay, {})) OnAssetChanged(path);
+    if (const size_t edits = m_collab.TeammateEdits() - m_teammateEditsAtPlay; edits > 0) {
+        Logger::Info("[Team Create] " + std::to_string(edits) + (edits == 1 ? " edit" : " edits") + " by teammates while you were playing.");
+    }
+
     m_anim.ResetWorldPlayback(m_editWorld);
     m_anim.Update(m_editWorld, 0.0f);
     m_vfx.ClearWorldRuntime(&m_editWorld);
@@ -218,6 +226,7 @@ void StudioApp::BuildDefaultDockLayout(ImGuiID dockspaceId) {
     ImGui::DockBuilderDockWindow("Properties", dockRightBottom);
     ImGui::DockBuilderDockWindow("Asset Browser", dockBottom);
     ImGui::DockBuilderDockWindow("Output", dockBottom);
+    ImGui::DockBuilderDockWindow("Team Create", dockBottom);
     ImGui::DockBuilderDockWindow("Script Editor", dockBottomRight);
     ImGui::DockBuilderFinish(dockspaceId);
 }
@@ -268,6 +277,10 @@ void StudioApp::DeleteSelected() {
         if (m_isPlaying) m_physics.SyncEntityDestroyed(e);
         m_audio.Stop(w, e);
     };
+    if (const CollabUser* user = m_isPlaying ? nullptr : m_collab.SubtreeLockedByOther(w.GetUuid(m_selected))) {
+        Logger::Warn("Not deleted: " + user->name + " is editing it.");
+        return;
+    }
     cleanupSubtree(m_selected);
 
     if (m_activeScript == m_selected) m_activeScript = entt::null;
@@ -278,7 +291,7 @@ void StudioApp::DeleteSelected() {
 void StudioApp::DrawMainMenuAndToolbar() {
     if (ImGui::BeginMainMenuBar()) {
         if (ImGui::BeginMenu("File")) {
-            if (ImGui::MenuItem("Reset Default Scene", nullptr, false, !m_isPlaying)) {
+            if (ImGui::MenuItem("Reset Default Scene", nullptr, false, !m_isPlaying && !IsGuest())) {
                 RunGuarded([this] {
                     ClearEditRuntime();
                     WriteStarterAudioFiles(m_project.Root()); // The demo scene uses these
@@ -290,6 +303,7 @@ void StudioApp::DrawMainMenuAndToolbar() {
                     m_selected = m_editWorld.FindFirstChild(m_editWorld.GetStarterGui(), "MainHud");
                     m_activeScript = m_editWorld.FindFirstChild(m_editWorld.GetWorkspace(), "HudCombatScript");
                     Logger::Info("Default scene reset.");
+                    m_collab.SceneReplaced("");
                 });
             }
             DrawFileMenuSceneItems();
@@ -308,6 +322,7 @@ void StudioApp::DrawMainMenuAndToolbar() {
             if (ImGui::MenuItem("Folder"))     InsertEntity(ClassType::Folder, m_selected);
             ImGui::EndMenu();
         }
+        DrawCollabMenu();
         if (ImGui::BeginMenu("Layout")) {
             if (ImGui::MenuItem("Reset Studio Dock Layout")) m_dockLayoutBuilt = false;
             ImGui::EndMenu();
@@ -316,7 +331,7 @@ void StudioApp::DrawMainMenuAndToolbar() {
         std::string status = m_isPlaying ? "PLAYING" : "EDIT MODE";
         char buf[128];
         std::snprintf(buf, sizeof(buf), "%s  |  %.0f FPS  |  RmlUi: %s",
-                      status.c_str(), m_smoothedFps, m_ui.IsInitialized() ? "Ready" : "Off");
+                      (status + (m_collab.IsLive() ? "  |  Team: " + std::to_string(m_collab.Users().size()) : std::string())).c_str(), m_smoothedFps, m_ui.IsInitialized() ? "Ready" : "Off");
         float textW = ImGui::CalcTextSize(buf).x;
         ImGui::SetCursorPosX(ImGui::GetWindowWidth() - textW - 14.0f);
         ImGui::TextColored(m_isPlaying ? ImVec4(0.35f, 0.92f, 0.45f, 1.0f) : ImVec4(0.75f, 0.80f, 0.88f, 1.0f),
@@ -484,8 +499,10 @@ void StudioApp::DrawViewportPanel(float dt) {
 
         // ImGuizmo & 3D click-picking in Edit Mode (disabled in Play Mode so UI clicks & combat never conflict)
         if (!m_isPlaying) {
-            bool canGizmo = world.IsValid(m_selected) &&
+            DrawTeammates(proj * view, contentPos, avail);
+            bool canGizmo = world.IsValid(m_selected) && !LockedByTeammate(m_selected) &&
                 world.Registry().any_of<PartComponent, VfxSystemComponent, SoundComponent>(m_selected);
+            ImGuizmo::Enable(canGizmo); // Off also ends a drag, e.g. when a teammate deleted the Instance
             if (canGizmo) {
                 ImGuizmo::SetOrthographic(false);
                 ImGuizmo::SetDrawlist();
@@ -520,7 +537,7 @@ void StudioApp::DrawViewportPanel(float dt) {
 
             if (m_viewportHovered && !m_isFlying &&
                 ImGui::IsMouseClicked(ImGuiMouseButton_Left) &&
-                !ImGuizmo::IsOver() && !ImGuizmo::IsUsing())
+                !(canGizmo && ImGuizmo::IsOver()) && !ImGuizmo::IsUsing())
             {
                 ImVec2 mouse = ImGui::GetMousePos();
                 int px = static_cast<int>(mouse.x - contentPos.x);
@@ -570,6 +587,11 @@ void StudioApp::DrawExplorerNode(entt::entity entity) {
         if (inst.classType == ClassType::Script) { m_activeScript = entity; m_activeFile = -1; }
     }
 
+    if (const CollabUser* user = LockedByTeammate(entity)) {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(user->color.r, user->color.g, user->color.b, 1.0f), "(%s)", user->name.c_str());
+    }
+
     bool isProtected = w.IsProtectedService(entity);
     if (!isProtected && ImGui::BeginDragDropSource()) {
         uint32_t rawId = static_cast<uint32_t>(entity);
@@ -581,7 +603,8 @@ void StudioApp::DrawExplorerNode(entt::entity entity) {
     if (entity != w.GetDataModel() && entity != w.GetLighting() && ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kDragDropEntityPayload)) {
             auto dragged = static_cast<entt::entity>(*static_cast<const uint32_t*>(payload->Data));
-            if (w.SetParent(dragged, entity, true) && m_isPlaying) m_physics.SyncEntityHierarchy(w, dragged);
+            if (const CollabUser* user = w.IsValid(dragged) ? LockedByTeammate(dragged) : nullptr) Logger::Warn("Not moved: " + user->name + " is editing it.");
+            else if (w.SetParent(dragged, entity, true) && m_isPlaying) m_physics.SyncEntityHierarchy(w, dragged);
         }
         ImGui::EndDragDropTarget();
     }
@@ -695,6 +718,13 @@ void StudioApp::DrawVfxInspector(World& w, entt::entity entity, VfxSystemCompone
 void StudioApp::DrawPropertiesPanel() {
     if (ImGui::Begin("Properties")) {
         World& w = ActiveWorld();
+        if (m_selected != m_propertiesShown) {
+            // A text field still in use would put its text into the newly selected Instance
+            m_propertiesShown = m_selected;
+            ImGuiContext& g = *ImGui::GetCurrentContext();
+            if (g.ActiveIdWindow == ImGui::GetCurrentWindow()) ImGui::ClearActiveID();
+            g.InputTextDeactivatedState.ID = 0;
+        }
         if (!w.IsValid(m_selected)) { ImGui::TextDisabled("Select an Instance in Explorer or Viewport."); ImGui::End(); return; }
 
         auto& reg = w.Registry();
@@ -704,6 +734,10 @@ void StudioApp::DrawPropertiesPanel() {
         ImGui::TextColored(ClassBadgeColor(inst.classType), "%s", ClassTypeToString(inst.classType));
         ImGui::SameLine(); ImGui::TextDisabled("(ID %u)", static_cast<uint32_t>(m_selected));
         ImGui::Separator();
+
+        const CollabUser* lockedBy = LockedByTeammate(m_selected);
+        if (lockedBy) ImGui::TextColored(ImVec4(lockedBy->color.r, lockedBy->color.g, lockedBy->color.b, 1.0f), "Locked by %s", lockedBy->name.c_str());
+        ImGui::BeginDisabled(lockedBy != nullptr);
 
         if (ImGui::CollapsingHeader("Data", ImGuiTreeNodeFlags_DefaultOpen)) {
             bool isProtected = w.IsProtectedService(m_selected);
@@ -855,13 +889,14 @@ void StudioApp::DrawPropertiesPanel() {
                 if (ImGui::Button("Open in Script Editor")) { m_activeScript = m_selected; m_activeFile = -1; m_focusScriptEditor = true; }
             }
         }
+        ImGui::EndDisabled();
     }
     ImGui::End();
 }
 
 void StudioApp::DrawScriptEditorPanel() {
     if (std::exchange(m_focusScriptEditor, false)) ImGui::SetNextWindowFocus();
-    m_scriptEditorFocused = false;
+    m_scriptEditorFocused = m_editingScriptText = false;
     if (ImGui::Begin("Script Editor")) {
         m_scriptEditorFocused = ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows);
         World& w = ActiveWorld();
@@ -884,17 +919,30 @@ void StudioApp::DrawScriptEditorPanel() {
             }
             ImGui::EndCombo();
         };
+        auto drawLock = [](const CollabUser* user) {
+            if (!user) return;
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(user->color.r, user->color.g, user->color.b, 1.0f), "Locked by %s", user->name.c_str());
+        };
+        auto drawText = [&](std::string& text, const CollabUser* lockedBy) {
+            // Another ID when read-only: a field that is in use keeps its own copy of the text
+            ImGui::InputTextMultiline(lockedBy ? "##Locked" : "##Text", &text, ImGui::GetContentRegionAvail(),
+                                      ImGuiInputTextFlags_AllowTabInput | (lockedBy ? ImGuiInputTextFlags_ReadOnly : 0));
+            m_editingScriptText = ImGui::IsItemActive();
+        };
         auto drawFile = [&](OpenTextFile& f) {
             const bool changed = f.text != f.saved;
+            const CollabUser* lockedBy = FileLockedByTeammate(f.path);
             ImGui::SameLine();
-            ImGui::BeginDisabled(!changed);
+            ImGui::BeginDisabled(!changed || lockedBy);
             if (ImGui::Button("Save File")) SaveTextFile(f);
             ImGui::EndDisabled();
             ImGui::SameLine(); ImGui::TextDisabled("%s%s", f.path.c_str(), changed ? " (not saved)" : "");
+            drawLock(lockedBy);
             ImGui::Separator();
             if (m_scriptEditorFocused && ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_S, false)) SaveTextFile(f);
             ImGui::PushID(f.path.c_str());
-            ImGui::InputTextMultiline("##FileText", &f.text, ImGui::GetContentRegionAvail(), ImGuiInputTextFlags_AllowTabInput);
+            drawText(f.text, lockedBy);
             ImGui::PopID();
         };
         if (m_activeFile >= static_cast<int>(m_openFiles.size())) m_activeFile = -1;
@@ -922,7 +970,11 @@ void StudioApp::DrawScriptEditorPanel() {
         auto& sc = reg.get<ScriptComponent>(m_activeScript);
 
         drawPicker(inst.name.c_str());
-        ImGui::SameLine(); ImGui::Checkbox("Enabled", &sc.enabled);
+        const CollabUser* lockedBy = LockedByTeammate(m_activeScript);
+        ImGui::SameLine();
+        ImGui::BeginDisabled(lockedBy != nullptr);
+        ImGui::Checkbox("Enabled", &sc.enabled);
+        ImGui::EndDisabled();
         if (!sc.filePath.empty()) { // The code lives in a project file
             const int index = LoadTextFile(sc.filePath);
             if (index >= 0) { drawFile(m_openFiles[static_cast<size_t>(index)]); ImGui::End(); return; }
@@ -931,8 +983,11 @@ void StudioApp::DrawScriptEditorPanel() {
             ImGui::End();
             return;
         }
+        drawLock(lockedBy);
         ImGui::Separator();
-        ImGui::InputTextMultiline("##LuaSource", &sc.source, ImGui::GetContentRegionAvail(), ImGuiInputTextFlags_AllowTabInput);
+        ImGui::PushID(static_cast<int>(static_cast<uint32_t>(m_activeScript)));
+        drawText(sc.source, lockedBy);
+        ImGui::PopID();
     }
     ImGui::End();
 }
@@ -986,6 +1041,7 @@ void StudioApp::Run() {
         float dt = static_cast<float>(std::clamp(now - prevTime, 0.0001, 0.1));
         prevTime = now;
         m_smoothedFps = m_smoothedFps * 0.92f + (1.0f / dt) * 0.08f;
+        UpdateCollab(dt);
 
         ImGuiIO& io = ImGui::GetIO();
 
@@ -1054,15 +1110,18 @@ void StudioApp::Run() {
             DrawScriptEditorPanel();
             DrawAssetBrowserPanel();
             DrawOutputConsolePanel();
+            DrawTeamPanel();
             DrawSceneModals();
             DrawNewAssetModal();
             DrawRecoveryModal();
 
             // When a Properties field was just edited, keep file paths inside the project
             const bool editing = ImGui::IsAnyItemActive();
-            if (m_wasEditingItem && !editing) MakeAssetPathsRelative(m_selected);
+            if (m_wasEditingItem && !editing) MakeAssetPathsRelative(ActiveWorld(), m_selected);
             m_wasEditingItem = editing;
         }
+        m_uiInteracting = !m_showHub && (ImGuizmo::IsUsing() || ImGui::IsAnyItemActive());
+        DrawJoinModal();
         DrawUnsavedModal();
 
         int fbW = 0, fbH = 0;

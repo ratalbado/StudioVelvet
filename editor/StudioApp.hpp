@@ -14,6 +14,7 @@
 #include "editor/GameExporter.hpp"
 #include "editor/ProjectTemplates.hpp"
 #include "editor/UserFiles.hpp"
+#include "editor/collab/CollabSession.hpp"
 #include "engine/animation/AnimationSystem.hpp"
 #include "engine/audio/AudioEngine.hpp"
 #include "engine/ecs/World.hpp"
@@ -98,7 +99,25 @@ private:
     bool SaveTextFile(OpenTextFile& file);
     bool SaveAllFiles();
     void OnAssetChanged(const std::string& path);
-    void MakeAssetPathsRelative(entt::entity entity);
+    void MakeAssetPathsRelative(World& world, entt::entity entity);
+
+    // Team Create (StudioCollab.cpp)
+    CollabCallbacks MakeCollabCallbacks();
+    std::optional<std::filesystem::path> OpenTeamCopy(const ProjectConfig& config, std::string& error);
+    void UpdateCollab(float dt);
+    void HostTeamSession();
+    void JoinTeamSession();
+    void LeaveTeamSession();
+    void LoadCollabSettings();
+    void SaveCollabSettings() const;
+    void DrawCollabMenu();
+    void DrawTeamPanel();
+    void DrawUserFields();
+    void DrawJoinModal();
+    void DrawTeammates(const glm::mat4& viewProj, const ImVec2& origin, const ImVec2& size);
+    bool IsGuest() const { return m_collab.GetState() == CollabSession::State::Joined; } // The host owns the project
+    const CollabUser* LockedByTeammate(entt::entity entity) const; // Null if free, or during Play
+    const CollabUser* FileLockedByTeammate(const std::string& path) const;
 
     void ApplyGraphicsSettings();
 
@@ -171,6 +190,7 @@ private:
     entt::entity m_selected = entt::null;
     entt::entity m_activeScript = entt::null;
     int m_selectedEmitterIdx = 0;
+    entt::entity m_propertiesShown = entt::null; // Instance in the Properties panel last frame
 
     bool m_isFlying = false;
     bool m_viewportHovered = false;
@@ -179,6 +199,20 @@ private:
     ImVec2 m_lastViewportMin{0.0f, 0.0f};
     ImVec2 m_lastViewportSize{960.0f, 540.0f};
     std::vector<DebugColliderBox> m_debugBoxes;
+
+    CollabSession m_collab{m_editWorld, MakeCollabCallbacks()};
+    std::string m_collabName = "Builder", m_collabAddress, m_collabPassword, m_collabError, m_chatInput;
+    glm::vec3 m_collabColor{0.4f, 0.6f, 1.0f};
+    int m_collabPort = CollabSession::kDefaultPort;
+    std::vector<std::string> m_collabAddresses;
+    std::string m_collabEndReason;      // Shown until the user closes the message
+    bool m_openCollabEnded = false, m_openJoin = false, m_focusTeamPanel = false;
+    bool m_openingTeamCopy = false;     // OpenProject is part of joining
+    bool m_isTeamCopy = false, m_teamCopyReady = false;
+    bool m_uiInteracting = false;       // Dragging the gizmo or using a field, last frame
+    bool m_editingScriptText = false;
+    size_t m_teammateEditsAtPlay = 0;
+    std::vector<std::string> m_assetsChangedDuringPlay;
 
     ImGuizmo::OPERATION m_gizmoOp = ImGuizmo::TRANSLATE;
     ImGuizmo::MODE m_gizmoMode = ImGuizmo::WORLD;

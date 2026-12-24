@@ -83,7 +83,7 @@ bool StudioApp::OpenProject(const fs::path& folderOrFile) {
     m_project.config.lastOpened = UtcTimestamp();
     m_project.config.engineVersion = LEGO_ENGINE_VERSION;
     if (!m_project.Save()) Logger::Warn("Could not update project.lego.json. Is the folder read-only?");
-    m_recent.Add(m_project.Root(), m_project.config.name);
+    if (!m_openingTeamCopy) m_recent.Add(m_project.Root(), m_project.config.name);
 
     m_showColliders = m_project.config.templateName == "Physics Sandbox";
     m_assetFolder.clear();
@@ -91,6 +91,10 @@ bool StudioApp::OpenProject(const fs::path& folderOrFile) {
     m_exportFolder.clear();
     m_exportScene.clear();
     m_exportResult = GameExportResult{};
+
+    m_lastAutosaveTime = glfwGetTime();
+    glfwSetWindowTitle(m_window, (m_project.config.name + (m_openingTeamCopy ? " (Team Create)" : "") + " - Lego Studio").c_str());
+    if (m_openingTeamCopy) return true; // The scene comes from the host
 
     const std::vector<std::string> scenes = m_project.ListScenes();
     std::string first = m_project.config.startupScene;
@@ -104,9 +108,7 @@ bool StudioApp::OpenProject(const fs::path& folderOrFile) {
 
     std::string info;
     m_recoveryPending = ReadFile(AutosaveInfo(m_project), info);
-    m_lastAutosaveTime = glfwGetTime();
     m_showHub = false;
-    glfwSetWindowTitle(m_window, (m_project.config.name + " - Lego Studio").c_str());
     Logger::Info("Opened project: " + PathToUtf8(m_project.Root()));
     return true;
 }
@@ -114,6 +116,8 @@ bool StudioApp::OpenProject(const fs::path& folderOrFile) {
 // Callers first deal with unsaved work (see RunGuarded).
 void StudioApp::CloseProject() {
     if (!m_project.IsOpen()) return;
+    if (!m_openingTeamCopy) m_collab.Leave(); // First: closing the scene is not an edit
+    m_isTeamCopy = false;
     ExitPlayMode();
     ClearEditRuntime();
     if (!m_recoveryPending) RemoveAutosave();
@@ -179,7 +183,7 @@ void StudioApp::RemoveAutosave() {
 }
 
 void StudioApp::UpdateAutosave() {
-    if (!m_project.IsOpen() || m_recoveryPending || glfwGetTime() - m_lastAutosaveTime < kAutosaveSeconds) return;
+    if (!m_project.IsOpen() || IsGuest() || m_recoveryPending || glfwGetTime() - m_lastAutosaveTime < kAutosaveSeconds) return;
     m_lastAutosaveTime = glfwGetTime();
 
     bool dirty = HasUnsavedChanges();
@@ -288,6 +292,10 @@ void StudioApp::DrawHub() {
         if (HasFileDialogs()) toOpen = PickProjectFile();
         else ImGui::OpenPopup("Open Project");
     }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(m_collab.IsActive());
+    if (ImGui::Button("Join Team Session...", bigButton)) m_openJoin = true;
+    ImGui::EndDisabled();
     if (m_project.IsOpen()) {
         ImGui::SameLine();
         if (ImGui::Button(("Back to " + m_project.config.name).c_str(), ImVec2(0, bigButton.y))) m_showHub = false;

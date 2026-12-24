@@ -1,0 +1,450 @@
+// StudioApp: Team Create. Hosting and joining, the Team Create panel, and teammates in the 3D view.
+
+#include "editor/StudioApp.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <random>
+
+#include <imgui_stdlib.h>
+
+#include "engine/core/Json.hpp"
+#include "engine/core/Log.hpp"
+#include "engine/core/Paths.hpp"
+
+namespace fs = std::filesystem;
+
+namespace lego {
+
+namespace {
+
+const ImVec4 kGood(0.35f, 0.92f, 0.45f, 1.0f);
+const ImVec4 kBad(0.98f, 0.45f, 0.45f, 1.0f);
+
+constexpr glm::vec3 kUserColors[] = {
+    {0.95f, 0.35f, 0.35f}, {0.98f, 0.65f, 0.20f}, {0.45f, 0.85f, 0.35f}, {0.25f, 0.80f, 0.85f},
+    {0.40f, 0.60f, 1.00f}, {0.75f, 0.50f, 1.00f}, {1.00f, 0.50f, 0.80f},
+};
+
+ImVec4 ToImVec4(const glm::vec3& c) { return ImVec4(c.r, c.g, c.b, 1.0f); }
+ImU32 ToImU32(const glm::vec3& c, float alpha = 1.0f) { return ImGui::ColorConvertFloat4ToU32(ImVec4(c.r, c.g, c.b, alpha)); }
+
+fs::path SettingsFile() { return GetStudioConfigDir() / "collab.json"; }
+
+// "192.168.1.5:7777" -> address and port. False if the port is not a number from 1 to 65535.
+bool SplitAddress(const std::string& text, std::string& address, uint16_t& port) {
+    const size_t from = text.find_first_not_of(" \t\r\n"), to = text.find_last_not_of(" \t\r\n");
+    address = from == std::string::npos ? "" : text.substr(from, to - from + 1);
+    port = CollabSession::kDefaultPort;
+    const size_t colon = address.rfind(':');
+    if (colon == std::string::npos) return true;
+    const std::string digits = address.substr(colon + 1);
+    address.resize(colon);
+    const auto [end, error] = std::from_chars(digits.data(), digits.data() + digits.size(), port);
+    return error == std::errc() && end == digits.data() + digits.size() && port != 0;
+}
+
+} // namespace
+
+// -----------------------------------------------------------------------------
+// Connecting the session to Studio
+// -----------------------------------------------------------------------------
+
+CollabCallbacks StudioApp::MakeCollabCallbacks() {
+    CollabCallbacks c;
+    c.openProjectCopy = [this](const ProjectConfig& config, std::string& error) { return OpenTeamCopy(config, error); };
+    c.sceneLoaded = [this](World& scene, const SceneCamera& camera, const std::string& path) {
+        if (m_isPlaying) { // The running game stays as it is. Stop shows the new scene.
+            m_vfx.ClearWorldRuntime(&m_editWorld);
+            m_anim.ClearWorldRuntime(&m_editWorld);
+            scene.CloneTo(m_editWorld);
+            m_cameraBeforePlay = camera;
+        } else {
+            ReplaceEditWorld(scene, camera);
+        }
+        m_scenePath = path;
+        m_teamCopyReady = true;
+        MarkSceneSaved();
+        m_showHub = false;
+    };
+    c.assetChanged = [this](const std::string& path) {
+        if (m_isPlaying) m_assetsChangedDuringPlay.push_back(path);
+        else OnAssetChanged(path);
+    };
+    c.beforeDestroy = [this](entt::entity e) { m_audio.Stop(m_editWorld, e); };
+    c.saveScene = [this] {
+        if (m_scenePath.empty()) return false;
+        SaveScene();
+        return !HasUnsavedChanges();
+    };
+    c.sceneSaved = [this](const std::string& path) {
+        m_scenePath = path;
+        MarkSceneSaved();
+        Logger::Info("The scene was saved by the host: " + path);
+    };
+    c.ended = [this](const std::string& reason) {
+        Logger::Warn("[Team Create] " + reason);
+        m_collabEndReason = reason;
+    };
+    return c;
+}
+
+// A joined project gets a folder of its own, so it can never overwrite one of the user's projects.
+std::optional<fs::path> StudioApp::OpenTeamCopy(const ProjectConfig& config, std::string& error) {
+    for (int i = 1; i <= 16; ++i) {
+        const fs::path folder = GetStudioConfigDir() / "TeamCreate" / PathFromUtf8(config.projectId + (i > 1 ? "-" + std::to_string(i) : std::string()));
+        std::error_code ec;
+        fs::create_directories(folder, ec);
+        if (!m_project.IsOpen() || m_project.Root() != fs::weakly_canonical(folder, ec)) {
+            ProjectLock probe;
+            if (!probe.Acquire(folder)) continue; // Another Studio on this PC joined too
+        }
+        Project copy;
+        if (!copy.Open(folder, error) && !copy.Create(folder, config, error)) return std::nullopt;
+        copy.config = config;
+        copy.Save();
+        copy.Close();
+        m_openingTeamCopy = true;
+        CloseProject();
+        const bool ok = OpenProject(folder);
+        m_openingTeamCopy = false;
+        if (!ok) { error = m_hubError; return std::nullopt; }
+        m_isTeamCopy = true;
+        m_teamCopyReady = false;
+        return m_project.Root();
+    }
+    error = "Too many copies of this project are open on this PC.";
+    return std::nullopt;
+}
+
+void StudioApp::UpdateCollab(float dt) {
+    if (m_collab.IsActive()) {
+        CollabLocalState local;
+        local.camera = CurrentSceneCamera();
+        local.playing = m_isPlaying;
+        if (!m_isPlaying) {
+            local.selected = m_editWorld.GetUuid(m_selected);
+            local.interacting = m_uiInteracting;
+            if (m_activeFile >= 0 && m_activeFile < static_cast<int>(m_openFiles.size())) {
+                const OpenTextFile& f = m_openFiles[static_cast<size_t>(m_activeFile)];
+                if (m_editingScriptText || f.text != f.saved) local.editedScript = CollabSession::FileLockId(f.path);
+            } else if (const auto* script = m_editWorld.Registry().valid(m_activeScript) ? m_editWorld.Registry().try_get<ScriptComponent>(m_activeScript) : nullptr) {
+                if (m_editingScriptText) local.editedScript = script->filePath.empty() ? m_editWorld.GetUuid(m_activeScript) : CollabSession::FileLockId(script->filePath);
+            }
+        }
+        m_collab.Update(local, dt);
+    }
+
+    if (!m_collabEndReason.empty() && !m_openCollabEnded) {
+        // Joining failed halfway: there is nothing useful in the local copy yet
+        if (m_isTeamCopy && !m_teamCopyReady) { CloseProject(); ShowHub(); }
+        m_openCollabEnded = true;
+    }
+}
+
+const CollabUser* StudioApp::LockedByTeammate(entt::entity entity) const {
+    return m_isPlaying || !m_collab.IsLive() ? nullptr : m_collab.LockedByOther(m_editWorld.GetUuid(entity));
+}
+const CollabUser* StudioApp::FileLockedByTeammate(const std::string& path) const {
+    return m_collab.IsLive() ? m_collab.LockedByOther(CollabSession::FileLockId(path)) : nullptr;
+}
+
+void StudioApp::LoadCollabSettings() {
+    std::random_device random;
+    m_collabColor = kUserColors[random() % std::size(kUserColors)];
+    std::string text;
+    JsonValue root;
+    if (!ReadFile(SettingsFile(), text) || !JsonParser(text).Parse(root)) return;
+    if (const JsonValue* j = root.Get("Name")) m_collabName = j->AsStr(m_collabName);
+    if (const JsonValue* j = root.Get("Color"); j && j->arr.size() == 3) {
+        m_collabColor = glm::clamp(glm::vec3(j->arr[0].AsFloat(1), j->arr[1].AsFloat(1), j->arr[2].AsFloat(1)), 0.0f, 1.0f);
+    }
+    if (const JsonValue* j = root.Get("LastAddress")) m_collabAddress = j->AsStr("");
+    if (const JsonValue* j = root.Get("HostPort")) m_collabPort = std::clamp(j->AsInt(m_collabPort), 1, 65535);
+}
+
+void StudioApp::SaveCollabSettings() const { // The password is not stored
+    const glm::vec3& c = m_collabColor;
+    WriteFileAtomic(SettingsFile(), "{ \"Name\": " + JsonEscape(m_collabName) + ", \"Color\": [" + std::to_string(c.r) + ", " + std::to_string(c.g) + ", " + std::to_string(c.b) +
+                    "], \"LastAddress\": " + JsonEscape(m_collabAddress) + ", \"HostPort\": " + std::to_string(m_collabPort) + " }\n");
+}
+
+void StudioApp::HostTeamSession() {
+    m_collabError.clear();
+    m_collabPort = std::clamp(m_collabPort, 1, 65535);
+    SaveCollabSettings();
+    if (!m_collab.Host(static_cast<uint16_t>(m_collabPort), m_collabPassword, m_collabName, m_collabColor, m_project, m_scenePath, m_collabError)) return;
+    m_collabAddresses = NetTransport::LocalAddresses();
+    Logger::Info("[Team Create] Hosting on port " + std::to_string(m_collabPort) + ".");
+}
+
+void StudioApp::JoinTeamSession() {
+    m_collabError.clear();
+    std::string address;
+    uint16_t port = 0;
+    if (!SplitAddress(m_collabAddress, address, port)) { m_collabError = "The port must be a number from 1 to 65535."; return; }
+    if (address.empty()) { m_collabError = "Enter the host's IP address."; return; }
+    SaveCollabSettings();
+    RunGuarded([this, address, port] {
+        ExitPlayMode();
+        m_collab.Join(address, port, m_collabPassword, m_collabName, m_collabColor, m_collabError);
+    });
+}
+
+void StudioApp::LeaveTeamSession() {
+    if (m_collab.IsHost()) {
+        m_collab.Leave();
+        Logger::Info("[Team Create] Stopped hosting.");
+    } else {
+        RunGuarded([this] { CloseProject(); ShowHub(); }); // The project belongs to the host
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Panel and dialogs
+// -----------------------------------------------------------------------------
+
+void StudioApp::DrawCollabMenu() {
+    if (!ImGui::BeginMenu("Collaborate")) return;
+    const bool active = m_collab.IsActive();
+    if (ImGui::MenuItem("Host Session...", nullptr, false, !active)) m_focusTeamPanel = true;
+    if (ImGui::MenuItem("Join Session...", nullptr, false, !active)) m_openJoin = true;
+    if (ImGui::MenuItem("Team Create Panel")) m_focusTeamPanel = true;
+    if (active) {
+        ImGui::Separator();
+        if (ImGui::MenuItem(m_collab.IsHost() ? "Stop Hosting" : "Leave Session")) LeaveTeamSession();
+    }
+    ImGui::EndMenu();
+}
+
+void StudioApp::DrawUserFields() {
+    ImGui::InputTextWithHint("Your Name", "Shown to teammates", &m_collabName);
+    ImGui::ColorEdit3("Your Color", &m_collabColor.x, ImGuiColorEditFlags_NoInputs);
+}
+
+void StudioApp::DrawJoinModal() {
+    if (m_openJoin) { m_openJoin = false; m_collabError.clear(); ImGui::OpenPopup("Join Session"); }
+    CenterNextModal(440.0f);
+    if (ImGui::BeginPopupModal("Join Session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        if (m_collab.IsActive()) ImGui::CloseCurrentPopup();
+        ImGui::PushItemWidth(260.0f);
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        bool join = ImGui::InputTextWithHint("Host IP:Port", "127.0.0.1:7777", &m_collabAddress, ImGuiInputTextFlags_EnterReturnsTrue);
+        ImGui::InputTextWithHint("Password", "Only if the host set one", &m_collabPassword, ImGuiInputTextFlags_Password);
+        DrawUserFields();
+        ImGui::PopItemWidth();
+        ImGui::PushTextWrapPos(420.0f);
+        if (!m_collabError.empty()) ImGui::TextColored(kBad, "%s", m_collabError.c_str());
+        ImGui::TextDisabled("Only join people you trust: you get their project files, and their scripts run when you press Play.");
+        ImGui::PopTextWrapPos();
+        join |= ImGui::Button("Join", ImVec2(110, 0));
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", ImVec2(110, 0))) ImGui::CloseCurrentPopup();
+        if (join) {
+            JoinTeamSession();
+            if (m_collabError.empty()) ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+
+    // Blocks Studio until the scene has arrived
+    const bool joining = m_collab.GetState() == CollabSession::State::Connecting || m_collab.GetState() == CollabSession::State::Downloading;
+    if (joining && !ImGui::IsPopupOpen("Joining Session")) ImGui::OpenPopup("Joining Session");
+    CenterNextModal(400.0f);
+    if (ImGui::BeginPopupModal("Joining Session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const bool connecting = m_collab.GetState() == CollabSession::State::Connecting;
+        ImGui::TextUnformatted(connecting ? "Connecting..." : "Downloading project files...");
+        ImGui::ProgressBar(connecting ? 0.0f : m_collab.DownloadProgress(), ImVec2(380, 0));
+        const bool cancel = ImGui::Button("Cancel", ImVec2(110, 0));
+        if (!joining || cancel) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        if (cancel && joining) {
+            m_collab.Leave();
+            if (m_isTeamCopy && !m_teamCopyReady) { CloseProject(); ShowHub(); }
+        }
+    }
+
+    if (m_openCollabEnded && !m_collabEndReason.empty() && !ImGui::IsPopupOpen("Team Create##Message")) ImGui::OpenPopup("Team Create##Message");
+    CenterNextModal(440.0f);
+    if (ImGui::BeginPopupModal("Team Create##Message", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const bool wasIn = m_isTeamCopy && m_project.IsOpen();
+        ImGui::PushTextWrapPos(420.0f);
+        ImGui::TextUnformatted(m_collabEndReason.c_str());
+        if (wasIn) ImGui::TextDisabled("You still have your copy of the project. Changes you make now are not sent to the host, and joining again replaces them with the host's version.");
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        bool close = false, again = false, hub = false;
+        if (ImGui::Button("Try Again", ImVec2(110, 0))) close = again = true;
+        ImGui::SameLine();
+        if (wasIn) {
+            if (ImGui::Button("Keep Working", ImVec2(110, 0))) close = true;
+            ImGui::SameLine();
+            if (ImGui::Button("Project Hub", ImVec2(110, 0))) close = hub = true;
+        } else if (ImGui::Button("OK", ImVec2(110, 0))) {
+            close = true;
+        }
+        if (close) { m_collabEndReason.clear(); m_openCollabEnded = false; ImGui::CloseCurrentPopup(); }
+        ImGui::EndPopup();
+        if (again) m_openJoin = true; // The fields are still filled in
+        if (hub) RunGuarded([this] { CloseProject(); ShowHub(); });
+    }
+}
+
+void StudioApp::DrawTeamPanel() {
+    if (std::exchange(m_focusTeamPanel, false)) ImGui::SetNextWindowFocus();
+    if (!ImGui::Begin("Team Create")) { ImGui::End(); return; }
+
+    if (!m_collab.IsLive()) {
+        ImGui::PushItemWidth(220.0f);
+        DrawUserFields();
+        ImGui::SeparatorText("Host Session");
+        ImGui::InputInt("Port", &m_collabPort, 0);
+        ImGui::InputTextWithHint("Password", "Optional", &m_collabPassword, ImGuiInputTextFlags_Password);
+        ImGui::PopItemWidth();
+        ImGui::BeginDisabled(m_collab.IsActive());
+        if (ImGui::Button("Start Hosting", ImVec2(150, 0))) HostTeamSession();
+        ImGui::SameLine();
+        if (ImGui::Button("Join Session...", ImVec2(150, 0))) m_openJoin = true;
+        ImGui::EndDisabled();
+        ImGui::PushTextWrapPos();
+        if (!m_collabError.empty()) ImGui::TextColored(kBad, "%s", m_collabError.c_str());
+        ImGui::TextDisabled("Same Wi-Fi: works right away. Over the internet: use Tailscale. Edits are not encrypted by Studio itself.");
+        ImGui::PopTextWrapPos();
+        ImGui::End();
+        return;
+    }
+
+    const bool host = m_collab.IsHost();
+    const bool wide = ImGui::GetContentRegionAvail().x >= 420.0f; // Chat beside the users, or below them
+    if (wide) ImGui::BeginChild("Session", ImVec2(std::max(290.0f, ImGui::GetContentRegionAvail().x * 0.4f), 0));
+    const bool leave = ImGui::SmallButton(host ? "Stop Hosting" : "Leave");
+    ImGui::SameLine(); ImGui::TextColored(kGood, "%s", host ? "Hosting" : "Joined");
+    ImGui::SameLine(); ImGui::TextDisabled("%s", m_project.config.name.c_str());
+    if (host) {
+        for (const std::string& ip : m_collabAddresses) {
+            const std::string address = ip + ":" + std::to_string(m_collabPort);
+            ImGui::PushID(ip.c_str());
+            if (ImGui::SmallButton("Copy IP:Port")) ImGui::SetClipboardText(address.c_str());
+            ImGui::SameLine(); ImGui::TextUnformatted(address.c_str());
+            ImGui::PopID();
+        }
+    }
+
+    ImGui::SeparatorText("Connected Users");
+    UserId toKick = 0;
+    for (const auto& [id, user] : m_collab.Users()) {
+        const bool me = id == m_collab.MyId();
+        ImGui::PushID(static_cast<int>(id));
+        const float dot = ImGui::GetTextLineHeight() * 0.35f;
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x + dot, at.y + ImGui::GetTextLineHeight() * 0.5f), dot, ToImU32(user.color));
+        ImGui::Dummy(ImVec2(dot * 2.0f, 0.0f)); ImGui::SameLine();
+        ImGui::TextUnformatted((user.name + (me ? " (you)" : "")).c_str());
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", id == CollabSession::kHostId ? "host" : (std::to_string(user.pingMs) + " ms").c_str());
+        if (me ? m_isPlaying : user.playing) { ImGui::SameLine(); ImGui::TextColored(kGood, "playing"); }
+        if (!me) {
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!user.hasCamera || m_isPlaying);
+            if (ImGui::SmallButton("Teleport")) SetEditorCamera(user.cameraTarget);
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Move your camera to where %s is.", user.name.c_str());
+            if (host) { ImGui::SameLine(); if (ImGui::SmallButton("Kick")) toKick = id; }
+        }
+        ImGui::PopID();
+    }
+    if (toKick != 0) m_collab.Kick(toKick);
+    if (wide) { ImGui::EndChild(); ImGui::SameLine(); ImGui::BeginChild("ChatSide"); }
+
+    ImGui::SeparatorText("Team Chat");
+    const float footer = ImGui::GetFrameHeightWithSpacing() + 4.0f;
+    if (ImGui::BeginChild("Chat", ImVec2(0, std::max(60.0f, ImGui::GetContentRegionAvail().y - footer)))) {
+        ImGui::PushTextWrapPos();
+        for (const ChatLine& line : m_collab.Chat()) {
+            if (line.from == 0) { ImGui::TextDisabled("%s", line.text.c_str()); continue; }
+            ImGui::TextColored(ToImVec4(line.color), "%s:", line.name.c_str());
+            ImGui::SameLine();
+            ImGui::TextWrapped("%s", line.text.c_str());
+        }
+        ImGui::PopTextWrapPos();
+        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) ImGui::SetScrollHereY(1.0f);
+    }
+    ImGui::EndChild();
+    ImGui::SetNextItemWidth(-64.0f);
+    bool send = ImGui::InputTextWithHint("##ChatInput", "Message your team", &m_chatInput, ImGuiInputTextFlags_EnterReturnsTrue);
+    if (send) ImGui::SetKeyboardFocusHere(-1); // Stay in the field for the next message
+    ImGui::SameLine();
+    send |= ImGui::Button("Send", ImVec2(56, 0));
+    if (send && !m_chatInput.empty()) { m_collab.SendChat(m_chatInput); m_chatInput.clear(); }
+    if (wide) ImGui::EndChild();
+    ImGui::End();
+    if (leave) LeaveTeamSession();
+}
+
+// -----------------------------------------------------------------------------
+// Teammates in the 3D view
+// -----------------------------------------------------------------------------
+
+void StudioApp::DrawTeammates(const glm::mat4& viewProj, const ImVec2& origin, const ImVec2& size) {
+    if (!m_collab.IsLive() || m_isPlaying) return;
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), true);
+
+    constexpr float kNear = 0.05f;
+    auto toScreen = [&](const glm::vec4& clip) {
+        return ImVec2(origin.x + (clip.x / clip.w * 0.5f + 0.5f) * size.x, origin.y + (0.5f - clip.y / clip.w * 0.5f) * size.y);
+    };
+    auto line = [&](const glm::vec3& a, const glm::vec3& b, ImU32 color, float width) {
+        glm::vec4 p = viewProj * glm::vec4(a, 1.0f), q = viewProj * glm::vec4(b, 1.0f);
+        if (p.w < kNear && q.w < kNear) return;
+        if (p.w < kNear) p = glm::mix(p, q, (kNear - p.w) / (q.w - p.w)); // Cut off what is behind the camera
+        else if (q.w < kNear) q = glm::mix(q, p, (kNear - q.w) / (p.w - q.w));
+        draw->AddLine(toScreen(p), toScreen(q), color, width);
+    };
+    auto tag = [&](const glm::vec3& at, const std::string& text, const glm::vec3& color, float raise) {
+        const glm::vec4 clip = viewProj * glm::vec4(at, 1.0f);
+        if (clip.w < kNear) return;
+        const ImVec2 p = toScreen(clip), t = ImGui::CalcTextSize(text.c_str());
+        const ImVec2 from(p.x - t.x * 0.5f - 6.0f, p.y - t.y - raise - 4.0f), to(p.x + t.x * 0.5f + 6.0f, p.y - raise);
+        draw->AddRectFilled(from, to, ToImU32(color, 0.9f), 4.0f);
+        const bool light = glm::dot(color, glm::vec3(0.30f, 0.59f, 0.11f)) > 0.5f;
+        draw->AddText(ImVec2(from.x + 6.0f, from.y + 2.0f), light ? IM_COL32(15, 15, 20, 255) : IM_COL32_WHITE, text.c_str());
+    };
+
+    const auto& reg = m_editWorld.Registry();
+    for (const auto& [uuid, owner] : m_collab.Locks()) {
+        const CollabUser* user = m_collab.LockedByOther(uuid);
+        const entt::entity e = m_editWorld.FindByUuid(uuid);
+        if (!user || e == entt::null || !reg.any_of<PartComponent, MeshPartComponent, VfxSystemComponent, SoundComponent>(e)) continue;
+        glm::vec3 half(0.5f), center(0.0f);
+        if (reg.all_of<PartComponent>(e)) half = reg.get<TransformComponent>(e).size * 0.5f;
+        else if (reg.all_of<MeshPartComponent>(e)) { half = {0.6f, 1.0f, 0.6f}; center.y = 1.0f; }
+        half += 0.03f;
+        const glm::mat4 world = m_editWorld.GetWorldMatrix(e);
+        glm::vec3 corner[8];
+        for (int i = 0; i < 8; ++i) corner[i] = glm::vec3(world * glm::vec4(center + half * glm::vec3(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1), 1.0f));
+        for (int i = 0; i < 8; ++i) for (const int bit : {1, 2, 4}) if (!(i & bit)) line(corner[i], corner[i | bit], ToImU32(user->color), 2.5f);
+        tag(glm::vec3(world * glm::vec4(center.x, center.y + half.y, center.z, 1.0f)), user->name, user->color, 4.0f);
+    }
+
+    for (const auto& [id, user] : m_collab.Users()) {
+        if (id == m_collab.MyId() || !user.hasCamera) continue;
+        const glm::vec3 eye = user.camera.position, forward = user.camera.GetForward();
+        if (glm::distance(eye, m_camera.position) < 0.5f) continue; // Would fill the whole view, e.g. after a teleport
+        const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0, 1, 0))), up = glm::cross(right, forward);
+        const float h = std::tan(glm::radians(user.camera.fovDeg) * 0.5f), w = h * 16.0f / 9.0f;
+        constexpr float kLength = 1.3f;
+        const ImU32 color = ToImU32(user.color);
+        glm::vec3 corner[4];
+        for (int i = 0; i < 4; ++i) corner[i] = eye + (forward + right * (i == 0 || i == 3 ? -w : w) + up * (i < 2 ? h : -h)) * kLength;
+        for (int i = 0; i < 4; ++i) { line(eye, corner[i], color, 2.0f); line(corner[i], corner[(i + 1) % 4], color, 2.0f); }
+        const glm::vec3 top = (corner[0] + corner[1]) * 0.5f; // Shows which way is up
+        line(corner[0] + (corner[1] - corner[0]) * 0.35f, top + up * 0.35f, color, 2.0f);
+        line(corner[0] + (corner[1] - corner[0]) * 0.65f, top + up * 0.35f, color, 2.0f);
+        tag(eye, user.playing ? user.name + " (playing)" : user.name, user.color, 14.0f);
+    }
+    draw->PopClipRect();
+}
+
+} // namespace lego

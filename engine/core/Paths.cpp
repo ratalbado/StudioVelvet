@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <fstream>
 #include <sstream>
+#include <thread>
 #include <system_error>
 
 #ifdef _WIN32
@@ -100,6 +102,16 @@ bool ReadFile(const std::filesystem::path& path, std::string& out) {
     return true;
 }
 
+bool RenameFile(const std::filesystem::path& from, const std::filesystem::path& to) {
+    for (int attempt = 0; ; ++attempt) {
+        std::error_code ec, existsError;
+        std::filesystem::rename(from, to, ec);
+        if (!ec) return true;
+        if (attempt == 25 || !std::filesystem::exists(from, existsError)) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+}
+
 bool WriteFileAtomic(const std::filesystem::path& path, const std::string& data) {
     std::error_code ec;
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path(), ec);
@@ -111,10 +123,8 @@ bool WriteFileAtomic(const std::filesystem::path& path, const std::string& data)
         out.close();
         if (!out) { std::filesystem::remove(temp, ec); return false; }
     }
-    std::filesystem::rename(temp, path, ec);
-    if (!ec) return true;
-    std::error_code ignored;
-    std::filesystem::remove(temp, ignored);
+    if (RenameFile(temp, path)) return true;
+    std::filesystem::remove(temp, ec);
     return false;
 }
 
