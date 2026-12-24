@@ -56,6 +56,7 @@ public:
 
     bool FillMeshDraw(const World& world, entt::entity e, CustomMeshDraw& out);
     bool FillMeshCollider(const World& world, entt::entity e, MeshColliderData& out);
+    bool GetMeshBounds(const World& world, entt::entity e, glm::vec3& center, glm::vec3& halfExtents); // At size 1, 1, 1
 
 private:
     struct Impl;

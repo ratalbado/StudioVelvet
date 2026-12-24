@@ -184,7 +184,7 @@ int main() {
         sceneFbo.Resize(fbW, fbH, settings.renderScale);
         sceneFbo.Bind();
         sceneFbo.Clear(renderer.GetSkyColor(world));
-        renderer.Render(world, view, proj, camera.position, entt::null, true, time);
+        renderer.Render(world, view, proj, camera.position, {}, true, time);
         sceneFbo.CopyDepthForSoftParticles();
         vfx.Render(world, view, proj, camera.position, sceneFbo.GetDepthCopyTexture(), sceneFbo.Width(), sceneFbo.Height(), time, &anim);
         const auto& lighting = world.GetLightingSettings();

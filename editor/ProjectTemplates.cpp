@@ -163,7 +163,8 @@ void PopulatePhysicsScene(World& w, SceneCamera& camera) {
 
 void PopulateBaseplateScene(World& w) {
     w.ResetEmpty();
-    AddPart(w, "Baseplate", w.GetWorkspace(), {0, -0.5f, 0}, {80, 1, 80}, {0.36f, 0.40f, 0.48f}, true);
+    const entt::entity baseplate = AddPart(w, "Baseplate", w.GetWorkspace(), {0, -0.5f, 0}, {80, 1, 80}, {0.36f, 0.40f, 0.48f}, true);
+    w.Registry().get<PartComponent>(baseplate).locked = true;
     AddScript(w, "Main", kStarterScript);
     w.UpdateTransforms();
 }

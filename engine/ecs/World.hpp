@@ -54,6 +54,7 @@ public:
     entt::entity CloneEntity(entt::entity source, entt::entity newParent = entt::null);
 
     bool SetParent(entt::entity child, entt::entity newParent, bool keepWorldTransform = false);
+    void MoveBefore(entt::entity child, entt::entity sibling); // Order among the children of their parent. Null = last
     bool IsDescendantOf(entt::entity entity, entt::entity potentialAncestor) const;
 
     entt::entity FindFirstChild(entt::entity parent, std::string_view name, bool recursive = false) const;

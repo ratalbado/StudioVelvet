@@ -72,6 +72,7 @@ CollabCallbacks StudioApp::MakeCollabCallbacks() {
             m_anim.ClearWorldRuntime(&m_editWorld);
             scene.CloneTo(m_editWorld);
             m_cameraBeforePlay = camera;
+            ClearUndo();
         } else {
             ReplaceEditWorld(scene, camera);
         }
@@ -136,7 +137,8 @@ void StudioApp::UpdateCollab(float dt) {
         local.camera = CurrentSceneCamera();
         local.playing = m_isPlaying;
         if (!m_isPlaying) {
-            local.selected = m_editWorld.GetUuid(m_selected);
+            local.selected = m_editWorld.GetUuid(Selected());
+            for (const uint64_t uuid : m_selection.Uuids()) if (uuid != local.selected) local.alsoSelected.push_back(uuid);
             local.interacting = m_uiInteracting;
             if (m_activeFile >= 0 && m_activeFile < static_cast<int>(m_openFiles.size())) {
                 const OpenTextFile& f = m_openFiles[static_cast<size_t>(m_activeFile)];
@@ -264,19 +266,19 @@ void StudioApp::DrawJoinModal() {
     CenterNextModal(440.0f);
     if (ImGui::BeginPopupModal("Join a Friend", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         if (m_collab.IsActive()) ImGui::CloseCurrentPopup();
-        ImGui::PushItemWidth(260.0f);
+        ImGui::PushItemWidth(260.0f * UiScale());
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool join = ImGui::InputTextWithHint("Code", "K7QF-2M9X", &m_joinText, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
         if (LooksLikeAddress(m_joinText)) ImGui::InputTextWithHint("Password", "Only if the host set one", &m_collabPassword, ImGuiInputTextFlags_Password);
         DrawUserFields();
         ImGui::PopItemWidth();
-        ImGui::PushTextWrapPos(420.0f);
-        if (!m_collabError.empty()) ImGui::TextColored(kBad, "%s", m_collabError.c_str());
+        ImGui::PushTextWrapPos(420.0f * UiScale());
+        if (!m_collabError.empty()) ImGui::TextColored(IconColorOnTheme(kBad), "%s", m_collabError.c_str());
         ImGui::TextDisabled("Only join people you trust: you get their project files, and their scripts run when you press Play.");
         ImGui::PopTextWrapPos();
-        join |= ImGui::Button("Join", ImVec2(110, 0));
+        join |= ImGui::Button("Join", Scaled(110, 0));
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(110, 0))) ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Cancel", Scaled(110, 0))) ImGui::CloseCurrentPopup();
         if (join) {
             JoinTeamSession();
             if (m_collabError.empty()) ImGui::CloseCurrentPopup();
@@ -291,9 +293,9 @@ void StudioApp::DrawJoinModal() {
     if (ImGui::BeginPopupModal("Joining Session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const bool connecting = m_collab.GetState() == CollabSession::State::Connecting;
         ImGui::TextUnformatted(connecting ? "Connecting..." : "Downloading project files...");
-        ImGui::ProgressBar(connecting ? 0.0f : m_collab.DownloadProgress(), ImVec2(380, 0));
+        ImGui::ProgressBar(connecting ? 0.0f : m_collab.DownloadProgress(), Scaled(380, 0));
         if (!connecting && m_collab.Connection() == NetTransport::Status::Reconnecting) ImGui::TextDisabled("Connection interrupted. Trying again...");
-        const bool cancel = ImGui::Button("Cancel", ImVec2(110, 0));
+        const bool cancel = ImGui::Button("Cancel", Scaled(110, 0));
         if (!joining || cancel) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
         if (cancel && joining) {
@@ -306,19 +308,19 @@ void StudioApp::DrawJoinModal() {
     CenterNextModal(440.0f);
     if (ImGui::BeginPopupModal("Team Create##Message", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const bool wasIn = m_isTeamCopy && m_project.IsOpen();
-        ImGui::PushTextWrapPos(420.0f);
+        ImGui::PushTextWrapPos(420.0f * UiScale());
         ImGui::TextUnformatted(m_collabEndReason.c_str());
         if (wasIn) ImGui::TextDisabled("You still have your copy of the project. Changes you make now are not sent to the host, and joining again replaces them with the host's version.");
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
         bool close = false, again = false, hub = false;
-        if (ImGui::Button("Try Again", ImVec2(110, 0))) close = again = true;
+        if (ImGui::Button("Try Again", Scaled(110, 0))) close = again = true;
         ImGui::SameLine();
         if (wasIn) {
-            if (ImGui::Button("Keep Working", ImVec2(110, 0))) close = true;
+            if (ImGui::Button("Keep Working", Scaled(110, 0))) close = true;
             ImGui::SameLine();
-            if (ImGui::Button("Project Hub", ImVec2(110, 0))) close = hub = true;
-        } else if (ImGui::Button("OK", ImVec2(110, 0))) {
+            if (ImGui::Button("Project Hub", Scaled(110, 0))) close = hub = true;
+        } else if (ImGui::Button("OK", Scaled(110, 0))) {
             close = true;
         }
         if (close) { m_collabEndReason.clear(); m_openCollabEnded = false; ImGui::CloseCurrentPopup(); }
@@ -330,33 +332,29 @@ void StudioApp::DrawJoinModal() {
 
 void StudioApp::DrawTeamPanel() {
     if (std::exchange(m_focusTeamPanel, false)) ImGui::SetNextWindowFocus();
-    if (!ImGui::Begin("Team Create")) { ImGui::End(); return; }
+    if (!BeginPanel("Team Create")) { ImGui::End(); return; }
 
     if (!m_collab.IsLive()) {
-        ImGui::PushItemWidth(220.0f);
+        ImGui::PushItemWidth(220.0f * UiScale());
         DrawUserFields();
         ImGui::PopItemWidth();
         ImGui::Spacing();
         ImGui::BeginDisabled(m_collab.IsActive());
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.52f, 0.28f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.20f, 0.62f, 0.34f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.13f, 0.44f, 0.24f, 1.0f));
-        if (ImGui::Button("Invite Friends", ImVec2(150, 32))) HostTeamSession(true);
-        ImGui::PopStyleColor(3);
+        if (PrimaryButton("Invite Friends", Scaled(150, 32))) HostTeamSession(true);
         ImGui::SameLine();
-        if (ImGui::Button("Join a Friend...", ImVec2(150, 32))) m_openJoin = true;
+        if (ImGui::Button("Join a Friend...", Scaled(150, 32))) m_openJoin = true;
         ImGui::EndDisabled();
         ImGui::PushTextWrapPos();
-        if (!m_collabError.empty()) ImGui::TextColored(kBad, "%s", m_collabError.c_str());
+        if (!m_collabError.empty()) ImGui::TextColored(IconColorOnTheme(kBad), "%s", m_collabError.c_str());
         ImGui::TextDisabled("You get a code to send to your friends. It works from anywhere, and everything is encrypted. Whoever has the code can edit this project while you host. Your PCs connect directly, so friends could see your internet address.");
         ImGui::PopTextWrapPos();
         if (ImGui::CollapsingHeader("Without internet (same network)")) {
-            ImGui::PushItemWidth(220.0f);
+            ImGui::PushItemWidth(220.0f * UiScale());
             ImGui::InputInt("Port", &m_collabPort, 0);
             ImGui::InputTextWithHint("Password", "Optional", &m_collabPassword, ImGuiInputTextFlags_Password);
             ImGui::PopItemWidth();
             ImGui::BeginDisabled(m_collab.IsActive());
-            if (ImGui::Button("Host on This Network", ImVec2(170, 0))) HostTeamSession(false);
+            if (ImGui::Button("Host on This Network", Scaled(170, 0))) HostTeamSession(false);
             ImGui::EndDisabled();
         }
         ImGui::End();
@@ -370,9 +368,9 @@ void StudioApp::DrawTeamPanel() {
     ImGui::SameLine();
     const NetTransport::Status connection = m_collab.Connection();
     const bool online = !m_collab.JoinCode().empty();
-    if (connection == NetTransport::Status::Online) ImGui::TextColored(kGood, "%s", host ? "Hosting" : "Joined");
-    else if (connection == NetTransport::Status::Unreachable) ImGui::TextColored(kBad, "No connection");
-    else ImGui::TextColored(kWait, "%s", connection == NetTransport::Status::Connecting ? "Going online..." : "Reconnecting...");
+    if (connection == NetTransport::Status::Online) ImGui::TextColored(IconColorOnTheme(kGood), "%s", host ? "Hosting" : "Joined");
+    else if (connection == NetTransport::Status::Unreachable) ImGui::TextColored(IconColorOnTheme(kBad), "No connection");
+    else ImGui::TextColored(IconColorOnTheme(kWait), "%s", connection == NetTransport::Status::Connecting ? "Going online..." : "Reconnecting...");
     ImGui::SameLine(); ImGui::TextDisabled("%s", m_project.config.name.c_str());
     if (connection == NetTransport::Status::Unreachable) {
         ImGui::PushTextWrapPos();
@@ -381,16 +379,16 @@ void StudioApp::DrawTeamPanel() {
     } else if (connection == NetTransport::Status::Reconnecting) {
         ImGui::TextDisabled("Keep working, nothing gets lost.");
     } else if (m_collab.IsSlow()) {
-        ImGui::TextColored(kWait, "Slow connection");
+        ImGui::TextColored(IconColorOnTheme(kWait), "Slow connection");
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Your networks do not allow a direct connection, so everything\ntakes a detour. Big files need a while. A VPN can cause this.");
     }
     if (host && online && connection != NetTransport::Status::Connecting && connection != NetTransport::Status::Unreachable) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextUnformatted("Code:");
         ImGui::SameLine();
-        ImGui::SetWindowFontScale(1.6f);
-        ImGui::TextColored(kGood, "%s", m_collab.JoinCode().c_str());
-        ImGui::SetWindowFontScale(1.0f);
+        ImGui::PushFont(m_fonts.bold, m_fontSize * 1.6f);
+        ImGui::TextColored(IconColorOnTheme(kGood), "%s", m_collab.JoinCode().c_str());
+        ImGui::PopFont();
         ImGui::SameLine();
         if (ImGui::Button("Copy Code")) ImGui::SetClipboardText(m_collab.JoinCode().c_str());
         if (m_collab.Users().size() == 1) ImGui::TextDisabled("Send this code to your friends.");
@@ -416,7 +414,7 @@ void StudioApp::DrawTeamPanel() {
         ImGui::TextUnformatted((user.name + (me ? " (you)" : "")).c_str());
         ImGui::SameLine();
         ImGui::TextDisabled("%s", id == CollabSession::kHostId ? "host" : (std::to_string(user.pingMs) + " ms").c_str());
-        if (me ? m_isPlaying : user.playing) { ImGui::SameLine(); ImGui::TextColored(kGood, "playing"); }
+        if (me ? m_isPlaying : user.playing) { ImGui::SameLine(); ImGui::TextColored(IconColorOnTheme(kGood), "playing"); }
         if (!me) {
             ImGui::SameLine();
             ImGui::BeginDisabled(!user.hasCamera || m_isPlaying);
@@ -436,7 +434,7 @@ void StudioApp::DrawTeamPanel() {
         ImGui::PushTextWrapPos();
         for (const ChatLine& line : m_collab.Chat()) {
             if (line.from == 0) { ImGui::TextDisabled("%s", line.text.c_str()); continue; }
-            ImGui::TextColored(ToImVec4(line.color), "%s:", line.name.c_str());
+            ImGui::TextColored(IconColorOnTheme(ToImVec4(line.color)), "%s:", line.name.c_str());
             ImGui::SameLine();
             ImGui::TextWrapped("%s", line.text.c_str());
         }
@@ -444,11 +442,11 @@ void StudioApp::DrawTeamPanel() {
         if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 10.0f) ImGui::SetScrollHereY(1.0f);
     }
     ImGui::EndChild();
-    ImGui::SetNextItemWidth(-64.0f);
+    ImGui::SetNextItemWidth(-64.0f * UiScale());
     bool send = ImGui::InputTextWithHint("##ChatInput", "Message your team", &m_chatInput, ImGuiInputTextFlags_EnterReturnsTrue);
     if (send) ImGui::SetKeyboardFocusHere(-1); // Stay in the field for the next message
     ImGui::SameLine();
-    send |= ImGui::Button("Send", ImVec2(56, 0));
+    send |= ImGui::Button("Send", Scaled(56, 0));
     if (send && !m_chatInput.empty()) { m_collab.SendChat(m_chatInput); m_chatInput.clear(); }
     if (wide) ImGui::EndChild();
     ImGui::End();

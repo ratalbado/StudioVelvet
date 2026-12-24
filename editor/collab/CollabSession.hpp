@@ -48,6 +48,7 @@ struct ChatLine {
 struct CollabLocalState {
     SceneCamera camera;
     uint64_t selected = 0;      // UUID, or 0
+    std::vector<uint64_t> alsoSelected; // With a multi-selection
     uint64_t editedScript = 0;  // UUID, or FileLockId() of an open project file
     bool interacting = false;   // Dragging the gizmo or typing in a field
     bool playing = false;
@@ -153,7 +154,12 @@ private:
     void SendLocks();
     void UpdateLocks();
     void SetWants(UserId user, std::vector<uint64_t> wants);
-    void ApplyLive(UserId user, const SceneCamera& camera, bool playing, uint32_t tick, uint64_t dragged, const TransformValue& transform);
+    using Drags = std::vector<std::pair<uint64_t, TransformValue>>; // UUID and where it is right now
+    static void WriteDrags(ByteWriter& out, const Drags& drags);
+    static bool ReadDrags(ByteReader& in, Drags& drags);
+    void ApplyLive(UserId user, const SceneCamera& camera, bool playing, uint32_t tick, const Drags& drags);
+    bool IsDragging(uint64_t uuid) const; // We are, right now
+    bool Owns(UserId user, uint64_t uuid) const { const auto it = m_locks.find(uuid); return it != m_locks.end() && it->second == user; }
     void SendLive();
     void UpdateFiles();
     void SendFiles();

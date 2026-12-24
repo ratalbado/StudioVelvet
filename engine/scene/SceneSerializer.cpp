@@ -141,6 +141,10 @@ void LoadEntity(const JsonValue& j, World& world, entt::entity parent) {
         if (const auto value = UuidFromString(uuid->AsStr(""))) world.SetUuid(e, *value);
     }
     for (const auto& [key, value] : j.obj) ApplyInstanceProperty(world, e, key, value);
+    if (const JsonValue* part = j.Get("part"); part && !part->Get("locked")) {
+        // Saved before "locked" existed: dragging in the 3D view must not carry the ground along
+        world.Registry().get<PartComponent>(e).locked = world.Registry().get<InstanceComponent>(e).name == "Baseplate";
+    }
     LoadChildren(j, world, e);
 }
 
@@ -200,7 +204,8 @@ InstanceProperties SerializeInstanceProperties(const World& world, entt::entity 
     }
     if (const auto* c = reg.try_get<PartComponent>(e)) {
         out.Object("part", [&](ObjectWriter& o, std::ostringstream&) {
-            o.Field("color", c->color).Field("customVertPath", c->customVertPath).Field("customFragPath", c->customFragPath);
+            o.Field("color", c->color).Field("customVertPath", c->customVertPath).Field("customFragPath", c->customFragPath)
+                .Field("locked", c->locked);
         });
     }
     if (const auto* c = reg.try_get<PhysicsBodyComponent>(e)) {
@@ -290,6 +295,7 @@ void ApplyInstanceProperty(World& world, entt::entity e, const std::string& key,
         Read(o, "color", c->color);
         Read(o, "customVertPath", c->customVertPath);
         Read(o, "customFragPath", c->customFragPath);
+        Read(o, "locked", c->locked);
     }
     if (auto* c = reg.try_get<PhysicsBodyComponent>(e); c && key == "physics") {
         Read(o, "anchored", c->anchored);

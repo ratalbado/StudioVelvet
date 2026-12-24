@@ -48,7 +48,7 @@ std::string TimeAgo(const fs::path& file) {
 
 void CenterNextModal(float width) {
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Appearing);
+    ImGui::SetNextWindowSize(Scaled(width, 0.0f), ImGuiCond_Appearing);
 }
 
 // -----------------------------------------------------------------------------
@@ -126,7 +126,8 @@ void StudioApp::CloseProject() {
     m_vfx.ClearAssetCache();
     m_renderer.ReloadShaders();
     m_editWorld.ResetEmpty();
-    m_selected = entt::null;
+    m_selection.Clear();
+    ClearUndo();
     m_activeScript = entt::null;
     m_openFiles.clear();
     m_activeFile = -1;
@@ -155,7 +156,7 @@ void StudioApp::DrawUnsavedModal() {
 
     std::function<void()> run;
     bool close = false;
-    if (ImGui::Button("Save All", ImVec2(110, 0))) {
+    if (ImGui::Button("Save All", Scaled(110, 0))) {
         close = true;
         bool ok = SaveAllFiles();
         if (HasUnsavedChanges()) SaveScene(); // Asks for a name if the scene has none
@@ -163,9 +164,9 @@ void StudioApp::DrawUnsavedModal() {
         if (ok) run = std::move(m_guardedAction);
     }
     ImGui::SameLine();
-    if (ImGui::Button("Don't Save", ImVec2(110, 0))) { close = true; run = std::move(m_guardedAction); }
+    if (ImGui::Button("Don't Save", Scaled(110, 0))) { close = true; run = std::move(m_guardedAction); }
     ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(110, 0))) close = true;
+    if (ImGui::Button("Cancel", Scaled(110, 0))) close = true;
     if (close) { m_guardedAction = nullptr; ImGui::CloseCurrentPopup(); }
     ImGui::EndPopup();
     if (run) run();
@@ -210,7 +211,7 @@ void StudioApp::DrawRecoveryModal() {
     ImGui::Spacing();
 
     bool done = false;
-    if (ImGui::Button("Restore", ImVec2(110, 0))) {
+    if (ImGui::Button("Restore", Scaled(110, 0))) {
         std::string info;
         JsonValue root;
         ReadFile(AutosaveInfo(m_project), info);
@@ -239,7 +240,7 @@ void StudioApp::DrawRecoveryModal() {
         done = true;
     }
     ImGui::SameLine();
-    if (ImGui::Button("Discard", ImVec2(110, 0))) done = true;
+    if (ImGui::Button("Discard", Scaled(110, 0))) done = true;
     if (done) {
         RemoveAutosave();
         m_recoveryPending = false;
@@ -264,28 +265,26 @@ void StudioApp::DrawHub() {
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(48.0f, 36.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, Scaled(48.0f, 36.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-    const bool open = ImGui::Begin("Project Hub", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+    const bool open = BeginPanel("Project Hub", ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                    ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
     ImGui::PopStyleVar(2);
     if (!open) { ImGui::End(); return; }
 
-    ImGui::SetWindowFontScale(2.0f);
+    ImGui::PushFont(m_fonts.bold, m_fontSize * 2.0f);
     ImGui::TextUnformatted("Lego Studio");
-    ImGui::SetWindowFontScale(1.0f);
+    ImGui::PopFont();
     ImGui::TextDisabled("Version %s", LEGO_ENGINE_VERSION);
-    ImGui::Dummy(ImVec2(0, 10));
+    ImGui::Dummy(Scaled(0, 10));
 
-    const ImVec2 bigButton(200, 36);
-    ImGui::PushStyleColor(ImGuiCol_Button, kAccentColor);
-    if (ImGui::Button("New Project...", bigButton)) {
+    const ImVec2 bigButton = Scaled(200, 36);
+    if (PrimaryButton("New Project...", bigButton)) {
         m_newProjectName = "My Game";
         if (m_newProjectFolder.empty()) m_newProjectFolder = PathToUtf8(GetDefaultProjectsDir());
         m_newProjectError.clear();
         ImGui::OpenPopup("New Project");
     }
-    ImGui::PopStyleColor();
     ImGui::SameLine();
     fs::path toOpen;
     if (ImGui::Button("Open Existing Project...", bigButton)) {
@@ -302,47 +301,48 @@ void StudioApp::DrawHub() {
     }
     if (!m_hubError.empty()) {
         ImGui::PushTextWrapPos();
-        ImGui::TextColored(kErrorColor, "%s", m_hubError.c_str());
+        ImGui::TextColored(IconColorOnTheme(kErrorColor), "%s", m_hubError.c_str());
         ImGui::PopTextWrapPos();
     }
 
     CenterNextModal(560.0f);
     if (ImGui::BeginPopupModal("Open Project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::InputTextWithHint("##Path", "/path/to/project.lego.json", &m_openProjectPath);
-        if (ImGui::Button("Open", ImVec2(110, 0))) { toOpen = PathFromUtf8(m_openProjectPath); ImGui::CloseCurrentPopup(); }
+        if (ImGui::Button("Open", Scaled(110, 0))) { toOpen = PathFromUtf8(m_openProjectPath); ImGui::CloseCurrentPopup(); }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", ImVec2(110, 0))) ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Cancel", Scaled(110, 0))) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     DrawNewProjectModal();
 
-    ImGui::Dummy(ImVec2(0, 14));
+    ImGui::Dummy(Scaled(0, 14));
     ImGui::SeparatorText("Recent Projects");
-    ImGui::SetNextItemWidth(320.0f);
-    ImGui::InputTextWithHint("##Search", "Search", &m_hubSearch);
-    ImGui::Dummy(ImVec2(0, 4));
+    SearchField("HubSearch", "Search", m_hubSearch, 320.0f * UiScale());
+    ImGui::Dummy(Scaled(0, 4));
 
     std::string toRemove;
     int shown = 0;
     const ImGuiTableFlags flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_PadOuterX;
-    if (ImGui::BeginTable("Recent", 3, flags, ImVec2(0, -4))) {
+    if (ImGui::BeginTable("Recent", 3, flags, Scaled(0, -4))) {
         ImGui::TableSetupColumn("Project", ImGuiTableColumnFlags_WidthStretch);
-        ImGui::TableSetupColumn("Opened", ImGuiTableColumnFlags_WidthFixed, 110.0f);
-        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 280.0f);
+        ImGui::TableSetupColumn("Opened", ImGuiTableColumnFlags_WidthFixed, 110.0f * UiScale());
+        ImGui::TableSetupColumn("Actions", ImGuiTableColumnFlags_WidthFixed, 280.0f * UiScale());
         for (const RecentProject& p : m_recent.Items()) {
             if (!m_hubSearch.empty() && !ContainsIgnoreCase(p.name, m_hubSearch) && !ContainsIgnoreCase(p.path, m_hubSearch)) continue;
             ++shown;
             ImGui::PushID(p.path.c_str());
-            ImGui::TableNextRow(ImGuiTableRowFlags_None, 48.0f);
+            ImGui::TableNextRow(ImGuiTableRowFlags_None, 48.0f * UiScale());
             ImGui::TableNextColumn();
+            ImGui::PushFont(m_fonts.bold, 0.0f);
             ImGui::TextUnformatted(p.name.c_str());
-            if (p.missing) ImGui::TextColored(kErrorColor, "Not found: %s", p.path.c_str());
+            ImGui::PopFont();
+            if (p.missing) ImGui::TextColored(IconColorOnTheme(kErrorColor), "Not found: %s", p.path.c_str());
             else ImGui::TextDisabled("%s", p.path.c_str());
             ImGui::TableNextColumn();
             ImGui::TextDisabled("%s", p.lastOpened.substr(0, 10).c_str());
             ImGui::TableNextColumn();
             ImGui::BeginDisabled(p.missing);
-            if (ImGui::Button("Open", ImVec2(64, 0))) toOpen = PathFromUtf8(p.path);
+            if (ImGui::Button("Open", Scaled(64, 0))) toOpen = PathFromUtf8(p.path);
             ImGui::SameLine();
             if (ImGui::Button("Open Folder")) ShowInFileManager(PathFromUtf8(p.path));
             ImGui::EndDisabled();
@@ -367,7 +367,7 @@ void StudioApp::DrawHub() {
 void StudioApp::DrawNewProjectModal() {
     CenterNextModal(600.0f);
     if (!ImGui::BeginPopupModal("New Project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-    ImGui::PushItemWidth(430.0f);
+    ImGui::PushItemWidth(430.0f * UiScale());
     if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
     ImGui::InputText("Name", &m_newProjectName);
     ImGui::InputText("##Folder", &m_newProjectFolder);
@@ -387,20 +387,20 @@ void StudioApp::DrawNewProjectModal() {
         ImGui::PushID(i);
         ImGui::RadioButton(kProjectTemplates[i].name, &m_newProjectTemplate, i);
         ImGui::Indent(26.0f);
-        ImGui::PushTextWrapPos(570.0f);
+        ImGui::PushTextWrapPos(570.0f * UiScale());
         ImGui::TextDisabled("%s", kProjectTemplates[i].description);
         ImGui::PopTextWrapPos();
         ImGui::Unindent(26.0f);
         ImGui::PopID();
     }
     if (!m_newProjectError.empty()) {
-        ImGui::PushTextWrapPos(570.0f);
-        ImGui::TextColored(kErrorColor, "%s", m_newProjectError.c_str());
+        ImGui::PushTextWrapPos(570.0f * UiScale());
+        ImGui::TextColored(IconColorOnTheme(kErrorColor), "%s", m_newProjectError.c_str());
         ImGui::PopTextWrapPos();
     }
     ImGui::Separator();
     ImGui::BeginDisabled(folderName.empty());
-    if (ImGui::Button("Create", ImVec2(110, 0))) {
+    if (ImGui::Button("Create", Scaled(110, 0))) {
         Project created;
         if (!target.is_absolute()) {
             m_newProjectError = "Enter the full path of a folder.";
@@ -412,7 +412,7 @@ void StudioApp::DrawNewProjectModal() {
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(110, 0))) ImGui::CloseCurrentPopup();
+    if (ImGui::Button("Cancel", Scaled(110, 0))) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 

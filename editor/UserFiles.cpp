@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <sstream>
 
+#include "editor/GameExporter.hpp"
 #include "engine/core/Json.hpp"
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
@@ -41,35 +42,46 @@ fs::path KnownFolder(const KNOWNFOLDERID& id) {
 }
 
 // Shared by all pickers. `options` are FOS_* flags.
-std::vector<fs::path> RunOpenDialog(const wchar_t* title, DWORD options, const COMDLG_FILTERSPEC* filter) {
+std::vector<fs::path> RunDialog(const CLSID& kind, const wchar_t* title, DWORD options, const COMDLG_FILTERSPEC* filter, const wchar_t* name = nullptr) {
     std::vector<fs::path> picked;
+    auto add = [&](IShellItem* item) {
+        PWSTR path = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) picked.emplace_back(path);
+        CoTaskMemFree(path);
+        item->Release();
+    };
     const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    IFileOpenDialog* dialog = nullptr;
-    if (SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
+    IFileDialog* dialog = nullptr;
+    if (SUCCEEDED(CoCreateInstance(kind, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) {
         DWORD current = 0;
         dialog->GetOptions(&current);
         dialog->SetOptions(current | options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR); // Asset paths depend on the current folder
         dialog->SetTitle(title);
         if (filter) dialog->SetFileTypes(1, filter);
-        IShellItemArray* items = nullptr;
-        if (SUCCEEDED(dialog->Show(GetActiveWindow())) && SUCCEEDED(dialog->GetResults(&items))) {
-            DWORD count = 0;
-            items->GetCount(&count);
-            for (DWORD i = 0; i < count; ++i) {
-                IShellItem* item = nullptr;
-                PWSTR path = nullptr;
-                if (FAILED(items->GetItemAt(i, &item))) continue;
-                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) picked.emplace_back(path);
-                CoTaskMemFree(path);
-                item->Release();
+        if (name) dialog->SetFileName(name);
+        if (SUCCEEDED(dialog->Show(GetActiveWindow()))) {
+            IFileOpenDialog* open = nullptr;
+            IShellItemArray* items = nullptr;
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(dialog->QueryInterface(IID_PPV_ARGS(&open)))) {
+                if (SUCCEEDED(open->GetResults(&items))) {
+                    DWORD count = 0;
+                    items->GetCount(&count);
+                    for (DWORD i = 0; i < count; ++i) if (SUCCEEDED(items->GetItemAt(i, &item))) add(item);
+                    items->Release();
+                }
+                open->Release();
+            } else if (SUCCEEDED(dialog->GetResult(&item))) {
+                add(item);
             }
-            items->Release();
         }
         dialog->Release();
     }
     if (SUCCEEDED(init)) CoUninitialize();
     return picked;
 }
+
+std::vector<fs::path> RunOpenDialog(const wchar_t* title, DWORD options, const COMDLG_FILTERSPEC* filter) { return RunDialog(CLSID_FileOpenDialog, title, options, filter); }
 #else
 fs::path HomeDir() {
     const char* home = std::getenv("HOME");
@@ -202,6 +214,27 @@ std::vector<fs::path> PickFilesToImport() {
     return RunOpenDialog(L"Import Files", FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT, nullptr);
 }
 
+namespace {
+fs::path PickOne(const wchar_t* title, const wchar_t* kind, const wchar_t* pattern) {
+    const COMDLG_FILTERSPEC filter{kind, pattern};
+    const auto picked = RunOpenDialog(title, FOS_FILEMUSTEXIST, &filter);
+    return picked.empty() ? fs::path() : picked.front();
+}
+} // namespace
+
+fs::path PickPictureFile() { return PickOne(L"Choose a Background", L"GIFs and pictures", L"*.gif;*.png;*.jpg;*.jpeg"); }
+fs::path PickFontFile() { return PickOne(L"Choose a Font", L"Fonts", L"*.ttf;*.otf"); }
+fs::path PickThemeFile() { return PickOne(L"Open Theme", L"Studio themes", L"*.theme.json"); }
+
+fs::path PickThemeSaveFile(const std::string& name) {
+    const COMDLG_FILTERSPEC filter{L"Studio themes", L"*.theme.json"};
+    const auto picked = RunDialog(CLSID_FileSaveDialog, L"Save Theme", FOS_OVERWRITEPROMPT, &filter, PathFromUtf8(MakeSafeFileName(name) + ".theme.json").c_str());
+    if (picked.empty()) return {};
+    fs::path file = picked.front();
+    if (!PathToUtf8(file).ends_with(".theme.json")) file += ".theme.json";
+    return file;
+}
+
 void ShowInFileManager(const fs::path& folder) {
     ShellExecuteW(nullptr, L"explore", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
@@ -212,6 +245,10 @@ bool HasFileDialogs() { return false; }
 fs::path PickFolder(const char*) { return {}; }
 fs::path PickProjectFile() { return {}; }
 std::vector<fs::path> PickFilesToImport() { return {}; }
+fs::path PickPictureFile() { return {}; }
+fs::path PickFontFile() { return {}; }
+fs::path PickThemeFile() { return {}; }
+fs::path PickThemeSaveFile(const std::string&) { return {}; }
 
 void ShowInFileManager(const fs::path& folder) {
     std::string quoted = "'";

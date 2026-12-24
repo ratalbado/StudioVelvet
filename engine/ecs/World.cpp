@@ -337,6 +337,7 @@ void World::PopulateDefaultScene() {
         tr.position = glm::vec3(0.0f, -0.5f, 0.0f);
         tr.size = glm::vec3(56.0f, 1.0f, 56.0f);
         m_registry.get<PartComponent>(baseplate).color = glm::vec3(0.28f, 0.31f, 0.40f);
+        m_registry.get<PartComponent>(baseplate).locked = true;
         auto& phys = m_registry.get<PhysicsBodyComponent>(baseplate);
         phys.anchored = true;
         phys.friction = 0.6f;
@@ -532,6 +533,32 @@ bool World::SetParent(entt::entity child, entt::entity newParent, bool keepWorld
         MarkTransformDirty(child);
     }
     return true;
+}
+
+void World::MoveBefore(entt::entity child, entt::entity sibling) {
+    if (!IsValid(child) || child == sibling) return;
+    auto& hc = m_registry.get<HierarchyComponent>(child);
+    if (sibling == entt::null) {
+        const entt::entity owner = hc.parent;
+        if (owner == entt::null || hc.nextSibling == entt::null) return;
+        UnlinkFromParent(child);
+        AppendChild(owner, child);
+        return;
+    }
+    if (!IsValid(sibling)) return;
+    auto& hs = m_registry.get<HierarchyComponent>(sibling);
+    const entt::entity parent = hc.parent;
+    if (parent == entt::null || hs.parent != parent || hc.nextSibling == sibling) return;
+
+    UnlinkFromParent(child);
+    auto& hp = m_registry.get<HierarchyComponent>(parent);
+    hc.parent = parent;
+    hc.prevSibling = hs.prevSibling;
+    hc.nextSibling = sibling;
+    if (hs.prevSibling != entt::null) m_registry.get<HierarchyComponent>(hs.prevSibling).nextSibling = child;
+    else hp.firstChild = child;
+    hs.prevSibling = child;
+    ++hp.childCount;
 }
 
 void World::DestroyRecursive(entt::entity entity) {

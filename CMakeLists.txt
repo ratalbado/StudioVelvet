@@ -319,6 +319,21 @@ endif()
 # Editor Executable: LegoStudio
 # ------------------------------------------------------------------------------
 add_executable(LegoStudio
+    editor/building/BuildTools.hpp
+    editor/building/BuildTools.cpp
+    editor/building/Keybinds.hpp
+    editor/building/Keybinds.cpp
+    editor/building/Selection.hpp
+    editor/building/UndoRedoStack.hpp
+    editor/building/UndoRedoStack.cpp
+    editor/ui/AnimatedBackground.hpp
+    editor/ui/AnimatedBackground.cpp
+    editor/ui/CodeColors.hpp
+    editor/ui/CodeColors.cpp
+    editor/ui/ThemeManager.hpp
+    editor/ui/ThemeManager.cpp
+    editor/ui/Widgets.hpp
+    editor/ui/Widgets.cpp
     editor/EditorCamera.hpp
     editor/EditorCamera.cpp
     editor/GameExporter.hpp
@@ -355,14 +370,21 @@ add_executable(LegoStudio
     editor/StudioApp.cpp
     editor/StudioAssets.cpp
     editor/StudioCollab.cpp
+    editor/StudioEdit.cpp
+    editor/StudioExplorer.cpp
     editor/StudioHub.cpp
     editor/StudioProject.cpp
+    editor/StudioProperties.cpp
+    editor/StudioRibbon.cpp
+    editor/StudioScriptEditor.cpp
+    editor/StudioSettings.cpp
+    editor/StudioViewport.cpp
     editor/UserFiles.hpp
     editor/UserFiles.cpp
     editor/main.cpp
 )
 target_link_libraries(LegoStudio PRIVATE LegoEngineCore imgui imguizmo enet)
-target_include_directories(LegoStudio PRIVATE ${enet_SOURCE_DIR}/include)
+target_include_directories(LegoStudio PRIVATE ${enet_SOURCE_DIR}/include ${stb_SOURCE_DIR})
 if(WIN32)
     target_link_libraries(LegoStudio PRIVATE ws2_32 winmm winhttp bcrypt)
 endif()

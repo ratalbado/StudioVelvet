@@ -709,7 +709,7 @@ void SceneRenderer::Render(
     const glm::mat4& view,
     const glm::mat4& projection,
     const glm::vec3& cameraPos,
-    entt::entity selectedEntity,
+    const std::vector<entt::entity>& selected,
     bool drawGrid,
     float elapsedTime
 ) {
@@ -767,7 +767,7 @@ void SceneRenderer::Render(
             glUniform1ui(l, static_cast<GLuint>(static_cast<uint32_t>(e) + 1u));
         }
         if (GLint l = glGetUniformLocation(program, "uSelected"); l >= 0) {
-            glUniform1i(l, (e == selectedEntity) ? 1 : 0);
+            glUniform1i(l, std::binary_search(selected.begin(), selected.end(), e) ? 1 : 0);
         }
 
         CustomMeshDraw customMesh;

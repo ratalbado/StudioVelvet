@@ -83,6 +83,7 @@ struct PartComponent {
     std::string customVertPath;
     std::string customFragPath;
     uint32_t    albedoTexture = 0;
+    bool        locked = false; // Studio: cannot be clicked or dragged in the 3D view, like a baseplate
 };
 
 struct MeshPartComponent {

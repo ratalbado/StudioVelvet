@@ -60,6 +60,10 @@ bool HasFileDialogs();
 std::filesystem::path PickFolder(const char* title);
 std::filesystem::path PickProjectFile();
 std::vector<std::filesystem::path> PickFilesToImport();
+std::filesystem::path PickPictureFile();
+std::filesystem::path PickFontFile();
+std::filesystem::path PickThemeFile();
+std::filesystem::path PickThemeSaveFile(const std::string& name);
 
 void ShowInFileManager(const std::filesystem::path& folder);
 

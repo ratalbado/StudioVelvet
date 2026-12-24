@@ -48,7 +48,7 @@ public:
         const glm::mat4& view,
         const glm::mat4& projection,
         const glm::vec3& cameraPos,
-        entt::entity selectedEntity = entt::null,
+        const std::vector<entt::entity>& selected = {}, // Highlighted. Must be sorted.
         bool drawGrid = true,
         float elapsedTime = 0.0f
     );

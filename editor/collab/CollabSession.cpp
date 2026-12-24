@@ -16,7 +16,9 @@ namespace lego {
 
 namespace {
 
-constexpr uint32_t kProtocol = 2; // Change when messages change
+constexpr uint32_t kProtocol = 3; // Change when messages change
+constexpr size_t kMaxLocks = 1000;   // Per user. A larger selection locks this many.
+constexpr size_t kMaxDrags = 8;      // Shown to teammates while they move. The rest follows on release.
 constexpr size_t kChunkSize = 32 * 1024;
 constexpr size_t kMaxInFlight = 512 * 1024; // Small, so edits never wait long behind a big file
 constexpr size_t kMaxChat = 500;
@@ -206,7 +208,7 @@ void CollabSession::Update(const CollabLocalState& local, float dt) {
     m_now += dt;
     if (local.playing && !m_local.playing && IsLive()) SendLocalChanges(true, true); // Nothing is sent during Play
     m_local = local;
-    if (local.playing) { m_local.selected = m_local.editedScript = 0; m_local.interacting = false; } // Play has its own world
+    if (local.playing) { m_local.selected = m_local.editedScript = 0; m_local.alsoSelected.clear(); m_local.interacting = false; } // Play has its own world
 
     for (NetEvent& event : m_net->Poll()) {
         HandleEvent(event);
@@ -238,11 +240,15 @@ void CollabSession::Update(const CollabLocalState& local, float dt) {
     }
 
     std::vector<uint64_t> wants;
-    for (const uint64_t id : {m_local.selected, m_local.editedScript}) {
+    std::unordered_set<uint64_t> wanted;
+    auto want = [&](uint64_t id) {
         const entt::entity e = m_world.FindByUuid(id);
         const bool shared = e != entt::null && (e == m_world.GetDataModel() || e == m_world.GetWorkspace() || e == m_world.GetStarterGui());
-        if (id != 0 && !shared && std::find(wants.begin(), wants.end(), id) == wants.end()) wants.push_back(id);
-    }
+        if (id != 0 && !shared && wants.size() < kMaxLocks && wanted.insert(id).second) wants.push_back(id);
+    };
+    want(m_local.selected);
+    want(m_local.editedScript);
+    for (const uint64_t id : m_local.alsoSelected) want(id);
     if (wants != m_sentWants) {
         m_sentWants = wants;
         if (IsHost()) {
@@ -395,7 +401,7 @@ bool CollabSession::HandleHostMessage(PeerId id, Peer& peer, ByteReader& in) {
         }
         case Msg::LockWants: {
             const auto count = in.Number<uint32_t>();
-            if (count > 16) return false;
+            if (count > kMaxLocks) return false;
             std::vector<uint64_t> wants;
             for (uint32_t i = 0; i < count; ++i) wants.push_back(in.Number<uint64_t>());
             if (!in.Ok()) return false;
@@ -410,17 +416,14 @@ bool CollabSession::HandleHostMessage(PeerId id, Peer& peer, ByteReader& in) {
             const auto tick = live.Number<uint32_t>();
             const bool playing = live.Bool();
             const SceneCamera camera = ReadCamera(live);
-            const auto dragged = live.Number<uint64_t>();
-            TransformValue t;
-            t.position = live.Vec3(); t.rotation = live.Quat(); t.size = live.Vec3();
-            if (!live.Ok()) return false;
-            const auto lock = m_locks.find(dragged);
-            const bool mayDrag = dragged != 0 && lock != m_locks.end() && lock->second == peer.user;
-            ApplyLive(peer.user, camera, playing, tick, mayDrag ? dragged : 0, t);
+            Drags drags;
+            if (!ReadDrags(live, drags)) return false;
+            std::erase_if(drags, [&](const auto& d) { return !Owns(peer.user, d.first); });
+            ApplyLive(peer.user, camera, playing, tick, drags);
             ByteWriter w; // Written again, so a refused drag is not passed on
             w.Number(tick).Bool(playing);
             WriteCamera(w, camera);
-            w.Number(mayDrag ? dragged : uint64_t(0)).Vec3(t.position).Quat(t.rotation).Vec3(t.size);
+            WriteDrags(w, drags);
             m_liveOf[peer.user] = w.Take();
             return true;
         }
@@ -451,7 +454,7 @@ void CollabSession::AcceptOps(PeerId id, Peer& peer, const SceneOps& ops, uint32
     m_opsTick[peer.user] = std::max(m_opsTick[peer.user], tick);
     if (!m_local.playing) { // Our own newest edits come first in the order
         SceneOps mine = m_sync.TakeStructureChanges(m_world);
-        for (const SceneOp& op : ops) for (SceneOp& change : m_sync.TakePropertyChanges(m_world, op.uuid, m_local.interacting && op.uuid == m_local.selected)) mine.push_back(std::move(change));
+        for (const SceneOp& op : ops) for (SceneOp& change : m_sync.TakePropertyChanges(m_world, op.uuid, IsDragging(op.uuid))) mine.push_back(std::move(change));
         SendOps(mine);
     }
 
@@ -624,10 +627,8 @@ bool CollabSession::HandleClientMessage(PeerId id, Peer& peer, ByteReader& in) {
                 const auto tick = in.Number<uint32_t>();
                 const bool playing = in.Bool();
                 const SceneCamera camera = ReadCamera(in);
-                const auto dragged = in.Number<uint64_t>();
-                TransformValue t;
-                t.position = in.Vec3(); t.rotation = in.Quat(); t.size = in.Vec3();
-                if (in.Ok() && user != m_myId && m_state == State::Joined) ApplyLive(user, camera, playing, tick, dragged, t);
+                Drags drags;
+                if (ReadDrags(in, drags) && user != m_myId && m_state == State::Joined) ApplyLive(user, camera, playing, tick, drags);
             }
             return in.Ok();
         }
@@ -658,7 +659,7 @@ void CollabSession::ApplyRemote(const SceneOps& ops) {
     // Send our own unsent edits of the same things first, so the host sees both
     if (!m_local.playing) {
         SceneOps mine = m_sync.TakeStructureChanges(m_world);
-        for (const SceneOp& op : ops) for (SceneOp& change : m_sync.TakePropertyChanges(m_world, op.uuid, m_local.interacting && op.uuid == m_local.selected)) mine.push_back(std::move(change));
+        for (const SceneOp& op : ops) for (SceneOp& change : m_sync.TakePropertyChanges(m_world, op.uuid, IsDragging(op.uuid))) mine.push_back(std::move(change));
         SendOps(mine);
     }
     for (const SceneOp& op : ops) {
@@ -683,7 +684,8 @@ void CollabSession::SendLocalChanges(bool released, bool everything) {
     const bool dragging = m_local.interacting && !released;
     if (!dragging || m_now >= m_nextFields) {
         m_nextFields = m_now + kFieldInterval;
-        for (const uint64_t id : {m_local.selected, m_local.editedScript}) add(m_sync.TakePropertyChanges(m_world, id, dragging && id == m_local.selected));
+        for (const uint64_t id : {m_local.selected, m_local.editedScript}) add(m_sync.TakePropertyChanges(m_world, id, IsDragging(id) && dragging));
+        for (const uint64_t id : m_local.alsoSelected) add(m_sync.TakePropertyChanges(m_world, id, dragging));
     }
     if (!dragging) add(m_sync.TakeNextPropertyChanges(m_world, everything ? SIZE_MAX : 64));
     SendOps(ops);
@@ -741,20 +743,20 @@ void CollabSession::RequestSave() {
 
 void CollabSession::SendLive() {
     ++m_tick;
-    TransformValue t;
-    uint64_t dragged = 0;
-    const entt::entity e = m_world.FindByUuid(m_local.selected);
-    const auto lock = m_locks.find(m_local.selected);
-    if (m_local.interacting && e != entt::null && lock != m_locks.end() && lock->second == m_myId) {
-        if (const auto* c = m_world.Registry().try_get<TransformComponent>(e); c && !m_world.IsProtectedService(e)) {
-            dragged = m_local.selected;
-            t = {c->position, c->rotation, c->size};
-        }
+    Drags drags;
+    auto addDrag = [&](uint64_t uuid) {
+        const entt::entity e = m_world.FindByUuid(uuid);
+        if (e == entt::null || drags.size() >= kMaxDrags || m_world.IsProtectedService(e) || !Owns(m_myId, uuid)) return;
+        if (const auto* c = m_world.Registry().try_get<TransformComponent>(e)) drags.emplace_back(uuid, TransformValue{c->position, c->rotation, c->size});
+    };
+    if (m_local.interacting) {
+        addDrag(m_local.selected);
+        for (const uint64_t uuid : m_local.alsoSelected) addDrag(uuid);
     }
     ByteWriter mine;
     mine.Number(m_tick).Bool(m_local.playing);
     WriteCamera(mine, m_local.camera);
-    mine.Number(dragged).Vec3(t.position).Quat(t.rotation).Vec3(t.size);
+    WriteDrags(mine, drags);
     const Bytes state = mine.Take();
 
     // Nothing moved: once a second is enough
@@ -777,7 +779,27 @@ void CollabSession::SendLive() {
     for (const auto& [id, peer] : m_peers) if (peer.stage == Stage::Live) m_net->Send(id, message, NetChannel::Live);
 }
 
-void CollabSession::ApplyLive(UserId user, const SceneCamera& camera, bool playing, uint32_t tick, uint64_t dragged, const TransformValue& transform) {
+bool CollabSession::IsDragging(uint64_t uuid) const {
+    return m_local.interacting && (uuid == m_local.selected || std::find(m_local.alsoSelected.begin(), m_local.alsoSelected.end(), uuid) != m_local.alsoSelected.end());
+}
+
+void CollabSession::WriteDrags(ByteWriter& out, const Drags& drags) {
+    out.Number(static_cast<uint8_t>(drags.size()));
+    for (const auto& [uuid, t] : drags) out.Number(uuid).Vec3(t.position).Quat(t.rotation).Vec3(t.size);
+}
+
+bool CollabSession::ReadDrags(ByteReader& in, Drags& drags) {
+    const auto count = in.Number<uint8_t>();
+    for (uint8_t i = 0; i < count && in.Ok(); ++i) {
+        const auto uuid = in.Number<uint64_t>();
+        TransformValue t;
+        t.position = in.Vec3(); t.rotation = in.Quat(); t.size = in.Vec3();
+        drags.emplace_back(uuid, t);
+    }
+    return in.Ok() && count <= kMaxDrags;
+}
+
+void CollabSession::ApplyLive(UserId user, const SceneCamera& camera, bool playing, uint32_t tick, const Drags& drags) {
     const auto it = m_users.find(user);
     if (it == m_users.end()) return;
     CollabUser& u = it->second;
@@ -785,9 +807,8 @@ void CollabSession::ApplyLive(UserId user, const SceneCamera& camera, bool playi
     u.hasCamera = true;
     u.cameraTarget = camera;
     u.playing = playing;
-    const auto lock = m_locks.find(dragged);
-    if (dragged == 0 || tick <= m_opsTick[user] || (lock != m_locks.end() && lock->second == m_myId)) return;
-    m_sync.ApplyTransform(m_world, dragged, transform);
+    if (tick <= m_opsTick[user]) return;
+    for (const auto& [uuid, transform] : drags) if (!Owns(m_myId, uuid)) m_sync.ApplyTransform(m_world, uuid, transform);
 }
 
 // -----------------------------------------------------------------------------

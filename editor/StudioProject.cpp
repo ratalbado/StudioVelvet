@@ -29,6 +29,7 @@ void StudioApp::SetEditorCamera(const SceneCamera& camera) {
     m_camera.yawDeg   = camera.yawDeg;
     m_camera.pitchDeg = camera.pitchDeg;
     m_camera.fovDeg   = camera.fovDeg;
+    m_camera.Stop(); // No gliding on from before
 }
 
 void StudioApp::ClearEditRuntime() {
@@ -56,7 +57,8 @@ void StudioApp::ReplaceEditWorld(const World& world, const SceneCamera& camera) 
     world.CloneTo(m_editWorld);
     m_anim.Update(m_editWorld, 0.0f);
     SetEditorCamera(camera);
-    m_selected = entt::null;
+    m_selection.Clear();
+    ClearUndo();
     m_activeScript = entt::null;
     m_selectedEmitterIdx = 0;
 }
@@ -118,13 +120,13 @@ void StudioApp::DrawSceneModals() {
         std::error_code ec;
         const bool replaces = !name.empty() && path != m_scenePath && fs::exists(PathFromUtf8(path), ec);
         ImGui::TextDisabled("%s", name.empty() ? "Enter a name" : path.c_str());
-        if (replaces) ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.30f, 1.0f), "A scene with this name exists and will be replaced.");
+        if (replaces) ImGui::TextColored(IconColorOnTheme(ImVec4(0.98f, 0.78f, 0.30f, 1.0f)), "A scene with this name exists and will be replaced.");
 
         ImGui::BeginDisabled(name.empty());
-        save |= ImGui::Button(replaces ? "Replace" : "Save", ImVec2(100, 0));
+        save |= ImGui::Button(replaces ? "Replace" : "Save", Scaled(100, 0));
         ImGui::EndDisabled();
         ImGui::SameLine();
-        const bool cancel = ImGui::Button("Cancel", ImVec2(100, 0));
+        const bool cancel = ImGui::Button("Cancel", Scaled(100, 0));
         if (save && !name.empty()) {
             const std::string previous = m_scenePath;
             m_scenePath = path;
@@ -159,7 +161,7 @@ void StudioApp::DrawExportModal() {
     if (!ImGui::BeginPopupModal("Export Game", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
     GameManifest& m = m_export.manifest;
-    ImGui::PushItemWidth(360.0f);
+    ImGui::PushItemWidth(360.0f * UiScale());
     ImGui::InputText("Game Name", &m.gameName);
 
     const char* currentLabel = "(Scene open in Studio)";
@@ -193,7 +195,7 @@ void StudioApp::DrawExportModal() {
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Normally only files the scene, scripts and HUD refer to are copied.");
 
     ImGui::Separator();
-    if (ImGui::Button("Export", ImVec2(110, 0))) {
+    if (ImGui::Button("Export", Scaled(110, 0))) {
         m_export.outputDir = outputDir;
         RunExport();
     }
@@ -216,16 +218,16 @@ void StudioApp::DrawExportModal() {
         else Logger::Error("Could not save project.lego.json.");
     }
     ImGui::SameLine();
-    if (ImGui::Button("Close", ImVec2(110, 0))) ImGui::CloseCurrentPopup();
+    if (ImGui::Button("Close", Scaled(110, 0))) ImGui::CloseCurrentPopup();
 
-    ImGui::PushTextWrapPos(540.0f);
+    ImGui::PushTextWrapPos(540.0f * UiScale());
     if (m_exportResult.ok) {
-        ImGui::TextColored(ImVec4(0.35f, 0.92f, 0.45f, 1.0f), "Exported %d files, %s total",
+        ImGui::TextColored(IconColorOnTheme(ImVec4(0.35f, 0.92f, 0.45f, 1.0f)), "Exported %d files, %s total",
                            m_exportResult.fileCount, FormatFileSize(m_exportResult.totalBytes).c_str());
         ImGui::TextUnformatted(PathToUtf8(m_exportResult.gameExe).c_str());
-        for (const std::string& w : m_exportResult.warnings) ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.30f, 1.0f), "%s", w.c_str());
+        for (const std::string& w : m_exportResult.warnings) ImGui::TextColored(IconColorOnTheme(ImVec4(0.98f, 0.78f, 0.30f, 1.0f)), "%s", w.c_str());
     } else if (!m_exportResult.error.empty()) {
-        ImGui::TextColored(ImVec4(0.98f, 0.38f, 0.38f, 1.0f), "%s", m_exportResult.error.c_str());
+        ImGui::TextColored(IconColorOnTheme(ImVec4(0.98f, 0.38f, 0.38f, 1.0f)), "%s", m_exportResult.error.c_str());
     }
     ImGui::PopTextWrapPos();
     ImGui::EndPopup();

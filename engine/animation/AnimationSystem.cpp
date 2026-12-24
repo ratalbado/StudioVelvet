@@ -1196,4 +1196,13 @@ bool AnimationManager::FillMeshCollider(const World& world, entt::entity e, Mesh
     return true;
 }
 
+bool AnimationManager::GetMeshBounds(const World& world, entt::entity e, glm::vec3& center, glm::vec3& halfExtents) {
+    const auto* mp = world.Registry().try_get<MeshPartComponent>(e);
+    const auto asset = mp ? m_impl->GetOrLoad(mp->meshPath) : nullptr;
+    if (!asset) return false;
+    center = asset->aabbCenter;
+    halfExtents = asset->aabbHalfExtents;
+    return true;
+}
+
 } // namespace lego

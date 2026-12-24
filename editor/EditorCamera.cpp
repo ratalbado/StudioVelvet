@@ -34,27 +34,54 @@ glm::mat4 EditorCamera::GetProjectionMatrix(float aspect) const {
 }
 
 void EditorCamera::Look(float deltaX, float deltaY) {
-    yawDeg += deltaX * mouseSensitivity;
-    pitchDeg = std::clamp(pitchDeg - deltaY * mouseSensitivity, -89.0f, 89.0f);
+    m_turn += glm::vec2(deltaX, -deltaY) * mouseSensitivity;
+    m_goal.reset();
 }
 
-void EditorCamera::Move(float forwardInput, float rightInput, float upInput, float dt, bool fast) {
-    float speed = moveSpeed * (fast ? 2.5f : 1.0f);
-    glm::vec3 move(0.0f);
-    move += GetForward() * forwardInput;
-    move += GetRight() * rightInput;
-    move += glm::vec3(0.0f, 1.0f, 0.0f) * upInput;
-    if (glm::length(move) > 0.001f) {
-        position += glm::normalize(move) * speed * dt;
-    }
+void EditorCamera::Fly(float forwardInput, float rightInput, float upInput, bool slow) {
+    const glm::vec3 move = GetForward() * forwardInput + GetRight() * rightInput + glm::vec3(0.0f, 1.0f, 0.0f) * upInput;
+    if (glm::length(move) <= 0.001f) return;
+    m_wantedVelocity = glm::normalize(move) * moveSpeed * (slow ? 0.2f : 1.0f);
+    m_goal.reset();
 }
 
 void EditorCamera::AdjustSpeed(float scrollDelta) {
-    moveSpeed = std::clamp(moveSpeed * (scrollDelta > 0.0f ? 1.15f : 0.87f), 1.5f, 80.0f);
+    moveSpeed = std::clamp(moveSpeed * std::pow(1.15f, scrollDelta), 1.0f, 150.0f);
 }
 
 void EditorCamera::FocusOn(const glm::vec3& target, float distance) {
-    position = target - GetForward() * distance;
+    Stop();
+    m_goal = target - GetForward() * distance;
+}
+
+void EditorCamera::Stop() {
+    m_velocity = m_wantedVelocity = m_slide = glm::vec3(0.0f);
+    m_turn = glm::vec2(0.0f);
+    m_goal.reset();
+}
+
+void EditorCamera::Update(float dt) {
+    // The same feel at any frame rate: each covers a fixed share of what is left per second
+    auto share = [dt](float speed) { return 1.0f - std::exp(-speed * dt); };
+
+    const glm::vec2 turn = glm::length(m_turn) < 0.002f ? m_turn : m_turn * share(45.0f);
+    m_turn -= turn;
+    yawDeg += turn.x;
+    pitchDeg = std::clamp(pitchDeg + turn.y, -89.0f, 89.0f);
+
+    m_velocity += (m_wantedVelocity - m_velocity) * share(16.0f);
+    if (glm::length(m_velocity) < 0.005f) m_velocity = glm::vec3(0.0f);
+    m_wantedVelocity = glm::vec3(0.0f);
+    position += m_velocity * dt;
+
+    const glm::vec3 slide = glm::length(m_slide) < 0.0005f ? m_slide : m_slide * share(16.0f);
+    m_slide -= slide;
+    position += slide;
+
+    if (m_goal) {
+        position += (*m_goal - position) * share(11.0f);
+        if (glm::distance(position, *m_goal) < 0.002f) { position = *m_goal; m_goal.reset(); }
+    }
 }
 
 } // namespace lego

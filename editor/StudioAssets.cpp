@@ -44,22 +44,22 @@ FileType GetFileType(const std::string& path) {
     return FileType::Other;
 }
 
-struct FileBadge { const char* text; ImVec4 color; };
-FileBadge GetBadge(FileType type) {
+struct FileIcon { Icon icon; ImVec4 color; };
+FileIcon GetFileIcon(FileType type) {
     switch (type) {
-        case FileType::Folder:    return {"[Dir]", {0.92f, 0.78f, 0.42f, 1}};
-        case FileType::Scene:     return {"[Scene]", {0.45f, 0.85f, 0.55f, 1}};
-        case FileType::Script:    return {"[Lua]", {0.75f, 0.58f, 0.98f, 1}};
-        case FileType::Ui:        return {"[UI]", {0.98f, 0.72f, 0.90f, 1}};
-        case FileType::Shader:    return {"[GLSL]", {0.45f, 0.80f, 0.95f, 1}};
-        case FileType::VfxPreset: return {"[VFX]", {1.00f, 0.58f, 0.22f, 1}};
-        case FileType::Model:     return {"[Mesh]", {0.35f, 0.92f, 0.82f, 1}};
-        case FileType::Audio:     return {"[Snd]", {0.58f, 0.96f, 0.62f, 1}};
-        case FileType::Image:     return {"[Img]", {0.95f, 0.82f, 0.35f, 1}};
+        case FileType::Folder:    return {Icon::Folder, {0.96f, 0.76f, 0.36f, 1.0f}};
+        case FileType::Scene:     return {Icon::Workspace, {0.36f, 0.80f, 0.52f, 1.0f}};
+        case FileType::Script:    return {Icon::Script, {0.72f, 0.58f, 0.98f, 1.0f}};
+        case FileType::Ui:        return {Icon::ScreenGui, {0.96f, 0.62f, 0.86f, 1.0f}};
+        case FileType::Shader:    return {Icon::Code, {0.45f, 0.80f, 0.95f, 1.0f}};
+        case FileType::VfxPreset: return {Icon::Vfx, {1.00f, 0.55f, 0.26f, 1.0f}};
+        case FileType::Model:     return {Icon::MeshPart, {0.32f, 0.86f, 0.80f, 1.0f}};
+        case FileType::Audio:     return {Icon::Sound, {0.52f, 0.90f, 0.56f, 1.0f}};
+        case FileType::Image:     return {Icon::Picture, {0.95f, 0.82f, 0.35f, 1.0f}};
         case FileType::Text:
         case FileType::Other:     break;
     }
-    return {"[File]", {0.70f, 0.74f, 0.80f, 1}};
+    return {Icon::File, {0.70f, 0.74f, 0.80f, 1.0f}};
 }
 
 bool IsEditableText(FileType type) {
@@ -219,26 +219,25 @@ void StudioApp::InsertAsset(const std::string& path) {
         case FileType::Audio:     cls = ClassType::Sound; break;
         default: return;
     }
-    if (cls == ClassType::VfxSystem) {
-        VfxSystemComponent preset;
-        if (!LoadVfxPresetFile(path, preset)) return;
-        InsertEntity(cls, m_selected);
-        if (auto* c = w.Registry().try_get<VfxSystemComponent>(m_selected)) *c = std::move(preset);
-    } else {
-        InsertEntity(cls, m_selected);
-    }
-    if (!w.IsValid(m_selected)) return;
-    auto& reg = w.Registry();
-    std::string name = PathToUtf8(PathFromUtf8(path).filename());
-    reg.get<InstanceComponent>(m_selected).name = name.substr(0, name.find('.', 1));
-    if (auto* c = reg.try_get<ScriptComponent>(m_selected)) { c->filePath = path; c->source.clear(); }
-    if (auto* c = reg.try_get<ScreenGuiComponent>(m_selected)) c->documentPath = path;
-    if (auto* c = reg.try_get<SoundComponent>(m_selected)) c->audioPath = path;
-    if (auto* c = reg.try_get<MeshPartComponent>(m_selected)) {
-        c->meshPath = path;
-        if (auto* anim = reg.try_get<AnimatorComponent>(m_selected)) anim->currentClip.clear();
-        if (m_isPlaying) m_physics.SyncEntityTransform(w, m_selected, true);
-    }
+    VfxSystemComponent preset;
+    if (cls == ClassType::VfxSystem && !LoadVfxPresetFile(path, preset)) return;
+    RecordEdit("Insert file", [&] {
+        InsertEntity(cls, Selected());
+        const entt::entity e = Selected();
+        if (!w.IsValid(e)) return;
+        auto& reg = w.Registry();
+        const std::string name = PathToUtf8(PathFromUtf8(path).filename());
+        reg.get<InstanceComponent>(e).name = name.substr(0, name.find('.', 1));
+        if (auto* c = reg.try_get<VfxSystemComponent>(e)) *c = std::move(preset);
+        if (auto* c = reg.try_get<ScriptComponent>(e)) { c->filePath = path; c->source.clear(); }
+        if (auto* c = reg.try_get<ScreenGuiComponent>(e)) c->documentPath = path;
+        if (auto* c = reg.try_get<SoundComponent>(e)) c->audioPath = path;
+        if (auto* c = reg.try_get<MeshPartComponent>(e)) {
+            c->meshPath = path;
+            if (auto* anim = reg.try_get<AnimatorComponent>(e)) anim->currentClip.clear();
+            if (m_isPlaying) m_physics.SyncEntityTransform(w, e, true);
+        }
+    });
 }
 
 void StudioApp::BeginCreateAsset(NewAsset kind) {
@@ -271,13 +270,13 @@ void StudioApp::DrawNewAssetModal() {
     std::error_code ec;
     const bool taken = full && fs::exists(*full, ec);
     ImGui::TextDisabled("%s", name.empty() ? "Enter a name" : path.c_str());
-    if (taken) ImGui::TextColored(ImVec4(0.98f, 0.78f, 0.30f, 1.0f), "This name is already used.");
+    if (taken) ImGui::TextColored(IconColorOnTheme(ImVec4(0.98f, 0.78f, 0.30f, 1.0f)), "This name is already used.");
 
     ImGui::BeginDisabled(!full || taken);
-    create |= ImGui::Button("Create", ImVec2(100, 0));
+    create |= ImGui::Button("Create", Scaled(100, 0));
     ImGui::EndDisabled();
     ImGui::SameLine();
-    if (ImGui::Button("Cancel", ImVec2(100, 0))) ImGui::CloseCurrentPopup();
+    if (ImGui::Button("Cancel", Scaled(100, 0))) ImGui::CloseCurrentPopup();
 
     bool created = false;
     if (create && full && !taken) {
@@ -338,7 +337,7 @@ void StudioApp::RefreshAssetList() {
 }
 
 void StudioApp::DrawAssetBrowserPanel() {
-    if (!ImGui::Begin("Asset Browser")) { ImGui::End(); return; }
+    if (!BeginPanel("Asset Browser")) { ImGui::End(); return; }
     RefreshAssetList();
 
     // Path bar: MyGame / assets / audio
@@ -363,15 +362,13 @@ void StudioApp::DrawAssetBrowserPanel() {
         for (const AssetEntry& entry : m_assetEntries) {
             const std::string path = JoinPath(m_assetFolder, entry.name);
             const FileType type = entry.isFolder ? FileType::Folder : GetFileType(entry.name);
-            const FileBadge badge = GetBadge(type);
+            const FileIcon icon = GetFileIcon(type);
             ImGui::PushID(entry.name.c_str());
-            ImGui::PushStyleColor(ImGuiCol_Text, badge.color);
-            const std::string label = std::string(badge.text) + " " + entry.name;
+            IconText(icon.icon, ImGui::GetColorU32(IconColorOnTheme(icon.color)));
             const bool isStartup = path == m_project.config.startupScene;
-            if (ImGui::Selectable(label.c_str(), path == m_scenePath, ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+            if (ImGui::Selectable(entry.name.c_str(), path == m_scenePath, ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 if (entry.isFolder) goTo = path; else toOpen = path;
             }
-            ImGui::PopStyleColor();
 
             if (ImGui::BeginPopupContextItem()) {
                 const bool insertable = type == FileType::Script || type == FileType::VfxPreset || type == FileType::Model ||
