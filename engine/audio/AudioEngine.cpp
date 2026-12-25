@@ -12,6 +12,7 @@
 #include <miniaudio.h>
 
 #include "engine/core/Log.hpp"
+#include "engine/project/Project.hpp"
 
 namespace lego {
 
@@ -190,7 +191,8 @@ struct AudioEngine::Impl {
 
         WorldEntityKey key{&world, e};
         auto& ptr = voices[key];
-        if (ptr && ptr->sound && ptr->loadedPath == sc.audioPath && ptr->loadedGroup == sc.group) {
+        const std::string resolvedPath = ResolveAssetPath(sc.audioPath, AssetKind::Audio);
+        if (ptr && ptr->sound && ptr->loadedPath == resolvedPath && ptr->loadedGroup == sc.group) {
             return ptr.get();
         }
 
@@ -203,15 +205,15 @@ struct AudioEngine::Impl {
         ma_sound_group* grp = ResolveGroup(sc.group);
 
         ma_result res = ma_sound_init_from_file(
-            &engine, sc.audioPath.c_str(), flags, grp, nullptr, voice->sound.get()
+            &engine, resolvedPath.c_str(), flags, grp, nullptr, voice->sound.get()
         );
         if (res != MA_SUCCESS) {
-            Logger::Error("miniaudio failed to load '" + sc.audioPath + "' (code " + std::to_string(res) + ")");
+            Logger::Error("miniaudio failed to load '" + sc.audioPath + "' (resolved: '" + resolvedPath + "', code " + std::to_string(res) + ")");
             voice->sound.reset();
             return nullptr;
         }
 
-        voice->loadedPath  = sc.audioPath;
+        voice->loadedPath  = resolvedPath;
         voice->loadedGroup = sc.group;
         ApplySoundParams(world, e, sc, voice->sound.get());
         SoundVoice* raw = voice.get();
@@ -380,15 +382,16 @@ void AudioEngine::PlayOneShot(
 ) {
     if (!m_impl->initialized || audioPath.empty()) return;
 
+    const std::string resolvedPath = ResolveAssetPath(audioPath, AssetKind::Audio);
     auto voice = std::make_unique<OneShotVoice>();
     voice->ownerWorld = ownerWorld;
     voice->sound = std::make_unique<ma_sound>();
 
     ma_result res = ma_sound_init_from_file(
-        &m_impl->engine, audioPath.c_str(), MA_SOUND_FLAG_DECODE, &m_impl->grpSFX, nullptr, voice->sound.get()
+        &m_impl->engine, resolvedPath.c_str(), MA_SOUND_FLAG_DECODE, &m_impl->grpSFX, nullptr, voice->sound.get()
     );
     if (res != MA_SUCCESS) {
-        Logger::Error("PlayOneShot failed to load '" + audioPath + "' (code " + std::to_string(res) + ")");
+        Logger::Error("PlayOneShot failed to load '" + audioPath + "' (resolved: '" + resolvedPath + "', code " + std::to_string(res) + ")");
         voice->sound.reset();
         return;
     }
@@ -438,7 +441,8 @@ void AudioEngine::Update(World& world) {
         auto it = m_impl->voices.find(WorldEntityKey{&world, e});
 
         if (it != m_impl->voices.end() && it->second && it->second->sound) {
-            if (it->second->loadedPath != sc.audioPath || it->second->loadedGroup != sc.group) {
+            const std::string resolvedNow = ResolveAssetPath(sc.audioPath, AssetKind::Audio);
+            if (it->second->loadedPath != resolvedNow || it->second->loadedGroup != sc.group) {
                 bool wasPlaying = sc.playing;
                 if (wasPlaying) Play(world, e);
                 else it->second.reset();

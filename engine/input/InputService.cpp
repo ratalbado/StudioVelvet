@@ -25,11 +25,15 @@ constexpr KeyMapEntry kTrackedKeys[] = {
     {GLFW_KEY_8, "Eight"}, {GLFW_KEY_9, "Nine"},
     {GLFW_KEY_SPACE, "Space"},         {GLFW_KEY_LEFT_SHIFT, "LeftShift"},
     {GLFW_KEY_RIGHT_SHIFT, "RightShift"}, {GLFW_KEY_LEFT_CONTROL, "LeftControl"},
-    {GLFW_KEY_LEFT_ALT, "LeftAlt"},    {GLFW_KEY_TAB, "Tab"},
+    {GLFW_KEY_RIGHT_CONTROL, "RightControl"}, {GLFW_KEY_LEFT_ALT, "LeftAlt"},
+    {GLFW_KEY_RIGHT_ALT, "RightAlt"},  {GLFW_KEY_TAB, "Tab"},
     {GLFW_KEY_ESCAPE, "Escape"},       {GLFW_KEY_ENTER, "Return"},
     {GLFW_KEY_BACKSPACE, "Backspace"}, {GLFW_KEY_UP, "Up"},
     {GLFW_KEY_DOWN, "Down"},           {GLFW_KEY_LEFT, "Left"},
-    {GLFW_KEY_RIGHT, "Right"}
+    {GLFW_KEY_RIGHT, "Right"},
+    {GLFW_KEY_F1, "F1"},   {GLFW_KEY_F2, "F2"},   {GLFW_KEY_F3, "F3"},   {GLFW_KEY_F4, "F4"},
+    {GLFW_KEY_F5, "F5"},   {GLFW_KEY_F6, "F6"},   {GLFW_KEY_F7, "F7"},   {GLFW_KEY_F8, "F8"},
+    {GLFW_KEY_F9, "F9"},   {GLFW_KEY_F10, "F10"}, {GLFW_KEY_F11, "F11"}, {GLFW_KEY_F12, "F12"}
 };
 
 const char* MouseButtonName(int idx) {
@@ -118,9 +122,13 @@ void InputService::PollFrame(
 
     if (!acceptInput) return;
 
-    // Escape safely unlocks LockCenter cursor so the user is never stuck
-    if (m_mouseBehavior == MouseBehavior::LockCenter && glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
+    // Escape safely unlocks LockCenter cursor on press edge so the user is never stuck
+    bool escUnlockedCursor = false;
+    if (m_mouseBehavior == MouseBehavior::LockCenter &&
+        glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS &&
+        !m_prevKeys[GLFW_KEY_ESCAPE]) {
         SetMouseBehavior(window, MouseBehavior::Default);
+        escUnlockedCursor = true;
     }
 
     // Track keyboard transitions
@@ -133,7 +141,7 @@ void InputService::PollFrame(
                 "Keyboard",
                 k.name,
                 m_mousePos,
-                false
+                (down && k.glfwKey == GLFW_KEY_ESCAPE && escUnlockedCursor)
             });
         }
     }

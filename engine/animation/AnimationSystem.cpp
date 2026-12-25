@@ -37,6 +37,7 @@
 #include <ozz/base/span.h>
 
 #include "engine/core/Log.hpp"
+#include "engine/project/Project.hpp"
 #include "engine/render/SceneRenderer.hpp"
 
 namespace lego {
@@ -868,12 +869,14 @@ struct AnimationManager::Impl {
 
     std::shared_ptr<SkinnedMeshAsset> GetOrLoad(const std::string& path) {
         if (path.empty()) return nullptr;
-        auto it = cache.find(path);
+        const std::string resolved = (path == "__procedural_hero__")
+            ? path : ResolveAssetPath(path, AssetKind::Model);
+        auto it = cache.find(resolved);
         if (it != cache.end()) return it->second;
 
         std::shared_ptr<SkinnedMeshAsset> asset =
-            (path == "__procedural_hero__") ? CreateProceduralHero() : LoadGltfSkinnedMesh(path);
-        cache[path] = asset;
+            (resolved == "__procedural_hero__") ? CreateProceduralHero() : LoadGltfSkinnedMesh(resolved);
+        cache[resolved] = asset;
         return asset;
     }
 

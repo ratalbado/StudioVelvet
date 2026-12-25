@@ -9,6 +9,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "engine/core/Log.hpp"
+#include "engine/project/Project.hpp"
 
 namespace lego {
 
@@ -67,6 +68,7 @@ in vec2 vUV;
 in vec4 vLightSpacePos;
 
 uniform vec3  uColor;
+uniform float uAlpha;
 uniform vec3  uCamPos;
 uniform uint  uEntityID;
 uniform int   uSelected;
@@ -141,7 +143,7 @@ void main() {
         col = mix(col, vec3(0.15, 0.80, 1.0), selBorder * 0.85);
     }
 
-    FragColor = vec4(col, 1.0);
+    FragColor = vec4(col, uAlpha);
     FragEntityID = uEntityID;
 }
 )GLSL";
@@ -481,6 +483,8 @@ bool SceneRenderer::Init() {
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(6 * sizeof(float)));
 
+    InitPrimitiveShapes();
+
     glGenVertexArrays(1, &m_gridVao);
     glGenBuffers(1, &m_gridVbo);
     glBindVertexArray(m_gridVao);
@@ -499,6 +503,139 @@ bool SceneRenderer::Init() {
 
     glBindVertexArray(0);
     return true;
+}
+
+void SceneRenderer::InitPrimitiveShapes() {
+    constexpr float kPi = 3.14159265358979323846f;
+    auto uploadMesh = [](const std::vector<float>& verts, GLuint& vao, GLuint& vbo, GLsizei& count) {
+        count = static_cast<GLsizei>(verts.size() / 8);
+        glGenVertexArrays(1, &vao);
+        glGenBuffers(1, &vbo);
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(verts.size() * sizeof(float)), verts.data(), GL_STATIC_DRAW);
+        constexpr GLsizei stride = 8 * sizeof(float);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(0));
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(3 * sizeof(float)));
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(6 * sizeof(float)));
+    };
+    auto pushV = [](std::vector<float>& dst, const glm::vec3& p, const glm::vec3& n, float u, float v) {
+        dst.push_back(p.x); dst.push_back(p.y); dst.push_back(p.z);
+        dst.push_back(n.x); dst.push_back(n.y); dst.push_back(n.z);
+        dst.push_back(u);   dst.push_back(v);
+    };
+
+    // 1. UV Sphere (PartType::Ball = 0), radius 0.5
+    {
+        std::vector<float> verts;
+        constexpr int kSlices = 24;
+        constexpr int kStacks = 14;
+        verts.reserve(kSlices * kStacks * 6 * 8);
+        auto spherePt = [&](int i, int j) -> glm::vec3 {
+            const float phi   = kPi * static_cast<float>(j) / static_cast<float>(kStacks);
+            const float theta = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kSlices);
+            return glm::vec3(std::sin(phi) * std::cos(theta), std::cos(phi), std::sin(phi) * std::sin(theta));
+        };
+        for (int j = 0; j < kStacks; ++j) {
+            const float v0 = static_cast<float>(j) / static_cast<float>(kStacks);
+            const float v1 = static_cast<float>(j + 1) / static_cast<float>(kStacks);
+            for (int i = 0; i < kSlices; ++i) {
+                const float u0 = static_cast<float>(i) / static_cast<float>(kSlices);
+                const float u1 = static_cast<float>(i + 1) / static_cast<float>(kSlices);
+                const glm::vec3 n00 = spherePt(i, j);
+                const glm::vec3 n10 = spherePt(i + 1, j);
+                const glm::vec3 n01 = spherePt(i, j + 1);
+                const glm::vec3 n11 = spherePt(i + 1, j + 1);
+                if (j > 0) {
+                    pushV(verts, n00 * 0.5f, n00, u0, v0);
+                    pushV(verts, n10 * 0.5f, n10, u1, v0);
+                    pushV(verts, n01 * 0.5f, n01, u0, v1);
+                }
+                if (j < kStacks - 1) {
+                    pushV(verts, n10 * 0.5f, n10, u1, v0);
+                    pushV(verts, n11 * 0.5f, n11, u1, v1);
+                    pushV(verts, n01 * 0.5f, n01, u0, v1);
+                }
+            }
+        }
+        uploadMesh(verts, m_sphereVao, m_sphereVbo, m_sphereVerts);
+    }
+
+    // 2. Upright Y-Axis Cylinder (PartType::Cylinder = 2), radius 0.5, height 1.0
+    {
+        std::vector<float> verts;
+        constexpr int kSegs = 24;
+        verts.reserve(kSegs * 12 * 8);
+        for (int i = 0; i < kSegs; ++i) {
+            const float t0 = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kSegs);
+            const float t1 = 2.0f * kPi * static_cast<float>(i + 1) / static_cast<float>(kSegs);
+            const float c0 = std::cos(t0), s0 = std::sin(t0);
+            const float c1 = std::cos(t1), s1 = std::sin(t1);
+            const float u0 = static_cast<float>(i) / static_cast<float>(kSegs);
+            const float u1 = static_cast<float>(i + 1) / static_cast<float>(kSegs);
+            const glm::vec3 n0(c0, 0.0f, s0);
+            const glm::vec3 n1(c1, 0.0f, s1);
+            const glm::vec3 b0(c0 * 0.5f, -0.5f, s0 * 0.5f);
+            const glm::vec3 b1(c1 * 0.5f, -0.5f, s1 * 0.5f);
+            const glm::vec3 p0(c0 * 0.5f,  0.5f, s0 * 0.5f);
+            const glm::vec3 p1(c1 * 0.5f,  0.5f, s1 * 0.5f);
+
+            pushV(verts, b0, n0, u0, 0.0f);
+            pushV(verts, p0, n0, u0, 1.0f);
+            pushV(verts, b1, n1, u1, 0.0f);
+            pushV(verts, b1, n1, u1, 0.0f);
+            pushV(verts, p0, n0, u0, 1.0f);
+            pushV(verts, p1, n1, u1, 1.0f);
+
+            pushV(verts, {0.0f, 0.5f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.5f, 0.5f);
+            pushV(verts, p1, {0.0f, 1.0f, 0.0f}, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f);
+            pushV(verts, p0, {0.0f, 1.0f, 0.0f}, 0.5f + c0 * 0.5f, 0.5f + s0 * 0.5f);
+
+            pushV(verts, {0.0f, -0.5f, 0.0f}, {0.0f, -1.0f, 0.0f}, 0.5f, 0.5f);
+            pushV(verts, b0, {0.0f, -1.0f, 0.0f}, 0.5f + c0 * 0.5f, 0.5f + s0 * 0.5f);
+            pushV(verts, b1, {0.0f, -1.0f, 0.0f}, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f);
+        }
+        uploadMesh(verts, m_cylinderVao, m_cylinderVbo, m_cylinderVerts);
+    }
+
+    // 3. Wedge (PartType::Wedge = 3), unit bounds [-0.5, 0.5], slope facing -Z/+Y
+    {
+        std::vector<float> verts;
+        const glm::vec3 slopeN = glm::normalize(glm::vec3(0.0f, 1.0f, -1.0f));
+        auto tri = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 n) {
+            pushV(verts, a, n, 0.0f, 0.0f);
+            pushV(verts, b, n, 1.0f, 0.0f);
+            pushV(verts, c, n, 1.0f, 1.0f);
+        };
+        tri({-0.5f,-0.5f,-0.5f}, { 0.5f,-0.5f,-0.5f}, { 0.5f,-0.5f, 0.5f}, {0,-1,0});
+        tri({ 0.5f,-0.5f, 0.5f}, {-0.5f,-0.5f, 0.5f}, {-0.5f,-0.5f,-0.5f}, {0,-1,0});
+        tri({-0.5f,-0.5f, 0.5f}, { 0.5f,-0.5f, 0.5f}, { 0.5f, 0.5f, 0.5f}, {0, 0, 1});
+        tri({ 0.5f, 0.5f, 0.5f}, {-0.5f, 0.5f, 0.5f}, {-0.5f,-0.5f, 0.5f}, {0, 0, 1});
+        tri({ 0.5f,-0.5f,-0.5f}, {-0.5f,-0.5f,-0.5f}, {-0.5f, 0.5f, 0.5f}, slopeN);
+        tri({-0.5f, 0.5f, 0.5f}, { 0.5f, 0.5f, 0.5f}, { 0.5f,-0.5f,-0.5f}, slopeN);
+        tri({ 0.5f,-0.5f, 0.5f}, { 0.5f,-0.5f,-0.5f}, { 0.5f, 0.5f, 0.5f}, {1, 0, 0});
+        tri({-0.5f,-0.5f,-0.5f}, {-0.5f,-0.5f, 0.5f}, {-0.5f, 0.5f, 0.5f}, {-1, 0, 0});
+        uploadMesh(verts, m_wedgeVao, m_wedgeVbo, m_wedgeVerts);
+    }
+}
+
+void SceneRenderer::DrawPartShape(int shape) const {
+    if (shape == 0 && m_sphereVao != 0) {
+        glBindVertexArray(m_sphereVao);
+        glDrawArrays(GL_TRIANGLES, 0, m_sphereVerts);
+    } else if (shape == 2 && m_cylinderVao != 0) {
+        glBindVertexArray(m_cylinderVao);
+        glDrawArrays(GL_TRIANGLES, 0, m_cylinderVerts);
+    } else if (shape == 3 && m_wedgeVao != 0) {
+        glBindVertexArray(m_wedgeVao);
+        glDrawArrays(GL_TRIANGLES, 0, m_wedgeVerts);
+    } else {
+        glBindVertexArray(m_cubeVao);
+        glDrawArrays(GL_TRIANGLES, 0, 36);
+    }
 }
 
 void SceneRenderer::ReloadShaders() {
@@ -522,6 +659,12 @@ void SceneRenderer::Shutdown() {
     if (m_wireCubeVao)    { glDeleteVertexArrays(1, &m_wireCubeVao); m_wireCubeVao = 0; }
     if (m_gridVbo)        { glDeleteBuffers(1, &m_gridVbo); m_gridVbo = 0; }
     if (m_gridVao)        { glDeleteVertexArrays(1, &m_gridVao); m_gridVao = 0; }
+    if (m_wedgeVbo)       { glDeleteBuffers(1, &m_wedgeVbo); m_wedgeVbo = 0; }
+    if (m_wedgeVao)       { glDeleteVertexArrays(1, &m_wedgeVao); m_wedgeVao = 0; }
+    if (m_cylinderVbo)    { glDeleteBuffers(1, &m_cylinderVbo); m_cylinderVbo = 0; }
+    if (m_cylinderVao)    { glDeleteVertexArrays(1, &m_cylinderVao); m_cylinderVao = 0; }
+    if (m_sphereVbo)      { glDeleteBuffers(1, &m_sphereVbo); m_sphereVbo = 0; }
+    if (m_sphereVao)      { glDeleteVertexArrays(1, &m_sphereVao); m_sphereVao = 0; }
     if (m_cubeVbo)        { glDeleteBuffers(1, &m_cubeVbo); m_cubeVbo = 0; }
     if (m_cubeVao)        { glDeleteVertexArrays(1, &m_cubeVao); m_cubeVao = 0; }
     if (m_lineProgram)    { glDeleteProgram(m_lineProgram); m_lineProgram = 0; }
@@ -534,7 +677,9 @@ void SceneRenderer::Shutdown() {
 GLuint SceneRenderer::GetOrLoadCustomProgram(const std::string& vertPath, const std::string& fragPath) {
     if (vertPath.empty() && fragPath.empty()) return m_celProgram;
 
-    std::string key = vertPath + "|" + fragPath;
+    const std::string resolvedVert = vertPath.empty() ? "" : ResolveAssetPath(vertPath, AssetKind::Shader);
+    const std::string resolvedFrag = fragPath.empty() ? "" : ResolveAssetPath(fragPath, AssetKind::Shader);
+    std::string key = resolvedVert + "|" + resolvedFrag;
     auto it = m_customPrograms.find(key);
     if (it != m_customPrograms.end()) {
         return (it->second != 0) ? it->second : m_celProgram;
@@ -544,11 +689,11 @@ GLuint SceneRenderer::GetOrLoadCustomProgram(const std::string& vertPath, const 
     std::string fragCode = kCelFragSrc;
     bool ok = true;
 
-    if (!vertPath.empty() && !ReadTextFile(vertPath, vertCode)) {
+    if (!resolvedVert.empty() && !ReadTextFile(resolvedVert, vertCode)) {
         Logger::Error("Custom vertex shader not found: " + vertPath);
         ok = false;
     }
-    if (!fragPath.empty() && !ReadTextFile(fragPath, fragCode)) {
+    if (!resolvedFrag.empty() && !ReadTextFile(resolvedFrag, fragCode)) {
         Logger::Error("Custom fragment shader not found: " + fragPath);
         ok = false;
     }
@@ -618,6 +763,7 @@ void SceneRenderer::RenderShadowPass(World& world, const glm::mat4& lightSpace) 
     auto partView = world.Registry().view<TransformComponent, PartComponent>();
     for (entt::entity e : partView) {
         if (!world.IsDescendantOf(e, world.GetWorkspace())) continue;
+        if (partView.get<PartComponent>(e).transparency >= 0.999f) continue;
 
         const auto& tr = partView.get<TransformComponent>(e);
         glm::mat4 model = tr.worldMatrix * glm::scale(glm::mat4(1.0f), tr.size);
@@ -635,8 +781,7 @@ void SceneRenderer::RenderShadowPass(World& world, const glm::mat4& lightSpace) 
                 glDrawArrays(GL_TRIANGLES, 0, customMesh.count);
             }
         } else {
-            glBindVertexArray(m_cubeVao);
-            glDrawArrays(GL_TRIANGLES, 0, 36);
+            DrawPartShape(partView.get<PartComponent>(e).shape);
         }
     }
 
@@ -739,13 +884,12 @@ void SceneRenderer::Render(
     glBindTexture(GL_TEXTURE_2D, m_shadowTex);
     glActiveTexture(GL_TEXTURE0);
 
-    // Pass 2: Main Anime Cel-Shader Pass (with GPU skinning & custom GLSL)
+    // Pass 2: Main Anime Cel-Shader Pass (opaque first, translucent sorted back-to-front after outlines)
     GLuint boundProgram = 0;
     auto partView = world.Registry().view<TransformComponent, PartComponent>();
+    std::vector<std::pair<float, entt::entity>> transparentParts;
 
-    for (entt::entity e : partView) {
-        if (!world.IsDescendantOf(e, world.GetWorkspace())) continue;
-
+    auto drawPart = [&](entt::entity e, float alpha) {
         const auto& tr = partView.get<TransformComponent>(e);
         const auto& part = partView.get<PartComponent>(e);
 
@@ -762,6 +906,9 @@ void SceneRenderer::Render(
         }
         if (GLint l = glGetUniformLocation(program, "uColor"); l >= 0) {
             glUniform3fv(l, 1, glm::value_ptr(part.color));
+        }
+        if (GLint l = glGetUniformLocation(program, "uAlpha"); l >= 0) {
+            glUniform1f(l, alpha);
         }
         if (GLint l = glGetUniformLocation(program, "uEntityID"); l >= 0) {
             glUniform1ui(l, static_cast<GLuint>(static_cast<uint32_t>(e) + 1u));
@@ -789,9 +936,21 @@ void SceneRenderer::Render(
                 glDrawArrays(GL_TRIANGLES, 0, customMesh.count);
             }
         } else {
-            glBindVertexArray(m_cubeVao);
-            glDrawArrays(GL_TRIANGLES, 0, 36);
+            DrawPartShape(part.shape);
         }
+    };
+
+    for (entt::entity e : partView) {
+        if (!world.IsDescendantOf(e, world.GetWorkspace())) continue;
+        const auto& part = partView.get<PartComponent>(e);
+        if (part.transparency >= 0.999f) continue;
+        if (part.transparency > 0.001f) {
+            const glm::vec3 p = glm::vec3(partView.get<TransformComponent>(e).worldMatrix[3]);
+            const glm::vec3 d = p - cameraPos;
+            transparentParts.emplace_back(glm::dot(d, d), e);
+            continue;
+        }
+        drawPart(e, 1.0f);
     }
 
     // Pass 3: Inverted-Hull Backface Anime Outlines (with GPU skinning!)
@@ -819,6 +978,7 @@ void SceneRenderer::Render(
 
         for (entt::entity e : partView) {
             if (!world.IsDescendantOf(e, world.GetWorkspace())) continue;
+            if (partView.get<PartComponent>(e).transparency > 0.001f) continue;
 
             const auto& tr = partView.get<TransformComponent>(e);
             glm::mat4 model = tr.worldMatrix * glm::scale(glm::mat4(1.0f), tr.size);
@@ -829,7 +989,8 @@ void SceneRenderer::Render(
 
             CustomMeshDraw customMesh;
             bool isCustomMesh = m_meshDrawProvider && m_meshDrawProvider(world, e, customMesh) && customMesh.vao != 0;
-            glUniform1i(locIsBox, isCustomMesh ? 0 : 1);
+            const int shape = partView.get<PartComponent>(e).shape;
+            glUniform1i(locIsBox, (!isCustomMesh && shape == 1) ? 1 : 0);
             UploadSkinningUniforms(m_outlineProgram, customMesh, isCustomMesh);
 
             if (isCustomMesh) {
@@ -840,8 +1001,7 @@ void SceneRenderer::Render(
                     glDrawArrays(GL_TRIANGLES, 0, customMesh.count);
                 }
             } else {
-                glBindVertexArray(m_cubeVao);
-                glDrawArrays(GL_TRIANGLES, 0, 36);
+                DrawPartShape(shape);
             }
         }
 
@@ -866,6 +1026,28 @@ void SceneRenderer::Render(
         glBindVertexArray(m_gridVao);
         glDrawArrays(GL_TRIANGLES, 0, 6);
         glEnable(GL_CULL_FACE);
+    }
+
+    // Pass 5: Translucent Parts (sorted back-to-front for smooth Transparency tweens & shockwave rings)
+    if (!transparentParts.empty()) {
+        std::sort(transparentParts.begin(), transparentParts.end(),
+                  [](const auto& a, const auto& b) { return a.first > b.first; });
+        boundProgram = 0;
+        if (hasPickingTarget) {
+            glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        }
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        for (const auto& [distSq, e] : transparentParts) {
+            const float alpha = std::clamp(1.0f - partView.get<PartComponent>(e).transparency, 0.0f, 1.0f);
+            drawPart(e, alpha);
+        }
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+        if (hasPickingTarget) {
+            glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        }
     }
 
     glBindVertexArray(0);

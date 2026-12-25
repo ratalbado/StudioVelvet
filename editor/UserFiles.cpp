@@ -42,7 +42,7 @@ fs::path KnownFolder(const KNOWNFOLDERID& id) {
 }
 
 // Shared by all pickers. `options` are FOS_* flags.
-std::vector<fs::path> RunDialog(const CLSID& kind, const wchar_t* title, DWORD options, const COMDLG_FILTERSPEC* filter, const wchar_t* name = nullptr) {
+std::vector<fs::path> RunDialog(const CLSID& kind, const wchar_t* title, DWORD options, const COMDLG_FILTERSPEC* filter, UINT filterCount, const wchar_t* name = nullptr) {
     std::vector<fs::path> picked;
     auto add = [&](IShellItem* item) {
         PWSTR path = nullptr;
@@ -57,7 +57,7 @@ std::vector<fs::path> RunDialog(const CLSID& kind, const wchar_t* title, DWORD o
         dialog->GetOptions(&current);
         dialog->SetOptions(current | options | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR); // Asset paths depend on the current folder
         dialog->SetTitle(title);
-        if (filter) dialog->SetFileTypes(1, filter);
+        if (filter && filterCount > 0) dialog->SetFileTypes(filterCount, filter);
         if (name) dialog->SetFileName(name);
         if (SUCCEEDED(dialog->Show(GetActiveWindow()))) {
             IFileOpenDialog* open = nullptr;
@@ -81,7 +81,9 @@ std::vector<fs::path> RunDialog(const CLSID& kind, const wchar_t* title, DWORD o
     return picked;
 }
 
-std::vector<fs::path> RunOpenDialog(const wchar_t* title, DWORD options, const COMDLG_FILTERSPEC* filter) { return RunDialog(CLSID_FileOpenDialog, title, options, filter); }
+std::vector<fs::path> RunOpenDialog(const wchar_t* title, DWORD options, const COMDLG_FILTERSPEC* filter, UINT filterCount = 1) {
+    return RunDialog(CLSID_FileOpenDialog, title, options, filter, filter ? filterCount : 0);
+}
 #else
 fs::path HomeDir() {
     const char* home = std::getenv("HOME");
@@ -211,13 +213,45 @@ fs::path PickProjectFile() {
 }
 
 std::vector<fs::path> PickFilesToImport() {
-    return RunOpenDialog(L"Import Files", FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT, nullptr);
+    const COMDLG_FILTERSPEC filters[] = {
+        {L"Game Assets (Audio, Models, VFX, Scripts, Images)", L"*.wav;*.mp3;*.ogg;*.flac;*.glb;*.gltf;*.vfx.json;*.lua;*.luau;*.png;*.jpg;*.jpeg;*.rml;*.rcss;*.vert;*.frag;*.glsl"},
+        {L"Audio / SFX (*.wav, *.mp3, *.ogg, *.flac)", L"*.wav;*.mp3;*.ogg;*.flac"},
+        {L"3D Models (*.glb, *.gltf)", L"*.glb;*.gltf"},
+        {L"All Files (*.*)", L"*.*"}
+    };
+    return RunOpenDialog(L"Import Assets", FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT, filters, 4);
+}
+
+std::vector<fs::path> PickAudioFilesToImport() {
+    const COMDLG_FILTERSPEC filters[] = {
+        {L"Audio / SFX (*.wav, *.mp3, *.ogg, *.flac)", L"*.wav;*.mp3;*.ogg;*.flac"},
+        {L"All Files (*.*)", L"*.*"}
+    };
+    return RunOpenDialog(L"Import SFX / Audio", FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT, filters, 2);
+}
+
+fs::path PickAssetFile(AssetKind kind) {
+    const wchar_t* title = L"Import Asset";
+    const wchar_t* label = L"All Files (*.*)";
+    const wchar_t* pattern = L"*.*";
+    switch (kind) {
+        case AssetKind::Audio:     title = L"Import Audio / SFX"; label = L"Audio (*.wav, *.mp3, *.ogg, *.flac)"; pattern = L"*.wav;*.mp3;*.ogg;*.flac"; break;
+        case AssetKind::Model:     title = L"Import 3D Model";    label = L"3D Models (*.glb, *.gltf)";           pattern = L"*.glb;*.gltf"; break;
+        case AssetKind::VfxPreset: title = L"Import VFX Preset";  label = L"VFX Presets (*.vfx.json)";             pattern = L"*.vfx.json"; break;
+        case AssetKind::Ui:        title = L"Import UI Document"; label = L"RmlUi (*.rml, *.rcss)";                pattern = L"*.rml;*.rcss"; break;
+        case AssetKind::Shader:    title = L"Import Shader";      label = L"GLSL Shaders (*.vert, *.frag, *.glsl)";pattern = L"*.vert;*.frag;*.glsl"; break;
+        case AssetKind::Script:    title = L"Import Script";      label = L"Luau Scripts (*.lua, *.luau)";         pattern = L"*.lua;*.luau"; break;
+        case AssetKind::Texture:   title = L"Import Texture";     label = L"Images (*.png, *.jpg, *.jpeg, *.tga)"; pattern = L"*.png;*.jpg;*.jpeg;*.tga;*.bmp"; break;
+    }
+    const COMDLG_FILTERSPEC filters[] = { {label, pattern}, {L"All Files (*.*)", L"*.*"} };
+    const auto picked = RunOpenDialog(title, FOS_FILEMUSTEXIST, filters, 2);
+    return picked.empty() ? fs::path() : picked.front();
 }
 
 namespace {
 fs::path PickOne(const wchar_t* title, const wchar_t* kind, const wchar_t* pattern) {
     const COMDLG_FILTERSPEC filter{kind, pattern};
-    const auto picked = RunOpenDialog(title, FOS_FILEMUSTEXIST, &filter);
+    const auto picked = RunOpenDialog(title, FOS_FILEMUSTEXIST, &filter, 1);
     return picked.empty() ? fs::path() : picked.front();
 }
 } // namespace
@@ -228,7 +262,7 @@ fs::path PickThemeFile() { return PickOne(L"Open Theme", L"Studio themes", L"*.t
 
 fs::path PickThemeSaveFile(const std::string& name) {
     const COMDLG_FILTERSPEC filter{L"Studio themes", L"*.theme.json"};
-    const auto picked = RunDialog(CLSID_FileSaveDialog, L"Save Theme", FOS_OVERWRITEPROMPT, &filter, PathFromUtf8(MakeSafeFileName(name) + ".theme.json").c_str());
+    const auto picked = RunDialog(CLSID_FileSaveDialog, L"Save Theme", FOS_OVERWRITEPROMPT, &filter, 1, PathFromUtf8(MakeSafeFileName(name) + ".theme.json").c_str());
     if (picked.empty()) return {};
     fs::path file = picked.front();
     if (!PathToUtf8(file).ends_with(".theme.json")) file += ".theme.json";
@@ -245,6 +279,8 @@ bool HasFileDialogs() { return false; }
 fs::path PickFolder(const char*) { return {}; }
 fs::path PickProjectFile() { return {}; }
 std::vector<fs::path> PickFilesToImport() { return {}; }
+std::vector<fs::path> PickAudioFilesToImport() { return {}; }
+fs::path PickAssetFile(AssetKind) { return {}; }
 fs::path PickPictureFile() { return {}; }
 fs::path PickFontFile() { return {}; }
 fs::path PickThemeFile() { return {}; }

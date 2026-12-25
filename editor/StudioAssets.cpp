@@ -18,6 +18,7 @@ namespace lego {
 namespace {
 
 constexpr std::uintmax_t kMaxTextFile = 4u * 1024u * 1024u;
+constexpr const char* kDragDropAssetPayload = "LEGO_ASSET_PATH";
 
 enum class FileType { Folder, Scene, Script, Ui, Shader, Text, VfxPreset, Model, Audio, Image, Other };
 
@@ -187,13 +188,157 @@ std::string StudioApp::ImportFile(const fs::path& source, const std::string& fol
     return path;
 }
 
-void StudioApp::ImportFiles(const std::vector<fs::path>& files) {
-    if (!m_project.IsOpen()) return;
+bool StudioApp::ApplyAssetToEntity(entt::entity entity, const std::string& path) {
+    World& w = ActiveWorld();
+    if (!w.IsValid(entity) || LockedByTeammate(entity)) return false;
+    auto& reg = w.Registry();
+    const FileType type = GetFileType(path);
+
+    if (type == FileType::Audio && reg.all_of<SoundComponent>(entity)) {
+        RecordEdit("Assign audio", [&] {
+            m_undo.Track(w, w.GetUuid(entity));
+            reg.get<SoundComponent>(entity).audioPath = path;
+        });
+        ShowPill("Assigned \"" + AssetDisplayName(path) + "\" to " + reg.get<InstanceComponent>(entity).name);
+        return true;
+    }
+    if (type == FileType::Model && reg.all_of<MeshPartComponent>(entity)) {
+        RecordEdit("Assign mesh", [&] {
+            m_undo.Track(w, w.GetUuid(entity));
+            reg.get<MeshPartComponent>(entity).meshPath = path;
+            if (auto* anim = reg.try_get<AnimatorComponent>(entity)) anim->currentClip.clear();
+            m_anim.ReloadMesh(path);
+            if (m_isPlaying) m_physics.SyncEntityTransform(w, entity, true);
+        });
+        ShowPill("Assigned \"" + AssetDisplayName(path) + "\" to " + reg.get<InstanceComponent>(entity).name);
+        return true;
+    }
+    if (type == FileType::VfxPreset && reg.all_of<VfxSystemComponent>(entity)) {
+        VfxSystemComponent loaded;
+        if (!LoadVfxPresetFile(path, loaded)) return false;
+        RecordEdit("Assign VFX preset", [&] {
+            m_undo.Track(w, w.GetUuid(entity));
+            auto& vfx = reg.get<VfxSystemComponent>(entity);
+            loaded.attachBone = vfx.attachBone;
+            vfx = std::move(loaded);
+            m_vfx.Reset(w, entity);
+        });
+        ShowPill("Loaded VFX \"" + AssetDisplayName(path) + "\"");
+        return true;
+    }
+    if (type == FileType::Ui && reg.all_of<ScreenGuiComponent>(entity)) {
+        RecordEdit("Assign UI document", [&] {
+            m_undo.Track(w, w.GetUuid(entity));
+            reg.get<ScreenGuiComponent>(entity).documentPath = path;
+            m_ui.ReloadAll(w);
+        });
+        ShowPill("Assigned UI \"" + AssetDisplayName(path) + "\"");
+        return true;
+    }
+    if (type == FileType::Script && reg.all_of<ScriptComponent>(entity)) {
+        RecordEdit("Assign script file", [&] {
+            m_undo.Track(w, w.GetUuid(entity));
+            auto& sc = reg.get<ScriptComponent>(entity);
+            sc.filePath = path;
+            sc.source.clear();
+        });
+        ShowPill("Linked script \"" + AssetDisplayName(path) + "\"");
+        return true;
+    }
+    return false;
+}
+
+void StudioApp::ImportSfxIntoSoundService(const std::vector<fs::path>& files) {
+    if (!m_project.IsOpen() || files.empty()) return;
+    World& w = ActiveWorld();
+    const entt::entity ss = w.GetSoundService();
+    int importedCount = 0;
+    std::string lastName;
+
     for (const fs::path& file : files) {
+        if (GetFileType(PathToUtf8(file.filename())) != FileType::Audio) continue;
+        const std::string rel = ImportFile(file, "assets/audio");
+        if (rel.empty()) continue;
+
+        const std::string display = AssetDisplayName(rel);
+        // If a Sound with this name already exists in SoundService, update it; otherwise insert a new Sound!
+        const entt::entity existing = w.FindFirstChild(ss, display, false);
+        RecordEdit("Import SFX", [&] {
+            if (existing != entt::null && w.Registry().all_of<SoundComponent>(existing)) {
+                m_undo.Track(w, w.GetUuid(existing));
+                w.Registry().get<SoundComponent>(existing).audioPath = rel;
+                Select(existing);
+            } else {
+                InsertEntity(ClassType::Sound, ss);
+                const entt::entity e = Selected();
+                if (w.IsValid(e) && w.Registry().all_of<SoundComponent>(e)) {
+                    w.Registry().get<InstanceComponent>(e).name = display;
+                    auto& sc = w.Registry().get<SoundComponent>(e);
+                    sc.audioPath = rel;
+                    sc.group = "SFX";
+                }
+            }
+        });
+        m_explorerOpen[w.GetUuid(ss)] = true;
+        lastName = display;
+        ++importedCount;
+    }
+
+    if (importedCount == 1) {
+        ShowPill("Imported SFX \"" + lastName + "\" into SoundService");
+        m_assetFolder = "assets/audio";
+        m_assetRefreshTime = 0.0;
+    } else if (importedCount > 1) {
+        ShowPill("Imported " + std::to_string(importedCount) + " SFX into SoundService");
+        m_assetFolder = "assets/audio";
+        m_assetRefreshTime = 0.0;
+    }
+}
+
+void StudioApp::ImportFiles(const std::vector<fs::path>& files) {
+    if (!m_project.IsOpen() || files.empty()) return;
+    const entt::entity sel = Selected();
+
+    // If dragging a single file directly while a compatible entity is selected, import & assign it immediately!
+    if (files.size() == 1 && ActiveWorld().IsValid(sel)) {
+        const std::string usual = AssetFolderForFile(files.front());
+        const bool here = m_assetFolder == usual || m_assetFolder.starts_with(usual + "/");
+        const std::string imported = ImportFile(files.front(), here ? m_assetFolder : usual);
+        if (!imported.empty()) {
+            if (!here) m_assetFolder = usual;
+            if (ApplyAssetToEntity(sel, imported)) return;
+            if (GetFileType(imported) == FileType::Audio) {
+                World& w = ActiveWorld();
+                const entt::entity ss = w.GetSoundService();
+                const std::string display = AssetDisplayName(imported);
+                RecordEdit("Import SFX", [&] {
+                    InsertEntity(ClassType::Sound, ss);
+                    const entt::entity e = Selected();
+                    if (w.IsValid(e) && w.Registry().all_of<SoundComponent>(e)) {
+                        w.Registry().get<InstanceComponent>(e).name = display;
+                        auto& sc = w.Registry().get<SoundComponent>(e);
+                        sc.audioPath = imported;
+                        sc.group = "SFX";
+                    }
+                });
+                m_explorerOpen[w.GetUuid(ss)] = true;
+                ShowPill("Imported SFX \"" + display + "\" into SoundService");
+            }
+        }
+        return;
+    }
+
+    std::vector<fs::path> audioBatch;
+    for (const fs::path& file : files) {
+        if (GetFileType(PathToUtf8(file.filename())) == FileType::Audio) {
+            audioBatch.push_back(file);
+            continue;
+        }
         const std::string usual = AssetFolderForFile(file);
         const bool here = m_assetFolder == usual || m_assetFolder.starts_with(usual + "/");
         if (!ImportFile(file, here ? m_assetFolder : usual).empty() && !here) m_assetFolder = usual;
     }
+    if (!audioBatch.empty()) ImportSfxIntoSoundService(audioBatch);
 }
 
 void StudioApp::OpenAsset(const std::string& path) {
@@ -203,8 +348,13 @@ void StudioApp::OpenAsset(const std::string& path) {
     } else if (IsEditableText(type)) {
         const int index = LoadTextFile(path);
         if (index >= 0) { m_activeFile = index; m_focusScriptEditor = true; }
+    } else if (type == FileType::Audio) {
+        m_audio.PlayOneShot(&ActiveWorld(), path);
+        ShowPill("Previewing \"" + AssetDisplayName(path) + "\"");
+    } else if (type == FileType::Model || type == FileType::VfxPreset) {
+        InsertAsset(path);
     } else {
-        Logger::Info("To use " + path + ", right-click it and choose Insert into Scene.");
+        Logger::Info("To use " + path + ", drag it onto an Instance or Property.");
     }
 }
 
@@ -352,22 +502,36 @@ void StudioApp::DrawAssetBrowserPanel() {
         start = end + 1;
     }
     if (HasFileDialogs()) {
-        ImGui::SameLine(0, 16);
+        ImGui::SameLine(0, 14);
+        if (ImGui::SmallButton("+ Import SFX")) ImportSfxIntoSoundService(PickAudioFilesToImport());
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Import audio files straight into SoundService — no path typing!");
+        ImGui::SameLine(0, 6);
         if (ImGui::SmallButton("Import...")) ImportFiles(PickFilesToImport());
     }
     ImGui::Separator();
 
-    std::string toOpen, toInsert;
+    std::string toOpen, toInsert, toPreview;
     if (ImGui::BeginChild("Files")) {
         for (const AssetEntry& entry : m_assetEntries) {
             const std::string path = JoinPath(m_assetFolder, entry.name);
             const FileType type = entry.isFolder ? FileType::Folder : GetFileType(entry.name);
             const FileIcon icon = GetFileIcon(type);
             ImGui::PushID(entry.name.c_str());
+            if (type == FileType::Audio) {
+                if (IconButton("Preview", Icon::Play, "Play SFX preview")) toPreview = path;
+                ImGui::SameLine(0, 4);
+            }
             IconText(icon.icon, ImGui::GetColorU32(IconColorOnTheme(icon.color)));
             const bool isStartup = path == m_project.config.startupScene;
             if (ImGui::Selectable(entry.name.c_str(), path == m_scenePath, ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
                 if (entry.isFolder) goTo = path; else toOpen = path;
+            }
+
+            // Drag any asset directly onto a Property picker or Explorer Instance!
+            if (!entry.isFolder && ImGui::BeginDragDropSource()) {
+                ImGui::SetDragDropPayload(kDragDropAssetPayload, path.c_str(), path.size() + 1);
+                ImGui::Text("Use \"%s\"", AssetDisplayName(path).c_str());
+                ImGui::EndDragDropSource();
             }
 
             if (ImGui::BeginPopupContextItem()) {
@@ -375,11 +539,14 @@ void StudioApp::DrawAssetBrowserPanel() {
                                         type == FileType::Audio || entry.name.ends_with(".rml");
                 if (entry.isFolder && ImGui::MenuItem("Open")) goTo = path;
                 if ((type == FileType::Scene || IsEditableText(type)) && ImGui::MenuItem("Open")) toOpen = path;
+                if (type == FileType::Audio && ImGui::MenuItem("Play Preview")) toPreview = path;
                 if (insertable && ImGui::MenuItem("Insert into Scene")) toInsert = path;
+                if (ActiveWorld().IsValid(Selected()) && ImGui::MenuItem("Assign to Selected")) ApplyAssetToEntity(Selected(), path);
                 if (type == FileType::Scene && ImGui::MenuItem("Use as Startup Scene", nullptr, isStartup)) {
                     m_project.config.startupScene = path;
                     if (!m_project.Save()) Logger::Error("Could not save project.lego.json.");
                 }
+                if (ImGui::MenuItem("Copy Name")) ImGui::SetClipboardText(AssetDisplayName(path).c_str());
                 if (ImGui::MenuItem("Copy Path")) ImGui::SetClipboardText(path.c_str());
                 ImGui::EndPopup();
             }
@@ -393,12 +560,14 @@ void StudioApp::DrawAssetBrowserPanel() {
         if (m_assetEntries.empty()) ImGui::TextDisabled("Empty. Right-click to create something, or drop files here.");
 
         if (ImGui::BeginPopupContextWindow("FolderMenu", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems)) {
+            if (HasFileDialogs() && ImGui::MenuItem("Import SFX into SoundService...")) ImportSfxIntoSoundService(PickAudioFilesToImport());
+            if (HasFileDialogs() && ImGui::MenuItem("Import Files...")) ImportFiles(PickFilesToImport());
+            ImGui::Separator();
             if (ImGui::MenuItem("New Script...")) BeginCreateAsset(NewAsset::Script);
             if (ImGui::MenuItem("New Scene...")) BeginCreateAsset(NewAsset::Scene);
             if (ImGui::MenuItem("New VFX Preset...")) BeginCreateAsset(NewAsset::VfxPreset);
             if (ImGui::MenuItem("New Folder...")) BeginCreateAsset(NewAsset::Folder);
             ImGui::Separator();
-            if (HasFileDialogs() && ImGui::MenuItem("Import Files...")) ImportFiles(PickFilesToImport());
             if (ImGui::MenuItem("Show in File Manager")) {
                 ShowInFileManager(m_assetFolder.empty() ? m_project.Root() : m_project.ResolvePath(m_assetFolder).value_or(m_project.Root()));
             }
@@ -409,6 +578,7 @@ void StudioApp::DrawAssetBrowserPanel() {
     ImGui::End();
 
     if (goTo != m_assetFolder) { m_assetFolder = goTo; m_assetRefreshTime = 0.0; }
+    if (!toPreview.empty()) { m_audio.PlayOneShot(&ActiveWorld(), toPreview); ShowPill("Previewing \"" + AssetDisplayName(toPreview) + "\""); }
     if (!toOpen.empty()) OpenAsset(toOpen);
     if (!toInsert.empty()) InsertAsset(toInsert);
 }

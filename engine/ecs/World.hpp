@@ -28,6 +28,8 @@ public:
     entt::entity GetLighting() const { return m_lighting; }
     entt::entity GetSoundService() const { return m_soundService; }
     entt::entity GetStarterGui() const { return m_starterGui; }
+    entt::entity GetReplicatedStorage() const { return m_replicatedStorage; }
+    entt::entity GetServerStorage() const { return m_serverStorage; }
 
     const LightingComponent& GetLightingSettings() const;
     const SoundServiceComponent& GetSoundServiceSettings() const;
@@ -37,9 +39,10 @@ public:
     }
 
     bool IsProtectedService(entt::entity entity) const {
-        return entity == m_dataModel    || entity == m_workspace ||
-               entity == m_lighting     || entity == m_soundService ||
-               entity == m_starterGui;
+        return entity == m_dataModel         || entity == m_workspace ||
+               entity == m_lighting          || entity == m_soundService ||
+               entity == m_starterGui        || entity == m_replicatedStorage ||
+               entity == m_serverStorage;
     }
 
     // Permanent Instance ids (see UuidComponent). The services always have the same five.
@@ -58,7 +61,11 @@ public:
     bool IsDescendantOf(entt::entity entity, entt::entity potentialAncestor) const;
 
     entt::entity FindFirstChild(entt::entity parent, std::string_view name, bool recursive = false) const;
+    entt::entity FindFirstChildOfClass(entt::entity parent, std::string_view className) const;
+    entt::entity FindFirstChildWhichIsA(entt::entity parent, std::string_view className, bool recursive = false) const;
     std::vector<entt::entity> GetChildren(entt::entity parent) const;
+    std::vector<entt::entity> GetDescendants(entt::entity parent) const;
+    std::string GetFullName(entt::entity entity) const;
 
     void MarkTransformDirty(entt::entity entity);
     void UpdateTransforms();
@@ -81,8 +88,10 @@ private:
     entt::entity m_dataModel    = entt::null;
     entt::entity m_workspace    = entt::null;
     entt::entity m_lighting     = entt::null;
-    entt::entity m_soundService = entt::null;
-    entt::entity m_starterGui   = entt::null;
+    entt::entity m_soundService      = entt::null;
+    entt::entity m_starterGui        = entt::null;
+    entt::entity m_replicatedStorage = entt::null;
+    entt::entity m_serverStorage     = entt::null;
 };
 
 } // namespace lego

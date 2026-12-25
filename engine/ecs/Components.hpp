@@ -2,6 +2,9 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
 
 #include <entt/entt.hpp>
 #include <glm/glm.hpp>
@@ -17,13 +20,16 @@ enum class ClassType : uint8_t {
     Lighting,
     SoundService,
     StarterGui,
+    ReplicatedStorage,
+    ServerStorage,
     Folder,
     Part,
     MeshPart,
     VfxSystem,
     Sound,
     ScreenGui,
-    Script
+    Script,
+    ModuleScript
 };
 
 inline const char* ClassTypeToString(ClassType type) {
@@ -31,17 +37,44 @@ inline const char* ClassTypeToString(ClassType type) {
         case ClassType::DataModel:    return "DataModel";
         case ClassType::Workspace:    return "Workspace";
         case ClassType::Lighting:     return "Lighting";
-        case ClassType::SoundService: return "SoundService";
-        case ClassType::StarterGui:   return "StarterGui";
-        case ClassType::Folder:       return "Folder";
+        case ClassType::SoundService:      return "SoundService";
+        case ClassType::StarterGui:        return "StarterGui";
+        case ClassType::ReplicatedStorage: return "ReplicatedStorage";
+        case ClassType::ServerStorage:     return "ServerStorage";
+        case ClassType::Folder:            return "Folder";
         case ClassType::Part:         return "Part";
         case ClassType::MeshPart:     return "MeshPart";
         case ClassType::VfxSystem:    return "VfxSystem";
         case ClassType::Sound:        return "Sound";
         case ClassType::ScreenGui:    return "ScreenGui";
         case ClassType::Script:       return "Script";
+        case ClassType::ModuleScript: return "ModuleScript";
     }
     return "Instance";
+}
+
+inline bool IsClassA(ClassType type, std::string_view target) {
+    if (target == "Instance") return true;
+    if (target == ClassTypeToString(type)) return true;
+    if (target == "BasePart" || target == "PVInstance") {
+        return type == ClassType::Part || type == ClassType::MeshPart;
+    }
+    if (target == "LuaSourceContainer") {
+        return type == ClassType::Script || type == ClassType::ModuleScript;
+    }
+    if (target == "BaseScript") {
+        return type == ClassType::Script;
+    }
+    if (target == "LayerCollector" || target == "GuiBase2d" || target == "GuiBase") {
+        return type == ClassType::ScreenGui;
+    }
+    if (target == "ServiceProvider") {
+        return type == ClassType::DataModel;
+    }
+    if (target == "WorldRoot" || target == "Model") {
+        return type == ClassType::Workspace;
+    }
+    return false;
 }
 
 struct InstanceComponent {
@@ -83,7 +116,9 @@ struct PartComponent {
     std::string customVertPath;
     std::string customFragPath;
     uint32_t    albedoTexture = 0;
-    bool        locked = false; // Studio: cannot be clicked or dragged in the 3D view, like a baseplate
+    bool        locked        = false; // Studio: cannot be clicked or dragged in the 3D view, like a baseplate
+    int         shape         = 1;     // Enum.PartType: 0=Ball, 1=Block, 2=Cylinder, 3=Wedge
+    float       transparency  = 0.0f;  // 0.0 = opaque, 1.0 = invisible
 };
 
 struct MeshPartComponent {
@@ -168,6 +203,42 @@ struct ScriptComponent {
     std::string source;
     std::string filePath;
     bool enabled = true;
+};
+
+enum class AttributeType : uint8_t {
+    Bool    = 0,
+    Number  = 1,
+    String  = 2,
+    Vector2 = 3,
+    Vector3 = 4,
+    Color3  = 5,
+    CFrame  = 6
+};
+
+struct AttributeValue {
+    AttributeType type = AttributeType::Number;
+    bool          b    = false;
+    double        n    = 0.0;
+    std::string   s;
+    glm::vec2     v2{0.0f};
+    glm::vec3     v3{0.0f};
+    glm::mat4     cf{1.0f};
+
+    static AttributeValue MakeBool(bool v)          { AttributeValue a; a.type = AttributeType::Bool;    a.b  = v; return a; }
+    static AttributeValue MakeNumber(double v)      { AttributeValue a; a.type = AttributeType::Number;  a.n  = v; return a; }
+    static AttributeValue MakeString(std::string v) { AttributeValue a; a.type = AttributeType::String;  a.s  = std::move(v); return a; }
+    static AttributeValue MakeVector2(glm::vec2 v)  { AttributeValue a; a.type = AttributeType::Vector2; a.v2 = v; return a; }
+    static AttributeValue MakeVector3(glm::vec3 v)  { AttributeValue a; a.type = AttributeType::Vector3; a.v3 = v; return a; }
+    static AttributeValue MakeColor3(glm::vec3 c)   { AttributeValue a; a.type = AttributeType::Color3;  a.v3 = c; return a; }
+    static AttributeValue MakeCFrame(glm::mat4 m)   { AttributeValue a; a.type = AttributeType::CFrame;  a.cf = m; return a; }
+};
+
+struct AttributesComponent {
+    std::unordered_map<std::string, AttributeValue> values;
+};
+
+struct TagsComponent {
+    std::vector<std::string> tags;
 };
 
 struct DirtyTransformTag {};

@@ -7,6 +7,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 // <Jolt/Jolt.h> must always be included before any other Jolt header.
 #include <Jolt/Jolt.h>
@@ -19,11 +20,14 @@
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/CastResult.h>
+#include <Jolt/Physics/Collision/CollideShape.h>
+#include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
@@ -159,6 +163,46 @@ public:
     bool ShouldCollideLocked(const JPH::Body& inBody) const override {
         return !inBody.IsSensor();
     }
+};
+
+class SpatialQueryBodyFilter final : public JPH::BodyFilter {
+public:
+    SpatialQueryBodyFilter(const World& world, const SpatialFilter* filter, bool defaultRespectCanCollide)
+        : m_world(world)
+        , m_hasFilter(filter != nullptr)
+        , m_filterType(filter ? filter->filterType : SpatialFilterType::Exclude)
+        , m_respectCanCollide(filter ? filter->respectCanCollide : defaultRespectCanCollide) {
+        if (filter && !filter->instances.empty()) {
+            m_entities.reserve(filter->instances.size() * 2);
+            for (entt::entity root : filter->instances) {
+                if (!world.IsValid(root)) continue;
+                m_entities.insert(root);
+                for (entt::entity d : world.GetDescendants(root)) {
+                    m_entities.insert(d);
+                }
+            }
+        }
+    }
+
+    bool ShouldCollideLocked(const JPH::Body& inBody) const override {
+        if (m_respectCanCollide && inBody.IsSensor()) return false;
+        const entt::entity e = UserDataToEntity(inBody.GetUserData());
+        if (!m_world.IsValid(e)) return false;
+        if (!m_hasFilter) return true;
+
+        const bool inSet = m_entities.contains(e);
+        if (m_filterType == SpatialFilterType::Exclude) {
+            return !inSet;
+        }
+        return inSet;
+    }
+
+private:
+    const World&                      m_world;
+    bool                              m_hasFilter;
+    SpatialFilterType                 m_filterType;
+    bool                              m_respectCanCollide;
+    std::unordered_set<entt::entity>  m_entities;
 };
 
 class QueuedContactListener final : public JPH::ContactListener {
@@ -605,16 +649,17 @@ void PhysicsWorld::ApplyImpulse(World& world, entt::entity entity, const glm::ve
 std::optional<RaycastHit> PhysicsWorld::Raycast(
     const World& world,
     const glm::vec3& origin,
-    const glm::vec3& direction
+    const glm::vec3& direction,
+    const SpatialFilter* filter
 ) const {
     if (!m_impl->running || !m_impl->physicsSystem) return std::nullopt;
 
-    float rayLen = glm::length(direction);
+    const float rayLen = glm::length(direction);
     if (rayLen < 1e-6f) return std::nullopt;
 
     JPH::RRayCast ray{ ToJoltR(origin), ToJolt(direction) };
     JPH::RayCastResult hit;
-    SolidOnlyBodyFilter bodyFilter;
+    SpatialQueryBodyFilter bodyFilter(world, filter, true);
 
     if (!m_impl->physicsSystem->GetNarrowPhaseQuery().CastRay(ray, hit, {}, {}, bodyFilter)) {
         return std::nullopt;
@@ -626,13 +671,13 @@ std::optional<RaycastHit> PhysicsWorld::Raycast(
     }
 
     const JPH::Body& body = lock.GetBody();
-    entt::entity hitEntity = UserDataToEntity(body.GetUserData());
+    const entt::entity hitEntity = UserDataToEntity(body.GetUserData());
     if (!world.IsValid(hitEntity)) {
         return std::nullopt;
     }
 
-    JPH::RVec3 hitPos = ray.GetPointOnRay(hit.mFraction);
-    JPH::Vec3 hitNormal = body.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPos);
+    const JPH::RVec3 hitPos = ray.GetPointOnRay(hit.mFraction);
+    const JPH::Vec3 hitNormal = body.GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, hitPos);
 
     RaycastHit result;
     result.entity = hitEntity;
@@ -640,6 +685,88 @@ std::optional<RaycastHit> PhysicsWorld::Raycast(
     result.normal = glm::normalize(FromJolt(hitNormal));
     result.distance = hit.mFraction * rayLen;
     return result;
+}
+
+std::vector<entt::entity> PhysicsWorld::GetPartBoundsInBox(
+    const World& world,
+    const glm::mat4& cframe,
+    const glm::vec3& size,
+    const SpatialFilter* filter
+) const {
+    std::vector<entt::entity> results;
+    if (!m_impl->running || !m_impl->physicsSystem) return results;
+
+    const glm::vec3 halfExtents = glm::max(size * 0.5f, glm::vec3(0.005f));
+    const float minExtent = std::min({halfExtents.x, halfExtents.y, halfExtents.z});
+    const float convexRadius = std::min(JPH::cDefaultConvexRadius, minExtent * 0.25f);
+    JPH::BoxShape boxShape(ToJolt(halfExtents), convexRadius);
+
+    const glm::vec3 pos(cframe[3]);
+    const glm::quat rot = glm::normalize(glm::quat_cast(glm::mat3(cframe)));
+    const JPH::RMat44 transform = JPH::RMat44::sRotationTranslation(ToJolt(rot), ToJoltR(pos));
+
+    JPH::CollideShapeSettings settings;
+    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+    SpatialQueryBodyFilter bodyFilter(world, filter, false);
+
+    m_impl->physicsSystem->GetNarrowPhaseQuery().CollideShape(
+        &boxShape, JPH::Vec3::sReplicate(1.0f), transform, settings, ToJoltR(pos), collector, {}, {}, bodyFilter
+    );
+
+    const int maxParts = filter ? filter->maxParts : 0;
+    std::unordered_set<entt::entity> seen;
+    seen.reserve(collector.mHits.size());
+    results.reserve(collector.mHits.size());
+
+    const auto& lockIf = m_impl->physicsSystem->GetBodyLockInterface();
+    for (const auto& hit : collector.mHits) {
+        JPH::BodyLockRead lock(lockIf, hit.mBodyID2);
+        if (!lock.Succeeded()) continue;
+        const entt::entity e = UserDataToEntity(lock.GetBody().GetUserData());
+        if (!world.IsValid(e) || !seen.insert(e).second) continue;
+        results.push_back(e);
+        if (maxParts > 0 && static_cast<int>(results.size()) >= maxParts) break;
+    }
+    return results;
+}
+
+std::vector<entt::entity> PhysicsWorld::GetPartBoundsInRadius(
+    const World& world,
+    const glm::vec3& position,
+    float radius,
+    const SpatialFilter* filter
+) const {
+    std::vector<entt::entity> results;
+    if (!m_impl->running || !m_impl->physicsSystem) return results;
+
+    JPH::SphereShape sphereShape(std::max(radius, 0.005f));
+    const JPH::RMat44 transform = JPH::RMat44::sTranslation(ToJoltR(position));
+
+    JPH::CollideShapeSettings settings;
+    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
+    SpatialQueryBodyFilter bodyFilter(world, filter, false);
+
+    m_impl->physicsSystem->GetNarrowPhaseQuery().CollideShape(
+        &sphereShape, JPH::Vec3::sReplicate(1.0f), transform, settings, ToJoltR(position), collector, {}, {}, bodyFilter
+    );
+
+    const int maxParts = filter ? filter->maxParts : 0;
+    std::unordered_set<entt::entity> seen;
+    seen.reserve(collector.mHits.size());
+    results.reserve(collector.mHits.size());
+
+    const auto& lockIf = m_impl->physicsSystem->GetBodyLockInterface();
+    for (const auto& hit : collector.mHits) {
+        JPH::BodyLockRead lock(lockIf, hit.mBodyID2);
+        if (!lock.Succeeded()) continue;
+        const entt::entity e = UserDataToEntity(lock.GetBody().GetUserData());
+        if (!world.IsValid(e) || !seen.insert(e).second) continue;
+        results.push_back(e);
+        if (maxParts > 0 && static_cast<int>(results.size()) >= maxParts) break;
+    }
+    return results;
 }
 
 void PhysicsWorld::SetGravity(const glm::vec3& gravity) {

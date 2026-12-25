@@ -85,17 +85,19 @@ void StudioApp::DrawScriptEditorPanel() {
     World& w = ActiveWorld();
     auto& reg = w.Registry();
     auto view = reg.view<InstanceComponent, ScriptComponent>();
-    const ImU32 iconColor = ImGui::GetColorU32(IconColor(ClassType::Script, m_themes.Current().IsLight()));
+    const bool lightTheme = m_themes.Current().IsLight();
 
-    // Scripts in the scene, then project files that are open
-    auto drawPicker = [&](const char* current) {
+    // Scripts and ModuleScripts in the scene, then project files that are open
+    auto drawPicker = [&](const char* current, ClassType activeType) {
         ImGui::AlignTextToFramePadding();
-        IconText(Icon::Script, iconColor);
+        IconText(IconFor(activeType), ImGui::GetColorU32(IconColor(activeType, lightTheme)));
         ImGui::SetNextItemWidth(220.0f * UiScale());
         if (!ImGui::BeginCombo("##ScriptPicker", current)) return;
         for (entt::entity e : view) {
             ImGui::PushID(static_cast<int>(static_cast<uint32_t>(e)));
-            if (ImGui::Selectable(view.get<InstanceComponent>(e).name.c_str(), m_activeFile < 0 && e == m_activeScript)) { m_activeScript = e; m_activeFile = -1; }
+            const auto& rowInst = view.get<InstanceComponent>(e);
+            IconText(IconFor(rowInst.classType), ImGui::GetColorU32(IconColor(rowInst.classType, lightTheme)));
+            if (ImGui::Selectable(rowInst.name.c_str(), m_activeFile < 0 && e == m_activeScript)) { m_activeScript = e; m_activeFile = -1; }
             ImGui::PopID();
         }
         if (!m_openFiles.empty()) ImGui::SeparatorText("Files");
@@ -133,7 +135,7 @@ void StudioApp::DrawScriptEditorPanel() {
     if (m_activeFile >= static_cast<int>(m_openFiles.size())) m_activeFile = -1;
     if (m_activeFile >= 0) {
         OpenTextFile& f = m_openFiles[static_cast<size_t>(m_activeFile)];
-        drawPicker(f.path.c_str());
+        drawPicker(f.path.c_str(), ClassType::Script);
         ImGui::SameLine();
         if (IconButton("Close", Icon::Close, f.text != f.saved ? "Save the file first" : "Close") && f.text == f.saved) {
             m_openFiles.erase(m_openFiles.begin() + m_activeFile);
@@ -157,12 +159,17 @@ void StudioApp::DrawScriptEditorPanel() {
 
     auto& inst = reg.get<InstanceComponent>(m_activeScript);
     auto& sc = reg.get<ScriptComponent>(m_activeScript);
-    drawPicker(inst.name.c_str());
+    drawPicker(inst.name.c_str(), inst.classType);
     const CollabUser* lockedBy = LockedByTeammate(m_activeScript);
     ImGui::SameLine();
-    ImGui::BeginDisabled(lockedBy != nullptr);
-    if (ToggleSwitch("Enabled", sc.enabled)) m_editName = "Change Enabled";
-    ImGui::EndDisabled();
+    if (inst.classType == ClassType::Script) {
+        ImGui::BeginDisabled(lockedBy != nullptr);
+        if (ToggleSwitch("Enabled", sc.enabled)) m_editName = "Change Enabled";
+        ImGui::EndDisabled();
+    } else {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("ModuleScript");
+    }
     if (!sc.filePath.empty()) { // The code lives in a project file
         const int index = LoadTextFile(sc.filePath);
         if (index >= 0) { drawFile(m_openFiles[static_cast<size_t>(index)]); ImGui::End(); return; }

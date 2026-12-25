@@ -22,12 +22,27 @@ namespace {
 std::string ToJson(bool v)               { return v ? "true" : "false"; }
 std::string ToJson(int v)                { return std::to_string(v); }
 std::string ToJson(float v)              { return JsonNumber(v); }
+std::string ToJson(double v)             { return JsonNumber(v); }
 std::string ToJson(const std::string& v) { return JsonEscape(v); }
+std::string ToJson(const glm::vec2& v) {
+    return "[" + JsonNumber(v.x) + ", " + JsonNumber(v.y) + "]";
+}
 std::string ToJson(const glm::vec3& v) {
     return "[" + JsonNumber(v.x) + ", " + JsonNumber(v.y) + ", " + JsonNumber(v.z) + "]";
 }
 std::string ToJson(const glm::quat& q) { // [w, x, y, z]
     return "[" + JsonNumber(q.w) + ", " + JsonNumber(q.x) + ", " + JsonNumber(q.y) + ", " + JsonNumber(q.z) + "]";
+}
+std::string ToJson(const glm::mat4& m) {
+    std::string out = "[";
+    for (int col = 0; col < 4; ++col) {
+        for (int row = 0; row < 4; ++row) {
+            if (col != 0 || row != 0) out += ", ";
+            out += JsonNumber(m[col][row]);
+        }
+    }
+    out += "]";
+    return out;
 }
 
 // Writes `{ "key": value, ... }` and takes care of the commas.
@@ -164,7 +179,7 @@ glm::vec3 SceneCamera::GetForward() const {
 
 std::optional<ClassType> InstanceClassFromString(const std::string& name) {
     for (ClassType t : {ClassType::Folder, ClassType::Part, ClassType::MeshPart, ClassType::VfxSystem,
-                        ClassType::Sound, ClassType::ScreenGui, ClassType::Script}) {
+                        ClassType::Sound, ClassType::ScreenGui, ClassType::Script, ClassType::ModuleScript}) {
         if (name == ClassTypeToString(t)) return t;
     }
     return std::nullopt;
@@ -205,7 +220,7 @@ InstanceProperties SerializeInstanceProperties(const World& world, entt::entity 
     if (const auto* c = reg.try_get<PartComponent>(e)) {
         out.Object("part", [&](ObjectWriter& o, std::ostringstream&) {
             o.Field("color", c->color).Field("customVertPath", c->customVertPath).Field("customFragPath", c->customFragPath)
-                .Field("locked", c->locked);
+                .Field("locked", c->locked).Field("shape", c->shape).Field("transparency", c->transparency);
         });
     }
     if (const auto* c = reg.try_get<PhysicsBodyComponent>(e)) {
@@ -239,6 +254,38 @@ InstanceProperties SerializeInstanceProperties(const World& world, entt::entity 
         out.Object("script", [&](ObjectWriter& o, std::ostringstream&) {
             o.Field("source", c->source).Field("filePath", c->filePath).Field("enabled", c->enabled);
         });
+    }
+    if (const auto* c = reg.try_get<AttributesComponent>(e); c && !c->values.empty()) {
+        out.Object("attributes", [&](ObjectWriter& attrs, std::ostringstream& os) {
+            const std::map<std::string, AttributeValue> sorted(c->values.begin(), c->values.end());
+            for (const auto& [name, val] : sorted) {
+                attrs.Key(name);
+                ObjectWriter a(os);
+                a.Field("type", static_cast<int>(val.type));
+                switch (val.type) {
+                    case AttributeType::Bool:    a.Field("value", val.b); break;
+                    case AttributeType::Number:  a.Field("value", val.n); break;
+                    case AttributeType::String:  a.Field("value", val.s); break;
+                    case AttributeType::Vector2: a.Field("value", val.v2); break;
+                    case AttributeType::Vector3: a.Field("value", val.v3); break;
+                    case AttributeType::Color3:  a.Field("value", val.v3); break;
+                    case AttributeType::CFrame:  a.Field("value", val.cf); break;
+                }
+                a.End();
+            }
+        });
+    }
+    if (const auto* c = reg.try_get<TagsComponent>(e); c && !c->tags.empty()) {
+        std::vector<std::string> sorted = c->tags;
+        std::sort(sorted.begin(), sorted.end());
+        std::ostringstream os;
+        os << "[";
+        for (size_t i = 0; i < sorted.size(); ++i) {
+            if (i > 0) os << ", ";
+            os << JsonEscape(sorted[i]);
+        }
+        os << "]";
+        result.emplace_back("tags", os.str());
     }
     if (const auto* c = reg.try_get<VfxSystemComponent>(e)) {
         out.Object("vfx", [&](ObjectWriter& vfx, std::ostringstream& os) {
@@ -296,6 +343,9 @@ void ApplyInstanceProperty(World& world, entt::entity e, const std::string& key,
         Read(o, "customVertPath", c->customVertPath);
         Read(o, "customFragPath", c->customFragPath);
         Read(o, "locked", c->locked);
+        Read(o, "shape", c->shape);
+        Read(o, "transparency", c->transparency);
+        c->transparency = std::clamp(c->transparency, 0.0f, 1.0f);
     }
     if (auto* c = reg.try_get<PhysicsBodyComponent>(e); c && key == "physics") {
         Read(o, "anchored", c->anchored);
@@ -333,6 +383,44 @@ void ApplyInstanceProperty(World& world, entt::entity e, const std::string& key,
         Read(o, "filePath", c->filePath);
         Read(o, "enabled", c->enabled);
     }
+    if (key == "attributes" && o.kind == JsonValue::Kind::Object) {
+        auto& attrs = reg.get_or_emplace<AttributesComponent>(e);
+        attrs.values.clear();
+        for (const auto& [name, entry] : o.obj) {
+            int kind = 1;
+            Read(entry, "type", kind);
+            const JsonValue* jv = entry.Get("value");
+            if (!jv) continue;
+            switch (static_cast<AttributeType>(kind)) {
+                case AttributeType::Bool:    attrs.values[name] = AttributeValue::MakeBool(jv->AsBool(false)); break;
+                case AttributeType::Number:  attrs.values[name] = AttributeValue::MakeNumber(jv->AsDouble(0.0)); break;
+                case AttributeType::String:  attrs.values[name] = AttributeValue::MakeString(jv->AsStr("")); break;
+                case AttributeType::Vector2: attrs.values[name] = AttributeValue::MakeVector2(jv->AsVec2({0, 0})); break;
+                case AttributeType::Vector3: attrs.values[name] = AttributeValue::MakeVector3(jv->AsVec3({0, 0, 0})); break;
+                case AttributeType::Color3:  attrs.values[name] = AttributeValue::MakeColor3(jv->AsVec3({0, 0, 0})); break;
+                case AttributeType::CFrame: {
+                    glm::mat4 m(1.0f);
+                    if (jv->kind == JsonValue::Kind::Array && jv->arr.size() == 16) {
+                        for (int col = 0; col < 4; ++col)
+                            for (int row = 0; row < 4; ++row)
+                                m[col][row] = jv->arr[static_cast<size_t>(col * 4 + row)].AsFloat(col == row ? 1.0f : 0.0f);
+                    }
+                    attrs.values[name] = AttributeValue::MakeCFrame(m);
+                    break;
+                }
+            }
+        }
+    }
+    if (key == "tags" && o.kind == JsonValue::Kind::Array) {
+        auto& tc = reg.get_or_emplace<TagsComponent>(e);
+        tc.tags.clear();
+        for (const auto& item : o.arr) {
+            const std::string t = item.AsStr("");
+            if (!t.empty() && std::find(tc.tags.begin(), tc.tags.end(), t) == tc.tags.end()) {
+                tc.tags.push_back(t);
+            }
+        }
+    }
     if (auto* c = reg.try_get<VfxSystemComponent>(e); c && key == "vfx") {
         if (auto* system = o.Get("system")) DeserializeVfxSystem(*system, *c);
         Read(o, "presetPath", c->presetPath);
@@ -353,7 +441,7 @@ void ApplyInstanceProperty(World& world, entt::entity e, const std::string& key,
 
 bool IsInstanceProperty(const std::string& key) {
     static constexpr const char* kKeys[] = {
-        "name", "position", "rotation", "size", "part", "physics", "mesh", "animator", "sound", "gui", "script", "vfx",
+        "name", "position", "rotation", "size", "part", "physics", "mesh", "animator", "sound", "gui", "script", "attributes", "tags", "vfx",
         "lighting", "soundService"
     };
     return std::any_of(std::begin(kKeys), std::end(kKeys), [&](const char* k) { return key == k; });
@@ -380,7 +468,8 @@ std::string SerializeScene(const World& world, const SceneCamera& camera) {
 
     const std::pair<const char*, entt::entity> containers[] = {
         {"game", world.GetDataModel()}, {"Workspace", world.GetWorkspace()}, {"Lighting", world.GetLighting()},
-        {"SoundService", world.GetSoundService()}, {"StarterGui", world.GetStarterGui()}
+        {"SoundService", world.GetSoundService()}, {"StarterGui", world.GetStarterGui()},
+        {"ReplicatedStorage", world.GetReplicatedStorage()}, {"ServerStorage", world.GetServerStorage()}
     };
     os << ",\n  \"services\": {";
     bool first = true;
@@ -427,6 +516,8 @@ bool DeserializeScene(const std::string& json, World& world, SceneCamera& camera
     load("Lighting", world.GetLighting());
     load("SoundService", world.GetSoundService());
     load("StarterGui", world.GetStarterGui());
+    load("ReplicatedStorage", world.GetReplicatedStorage());
+    load("ServerStorage", world.GetServerStorage());
     world.UpdateTransforms();
     return true;
 }

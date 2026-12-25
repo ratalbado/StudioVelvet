@@ -19,6 +19,18 @@ struct RaycastHit {
     float distance = 0.0f;
 };
 
+enum class SpatialFilterType : uint8_t {
+    Exclude = 0,
+    Include = 1
+};
+
+struct SpatialFilter {
+    SpatialFilterType         filterType        = SpatialFilterType::Exclude;
+    std::vector<entt::entity> instances;        // Matches each instance and all its descendants
+    int                       maxParts          = 0;     // 0 = unlimited (OverlapParams.MaxParts)
+    bool                      respectCanCollide = true;  // True = ignore CanCollide=false sensors
+};
+
 struct TouchEvent {
     entt::entity entityA = entt::null;
     entt::entity entityB = entt::null;
@@ -71,7 +83,27 @@ public:
     void ApplyImpulse(World& world, entt::entity entity, const glm::vec3& impulse);
 
     // `direction` includes ray length (matches Roblox Workspace:Raycast)
-    std::optional<RaycastHit> Raycast(const World& world, const glm::vec3& origin, const glm::vec3& direction) const;
+    std::optional<RaycastHit> Raycast(
+        const World& world,
+        const glm::vec3& origin,
+        const glm::vec3& direction,
+        const SpatialFilter* filter = nullptr
+    ) const;
+
+    // Fast Jolt broadphase/narrowphase shape overlap queries (Roblox GetPartBoundsInBox / GetPartBoundsInRadius)
+    std::vector<entt::entity> GetPartBoundsInBox(
+        const World& world,
+        const glm::mat4& cframe,
+        const glm::vec3& size,
+        const SpatialFilter* filter = nullptr
+    ) const;
+
+    std::vector<entt::entity> GetPartBoundsInRadius(
+        const World& world,
+        const glm::vec3& position,
+        float radius,
+        const SpatialFilter* filter = nullptr
+    ) const;
 
     void SetGravity(const glm::vec3& gravity);
     glm::vec3 GetGravity() const;

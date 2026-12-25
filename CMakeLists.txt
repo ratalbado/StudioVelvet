@@ -238,6 +238,7 @@ add_library(LegoEngineCore STATIC
     engine/game/GameManifest.cpp
     engine/input/InputService.hpp
     engine/input/InputService.cpp
+    engine/project/AiContext.hpp
     engine/project/Project.hpp
     engine/project/Project.cpp
     engine/physics/PhysicsWorld.hpp
@@ -261,6 +262,12 @@ add_library(LegoEngineCore STATIC
     engine/scene/SceneSerializer.cpp
     engine/script/LuaEngine.hpp
     engine/script/LuaEngine.cpp
+    engine/scripting/EnumRegistry.hpp
+    engine/scripting/EnumRegistry.cpp
+    engine/scripting/TaskScheduler.hpp
+    engine/scripting/TaskScheduler.cpp
+    engine/scripting/TweenService.hpp
+    engine/scripting/TweenService.cpp
 )
 target_include_directories(LegoEngineCore
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}
@@ -392,4 +399,13 @@ target_compile_definitions(LegoStudio PRIVATE LEGO_EDITOR=1)
 add_dependencies(LegoStudio LegoPlayer) # Export Game needs an up-to-date LegoPlayer beside it
 if(MSVC)
     target_compile_options(LegoStudio PRIVATE /W3 /utf-8)
+endif()
+
+# ------------------------------------------------------------------------------
+# Headless Runtime Verification Tests: LegoRuntimeTests
+# ------------------------------------------------------------------------------
+add_executable(LegoRuntimeTests tests/phase8a_test_runner.cpp)
+target_link_libraries(LegoRuntimeTests PRIVATE LegoEngineCore)
+if(MSVC)
+    target_compile_options(LegoRuntimeTests PRIVATE /W3 /utf-8)
 endif()

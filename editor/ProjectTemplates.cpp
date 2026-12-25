@@ -2,6 +2,7 @@
 
 #include "engine/audio/AudioEngine.hpp"
 #include "engine/core/Paths.hpp"
+#include "engine/project/AiContext.hpp"
 #include "engine/ui/UiSystem.hpp"
 #include "engine/vfx/VfxSerializer.hpp"
 
@@ -84,13 +85,13 @@ end
 
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
-    if input.UserInputType == "MouseButton1" then
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
         Launch()
-    elseif input.KeyCode == "Space" and arena then
+    elseif input.KeyCode == Enum.KeyCode.Space and arena then
         for _, block in arena:GetChildren() do
             block:ApplyImpulse(Vector3.new(0, POP_IMPULSE, 0))
         end
-    elseif input.KeyCode == "R" then
+    elseif input.KeyCode == Enum.KeyCode.R then
         for _, block in shots do block:Destroy() end
         shots = {}
     end
@@ -201,6 +202,7 @@ bool CreateProject(Project& project, const fs::path& folder, const std::string& 
             break;
     }
     WriteFileAtomic(root / ".gitignore", ".autosave/\nexports/\n");
+    WriteFileAtomic(root / "AI_CONTEXT.md", kAiContextMarkdown);
     if (!WriteFileAtomic(root / PathFromUtf8(project.config.startupScene), SerializeScene(world, camera))) {
         error = "Could not write the first scene into " + PathToUtf8(root) + ".";
         project.Close();

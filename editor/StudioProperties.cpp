@@ -4,6 +4,7 @@
 #include "editor/StudioApp.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <type_traits>
 
@@ -12,16 +13,147 @@
 #include <imgui_internal.h>
 #include <imgui_stdlib.h>
 
+#include "engine/core/Paths.hpp"
 #include "engine/vfx/VfxSerializer.hpp"
 
 namespace lego {
 
 namespace {
 
+constexpr const char* kDragDropAssetPayload = "LEGO_ASSET_PATH";
+
 bool EditColor(glm::vec3& v) { return ImGui::ColorEdit3("##v", glm::value_ptr(v), ImGuiColorEditFlags_DisplayHex); }
 bool EditBool(bool& v) { return ToggleSwitch("##v", v); }
 
+bool AssetPathMatchesKind(const std::string& path, AssetKind kind) {
+    std::string low = path;
+    for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    switch (kind) {
+        case AssetKind::Audio:     return low.ends_with(".wav") || low.ends_with(".mp3") || low.ends_with(".ogg") || low.ends_with(".flac");
+        case AssetKind::Model:     return low.ends_with(".glb") || low.ends_with(".gltf");
+        case AssetKind::VfxPreset: return low.ends_with(".vfx.json");
+        case AssetKind::Ui:        return low.ends_with(".rml") || low.ends_with(".rcss");
+        case AssetKind::Script:    return low.ends_with(".lua") || low.ends_with(".luau");
+        case AssetKind::Shader:    return low.ends_with(".vert") || low.ends_with(".frag") || low.ends_with(".glsl");
+        case AssetKind::Texture:   return low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg") || low.ends_with(".tga") || low.ends_with(".bmp");
+    }
+    return false;
+}
+
 } // namespace
+
+// Zero-path Asset Picker: dropdown of project assets by clean display name + drag-drop target + 1-click Import button.
+bool StudioApp::DrawAssetPicker(std::string& value, AssetKind kind, bool allowBuiltIns) {
+    const float s = UiScale();
+    const bool canDialog = HasFileDialogs() && m_project.IsOpen();
+    const float btnW = canDialog ? (ImGui::GetFrameHeight() + 4.0f * s) : 0.0f;
+    const float comboW = std::max(60.0f * s, ImGui::CalcItemWidth() - btnW);
+
+    bool changed = false;
+    const std::string preview = AssetDisplayName(value);
+
+    ImGui::SetNextItemWidth(comboW);
+    if (ImGui::BeginCombo("##v", preview.c_str(), ImGuiComboFlags_HeightLarge)) {
+        static std::string pickerFilter;
+        if (ImGui::IsWindowAppearing()) pickerFilter.clear();
+        const auto assets = m_project.IsOpen() ? ListProjectAssets(m_project.Root(), kind) : std::vector<std::string>{};
+        if (assets.size() > 8) {
+            ImGui::SetNextItemWidth(-1.0f);
+            ImGui::InputTextWithHint("##Filter", "Search...", &pickerFilter);
+            ImGui::Separator();
+        }
+
+        if (ImGui::Selectable("None", value.empty())) {
+            value.clear();
+            changed = true;
+        }
+
+        if (allowBuiltIns && kind == AssetKind::Model) {
+            if (ImGui::Selectable("Built-in Hero", value == "__procedural_hero__")) {
+                value = "__procedural_hero__";
+                changed = true;
+            }
+        }
+        if (allowBuiltIns && kind == AssetKind::VfxPreset) {
+            if (ImGui::Selectable("Built-in AnimeSlash", value == "AnimeSlash" || value == "__preset_anime_slash__")) {
+                value = "AnimeSlash";
+                changed = true;
+            }
+            if (ImGui::Selectable("Built-in ImpactExplosion", value == "ImpactExplosion" || value == "__preset_impact_explosion__")) {
+                value = "ImpactExplosion";
+                changed = true;
+            }
+        }
+
+        if (!assets.empty()) ImGui::Separator();
+        for (size_t i = 0; i < assets.size(); ++i) {
+            const std::string& rel = assets[i];
+            const std::string display = AssetDisplayName(rel);
+            if (!pickerFilter.empty() && !ContainsText(display, pickerFilter) && !ContainsText(rel, pickerFilter)) continue;
+            ImGui::PushID(static_cast<int>(i));
+            const bool selected = (value == rel) || (!value.empty() && ResolveAssetPath(value, kind) == rel);
+            if (kind == AssetKind::Audio) {
+                if (IconButton("PlayItem", Icon::Play, "Preview sound")) {
+                    m_audio.PlayOneShot(&ActiveWorld(), rel);
+                }
+                ImGui::SameLine();
+            }
+            if (ImGui::Selectable(display.c_str(), selected)) {
+                value = rel;
+                changed = true;
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", rel.c_str());
+            ImGui::PopID();
+        }
+
+        if (canDialog) {
+            ImGui::Separator();
+            if (ImGui::Selectable("+ Import new file from PC...")) {
+                const auto picked = PickAssetFile(kind);
+                if (!picked.empty()) {
+                    const std::string imported = ImportFile(picked, AssetFolder(kind));
+                    if (!imported.empty()) {
+                        value = imported;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        ImGui::EndCombo();
+    }
+
+    if (ImGui::IsItemHovered()) {
+        if (value.empty()) ImGui::SetTooltip("Pick an asset, drop from Asset Browser, or click the folder button to import");
+        else ImGui::SetTooltip("%s\n(Click to change or drop from Asset Browser)", value.c_str());
+    }
+
+    // Drag-and-drop from Asset Browser directly onto this property!
+    if (ImGui::BeginDragDropTarget()) {
+        if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(kDragDropAssetPayload)) {
+            const std::string dropped(static_cast<const char*>(payload->Data));
+            if (AssetPathMatchesKind(dropped, kind)) {
+                value = dropped;
+                changed = true;
+            }
+        }
+        ImGui::EndDragDropTarget();
+    }
+
+    if (canDialog) {
+        ImGui::SameLine(0.0f, 4.0f * s);
+        if (IconButton("ImportBtn", Icon::Folder, "Import from PC & assign")) {
+            const auto picked = PickAssetFile(kind);
+            if (!picked.empty()) {
+                const std::string imported = ImportFile(picked, AssetFolder(kind));
+                if (!imported.empty()) {
+                    value = imported;
+                    changed = true;
+                }
+            }
+        }
+    }
+    return changed;
+}
 
 bool StudioApp::BeginPropertyGroup(const char* title, std::initializer_list<const char*> rows, bool open) {
     const bool filtering = !m_propertyFilter.empty();
@@ -172,7 +304,6 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
     auto slider = [](float low, float high, const char* format = "%.2f") {
         return [=](float& v) { return ImGui::SliderFloat("##v", &v, low, high, format, ImGuiSliderFlags_AlwaysClamp); };
     };
-    auto text = [](const char* hint) { return [=](std::string& v) { return ImGui::InputTextWithHint("##v", hint, &v); }; };
     auto each = [&](auto&& fn) { for (const entt::entity e : m_selection.Entities(w)) if (!LockedByTeammate(e)) fn(e); };
 
     // --- Data ---
@@ -246,20 +377,29 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
     }
 
     // --- Appearance ---
-    if (reg.all_of<PartComponent>(entity) && BeginPropertyGroup("Appearance", {"Color", "Vertex Shader", "Fragment Shader"})) {
+    if (reg.all_of<PartComponent>(entity) && BeginPropertyGroup("Appearance", {"Color", "Transparency", "Shape", "Vertex Shader", "Fragment Shader"})) {
         PropertyRow("Color", &PartComponent::color, EditColor);
-        PropertyRow("Vertex Shader", &PartComponent::customVertPath, text("Optional: custom.vert"));
-        PropertyRow("Fragment Shader", &PartComponent::customFragPath, text("Optional: custom.frag"));
+        PropertyRow("Transparency", &PartComponent::transparency, slider(0.0f, 1.0f));
+        PropertyRow("Shape", &PartComponent::shape, [](int& v) {
+            const char* shapes[] = {"Ball", "Block", "Cylinder", "Wedge"};
+            int idx = std::clamp(v, 0, 3);
+            if (!ImGui::Combo("##v", &idx, shapes, 4)) return false;
+            v = idx;
+            return true;
+        });
+        PropertyRow("Vertex Shader", &PartComponent::customVertPath, [&](std::string& v) { return DrawAssetPicker(v, AssetKind::Shader); });
+        PropertyRow("Fragment Shader", &PartComponent::customFragPath, [&](std::string& v) { return DrawAssetPicker(v, AssetKind::Shader); });
         EndPropertyGroup();
     }
-    if (reg.all_of<MeshPartComponent>(entity) && BeginPropertyGroup("Appearance", {"MeshPath"})) {
-        PropertyRow("MeshPath", &MeshPartComponent::meshPath, text("character.glb"));
-        if (m_propertyFilter.empty() && BeginPropertyRow("")) {
-            if (ImGui::Button("Reload .glb")) {
-                m_anim.ReloadMesh(reg.get<MeshPartComponent>(entity).meshPath);
-                if (m_isPlaying) m_physics.SyncEntityTransform(w, entity, true);
-            }
-            EndPropertyRow(false, "");
+    if (reg.all_of<MeshPartComponent>(entity) && BeginPropertyGroup("Appearance", {"Mesh", "MeshPath"})) {
+        if (PropertyRow("Mesh", &MeshPartComponent::meshPath, [&](std::string& v) { return DrawAssetPicker(v, AssetKind::Model, true); })) {
+            each([&](entt::entity e) {
+                if (auto* mp = reg.try_get<MeshPartComponent>(e)) {
+                    m_anim.ReloadMesh(mp->meshPath);
+                    if (auto* anim = reg.try_get<AnimatorComponent>(e)) anim->currentClip.clear();
+                    if (m_isPlaying) m_physics.SyncEntityTransform(w, e, true);
+                }
+            });
         }
         EndPropertyGroup();
     }
@@ -323,7 +463,7 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
         PropertyRow("Looped", &AnimatorComponent::looped, EditBool);
         EndPropertyGroup();
     }
-    if (reg.all_of<SoundComponent>(entity) && BeginPropertyGroup("Behavior", {"AudioPath", "Group", "Volume", "Pitch", "Looped", "PlayOnStart", "Spatial3D", "MinDistance", "MaxDistance"})) {
+    if (reg.all_of<SoundComponent>(entity) && BeginPropertyGroup("Behavior", {"Audio", "AudioPath", "Group", "Volume", "Pitch", "Looped", "PlayOnStart", "Spatial3D", "MinDistance", "MaxDistance"})) {
         using A = SoundComponent;
         if (m_propertyFilter.empty() && BeginPropertyRow("Preview")) {
             if (IconButton("Play", Icon::Play, "Play")) m_audio.Play(w, entity);
@@ -331,7 +471,7 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
             ImGui::SameLine(); if (IconButton("Stop", Icon::Stop, "Stop")) m_audio.Stop(w, entity);
             EndPropertyRow(false, "Preview");
         }
-        PropertyRow("AudioPath", &A::audioPath, text("assets/audio/sound.wav"));
+        PropertyRow("Audio", &A::audioPath, [&](std::string& v) { return DrawAssetPicker(v, AssetKind::Audio); });
         PropertyRow("Group", &A::group, [](std::string& v) {
             const char* groups[] = {"BGM", "SFX", "Voice"};
             int index = v == "BGM" ? 0 : v == "Voice" ? 2 : 1;
@@ -357,8 +497,10 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
         PropertyRow("VoiceVolume", &SoundServiceComponent::voiceVolume, slider(0.0f, 2.0f));
         EndPropertyGroup();
     }
-    if (reg.all_of<ScreenGuiComponent>(entity) && BeginPropertyGroup("Behavior", {"DocumentPath", "Enabled", "ZIndex"})) {
-        PropertyRow("DocumentPath", &ScreenGuiComponent::documentPath, text("assets/ui/hud.rml"));
+    if (reg.all_of<ScreenGuiComponent>(entity) && BeginPropertyGroup("Behavior", {"Document", "DocumentPath", "Enabled", "ZIndex"})) {
+        if (PropertyRow("Document", &ScreenGuiComponent::documentPath, [&](std::string& v) { return DrawAssetPicker(v, AssetKind::Ui); })) {
+            m_ui.ReloadAll(w);
+        }
         PropertyRow("Enabled", &ScreenGuiComponent::enabled, EditBool);
         PropertyRow("ZIndex", &ScreenGuiComponent::zIndex, [](int& v) { return ImGui::DragInt("##v", &v, 1.0f, -100, 100, "%d", ImGuiSliderFlags_AlwaysClamp); });
         if (m_propertyFilter.empty() && BeginPropertyRow("")) {
@@ -367,16 +509,70 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
         }
         EndPropertyGroup();
     }
-    if (reg.all_of<ScriptComponent>(entity) && BeginPropertyGroup("Behavior", {"Enabled", "External File"})) {
-        PropertyRow("Enabled", &ScriptComponent::enabled, EditBool);
-        PropertyRow("External File", &ScriptComponent::filePath, text("Optional: scripts/name.luau"));
-        if (m_propertyFilter.empty() && BeginPropertyRow("")) {
-            if (ImGui::Button("Open in Script Editor")) { m_activeScript = entity; m_activeFile = -1; m_focusScriptEditor = true; }
-            EndPropertyRow(false, "");
+    if (reg.all_of<ScriptComponent>(entity)) {
+        const bool isModule = reg.get<InstanceComponent>(entity).classType == ClassType::ModuleScript;
+        if (BeginPropertyGroup("Behavior", isModule ? std::initializer_list<const char*>{"Script File", "External File"} : std::initializer_list<const char*>{"Enabled", "Script File", "External File"})) {
+            if (!isModule) PropertyRow("Enabled", &ScriptComponent::enabled, EditBool);
+            PropertyRow("Script File", &ScriptComponent::filePath, [&](std::string& v) { return DrawAssetPicker(v, AssetKind::Script); });
+            if (m_propertyFilter.empty() && BeginPropertyRow("")) {
+                if (ImGui::Button("Open in Script Editor")) { m_activeScript = entity; m_activeFile = -1; m_focusScriptEditor = true; }
+                EndPropertyRow(false, "");
+            }
+            EndPropertyGroup();
         }
-        EndPropertyGroup();
     }
     if (auto* vfx = reg.try_get<VfxSystemComponent>(entity)) DrawVfxInspector(w, entity, *vfx);
+
+    // --- CollectionService Tags ---
+    if (!w.IsProtectedService(entity)) {
+        auto* tc = reg.try_get<TagsComponent>(entity);
+        if (BeginPropertyGroup("Tags", {"Tags", "CollectionService"}, tc != nullptr && !tc->tags.empty())) {
+        if (BeginPropertyRow("Tags")) {
+            if (tc && !tc->tags.empty()) {
+                std::string toRemove;
+                for (size_t i = 0; i < tc->tags.size(); ++i) {
+                    if (i > 0) ImGui::SameLine();
+                    ImGui::PushID(static_cast<int>(i));
+                    if (ImGui::SmallButton((tc->tags[i] + " x").c_str())) toRemove = tc->tags[i];
+                    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove tag '%s'", tc->tags[i].c_str());
+                    ImGui::PopID();
+                }
+                if (!toRemove.empty()) {
+                    each([&](entt::entity e) {
+                        if (auto* t = reg.try_get<TagsComponent>(e)) {
+                            t->tags.erase(std::remove(t->tags.begin(), t->tags.end(), toRemove), t->tags.end());
+                        }
+                    });
+                    m_editName = "Remove Tag";
+                }
+            } else {
+                ImGui::TextDisabled("None");
+            }
+            EndPropertyRow(false, "Tags");
+        }
+        if (BeginPropertyRow("Add Tag")) {
+            static std::string newTag;
+            ImGui::SetNextItemWidth(-(ImGui::GetFrameHeight() + 6.0f * s));
+            bool add = ImGui::InputTextWithHint("##NewTag", "e.g. Enemy", &newTag, ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::SameLine();
+            add |= IconButton("AddTagBtn", Icon::Plus, "Add CollectionService tag");
+            if (add && !newTag.empty()) {
+                const std::string tagToAdd = newTag;
+                each([&](entt::entity e) {
+                    auto& t = reg.get_or_emplace<TagsComponent>(e);
+                    if (std::find(t.tags.begin(), t.tags.end(), tagToAdd) == t.tags.end()) {
+                        t.tags.push_back(tagToAdd);
+                    }
+                });
+                newTag.clear();
+                m_editName = "Add Tag";
+            }
+            EndPropertyRow(false, "Add Tag");
+        }
+        EndPropertyGroup();
+        }
+    }
+
     ImGui::Dummy(ImVec2(1.0f, 8.0f * s));
 }
 
@@ -404,22 +600,19 @@ void StudioApp::DrawVfxInspector(World& w, entt::entity entity, VfxSystemCompone
             }
             return changed;
         });
-        PropertyRow("Preset", &VfxSystemComponent::presetPath, [](std::string& v) { return ImGui::InputTextWithHint("##v", "presets/slash.vfx.json", &v); });
-        if (m_propertyFilter.empty() && BeginPropertyRow("")) {
-            ImGui::BeginDisabled(vfx.presetPath.empty());
-            if (ImGui::Button("Load")) {
-                VfxSystemComponent loaded;
-                if (LoadVfxPresetFile(vfx.presetPath, loaded)) {
-                    loaded.attachBone = vfx.attachBone;
-                    vfx = std::move(loaded);
-                    m_selectedEmitterIdx = 0;
-                    m_vfx.Reset(w, entity);
-                    m_editName = "Load preset";
-                }
+        if (PropertyRow("Preset", &VfxSystemComponent::presetPath, [&](std::string& v) { return DrawAssetPicker(v, AssetKind::VfxPreset, true); })) {
+            VfxSystemComponent loaded;
+            if (!vfx.presetPath.empty() && LoadVfxPresetFile(vfx.presetPath, loaded)) {
+                loaded.attachBone = vfx.attachBone;
+                vfx = std::move(loaded);
+                m_selectedEmitterIdx = 0;
+                m_vfx.Reset(w, entity);
+                m_editName = "Change VFX Preset";
             }
-            ImGui::SameLine();
-            if (ImGui::Button("Save")) SaveVfxPresetFile(vfx.presetPath, vfx);
-            ImGui::EndDisabled();
+        }
+        if (m_propertyFilter.empty() && !vfx.presetPath.empty() && !IsBuiltInAsset(vfx.presetPath) &&
+            vfx.presetPath != "AnimeSlash" && vfx.presetPath != "ImpactExplosion" && BeginPropertyRow("")) {
+            if (ImGui::Button("Save Preset")) SaveVfxPresetFile(vfx.presetPath, vfx);
             EndPropertyRow(false, "");
         }
         EndPropertyGroup();

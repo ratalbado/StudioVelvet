@@ -13,6 +13,7 @@ namespace lego {
 
 namespace {
 constexpr const char* kDragDropEntityPayload = "LEGO_ENTITY_ID";
+constexpr const char* kDragDropAssetPayload  = "LEGO_ASSET_PATH";
 }
 
 void StudioApp::CollectExplorerRows(entt::entity entity, int depth, std::vector<ExplorerRow>& rows) {
@@ -141,7 +142,7 @@ void StudioApp::DrawExplorerRow(const ExplorerRow& row, int index, const std::ve
         m_explorerSeen = m_selection.Version();
     }
     if (hovered && !onArrow && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-        if (inst.classType == ClassType::Script) { m_activeScript = row.entity; m_activeFile = -1; m_focusScriptEditor = true; }
+        if (inst.classType == ClassType::Script || inst.classType == ClassType::ModuleScript) { m_activeScript = row.entity; m_activeFile = -1; m_focusScriptEditor = true; }
         else if (row.hasChildren) m_explorerOpen[uuid] = !row.open;
         else if (w.Registry().all_of<PartComponent>(row.entity)) FocusSelected();
     }
@@ -157,6 +158,13 @@ void StudioApp::DrawExplorerRow(const ExplorerRow& row, int index, const std::ve
     }
     if (row.entity != w.GetDataModel() && row.entity != w.GetLighting() && ImGui::BeginDragDropTarget()) {
         if (ImGui::AcceptDragDropPayload(kDragDropEntityPayload)) ReparentSelected(row.entity);
+        if (const ImGuiPayload* assetPayload = ImGui::AcceptDragDropPayload(kDragDropAssetPayload)) {
+            const std::string droppedPath(static_cast<const char*>(assetPayload->Data));
+            if (!ApplyAssetToEntity(row.entity, droppedPath)) {
+                Select(row.entity);
+                InsertAsset(droppedPath);
+            }
+        }
         ImGui::EndDragDropTarget();
     }
     if (ImGui::BeginPopupContextItem("Menu")) {
@@ -230,6 +238,10 @@ void StudioApp::DrawInstanceMenu(entt::entity entity) {
     auto item = [&](Action action, const char* label = nullptr) {
         if (ImGui::MenuItem(label ? label : Keybinds::Info(action).label, m_keys.Text(action).c_str(), false, CanRun(action))) RunAction(action);
     };
+    if (entity == w.GetSoundService() && HasFileDialogs()) {
+        if (ImGui::MenuItem("Import SFX...")) ImportSfxIntoSoundService(PickAudioFilesToImport());
+        ImGui::Separator();
+    }
     if (entity != w.GetDataModel() && entity != w.GetLighting()) {
         if (ImGui::BeginMenu("Insert Object...")) { DrawInsertMenuItems(entity); ImGui::EndMenu(); }
         ImGui::Separator();
