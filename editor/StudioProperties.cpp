@@ -13,6 +13,10 @@
 #include <imgui_stdlib.h>
 
 #include "engine/vfx/VfxSerializer.hpp"
+#include "engine/ecs/AeroShowcase.hpp"
+#include "engine/scene/SceneSerializer.hpp"
+#include "engine/core/Json.hpp"
+#include "engine/core/Paths.hpp"
 
 namespace lego {
 
@@ -22,6 +26,7 @@ bool EditColor(glm::vec3& v) { return ImGui::ColorEdit3("##v", glm::value_ptr(v)
 bool EditBool(bool& v) { return ToggleSwitch("##v", v); }
 
 } // namespace
+#include "LightingStudio.inl"
 
 bool StudioApp::BeginPropertyGroup(const char* title, std::initializer_list<const char*> rows, bool open) {
     const bool filtering = !m_propertyFilter.empty();
@@ -198,7 +203,7 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
     }
 
     // --- Transform ---
-    if (reg.any_of<PartComponent, MeshPartComponent, VfxSystemComponent, SoundComponent>(entity) && reg.all_of<TransformComponent>(entity) &&
+    if (reg.any_of<LightComponent, PartComponent, MeshPartComponent, VfxSystemComponent, SoundComponent>(entity) && reg.all_of<TransformComponent>(entity) &&
         BeginPropertyGroup("Transform", {"Position", "Rotation", "Size"}))
     {
         auto vector = [](float speed, float low = 0.0f, float high = 0.0f) {
@@ -263,31 +268,37 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
         }
         EndPropertyGroup();
     }
-    if (reg.all_of<LightingComponent>(entity)) {
-        using L = LightingComponent;
-        if (BeginPropertyGroup("Sun and Shading", {"SunDirection", "SunColor", "ShadowColor", "ShadowsEnabled", "CelSteps", "CelSmoothness"})) {
-            if (PropertyRow("SunDirection", &L::sunDirection, [](glm::vec3& v) { return ImGui::DragFloat3("##v", glm::value_ptr(v), 0.02f, -1.0f, 1.0f, "%.2f"); })) {
-                glm::vec3& sun = reg.get<L>(entity).sunDirection;
-                sun = glm::length(sun) > 1e-4f ? glm::normalize(sun) : glm::vec3(0.0f, 1.0f, 0.0f);
-            }
-            PropertyRow("SunColor", &L::sunColor, EditColor);
-            PropertyRow("ShadowColor", &L::shadowColor, EditColor);
-            PropertyRow("ShadowsEnabled", &L::shadowsEnabled, EditBool);
-            PropertyRow("CelSteps", &L::celSteps, [](int& v) { return ImGui::SliderInt("##v", &v, 2, 4, "%d", ImGuiSliderFlags_AlwaysClamp); });
-            PropertyRow("CelSmoothness", &L::celSmoothness, slider(0.001f, 0.35f, "%.3f"));
-            EndPropertyGroup();
-        }
-        if (BeginPropertyGroup("Outlines and Fog", {"OutlineEnabled", "OutlineThickness", "FogEnabled", "FogColor"})) {
-            PropertyRow("OutlineEnabled", &L::outlineEnabled, EditBool);
-            PropertyRow("OutlineThickness", &L::outlineThickness, slider(0.0f, 0.15f, "%.3f"));
-            PropertyRow("FogEnabled", &L::fogEnabled, EditBool);
-            PropertyRow("FogColor", &L::fogColor, EditColor);
-            EndPropertyGroup();
-        }
-        if (BeginPropertyGroup("Bloom", {"BloomEnabled", "BloomThreshold", "BloomIntensity"})) {
-            PropertyRow("BloomEnabled", &L::bloomEnabled, EditBool);
-            PropertyRow("BloomThreshold", &L::bloomThreshold, slider(0.5f, 3.0f));
-            PropertyRow("BloomIntensity", &L::bloomIntensity, slider(0.0f, 2.5f));
+    if(reg.all_of<LightComponent>(entity) && BeginPropertyGroup("Light",{
+#define FIELD(T,m,N,g,lo,hi,d) #N,
+#include "engine/ecs/Light.inc"
+#undef FIELD
+    })){
+#define FIELD(T,m,N,g,lo,hi,d) PropertyRow(#N,&LightComponent::m,[](T& v){return DrawValue(#N,v,lo,hi);});
+#include "engine/ecs/Light.inc"
+#undef FIELD
+        EndPropertyGroup();
+    }
+    if(reg.all_of<PartComponent>(entity) && BeginPropertyGroup("Surface",{
+#define FIELD(T,m,N,g,lo,hi,d) #N,
+#include "engine/ecs/Surface.inc"
+#undef FIELD
+    })){
+#define FIELD(T,m,N,g,lo,hi,d) PropertyRow(#N,&PartComponent::m,[](T& v){return DrawValue(#N,v,lo,hi);});
+#include "engine/ecs/Surface.inc"
+#undef FIELD
+        EndPropertyGroup();
+    }
+    if(reg.all_of<LightingComponent>(entity)){
+        if(ImGui::Button("Open Lighting Studio",ImVec2(-1,0))) m_showLighting=true;
+        for(int section=1;section<=5;++section){
+            if(!BeginPropertyGroup(groups[section],{
+#define FIELD(T,m,N,g,lo,hi,d) #N,
+#include "engine/ecs/Lighting.inc"
+#undef FIELD
+            },false)) continue;
+#define FIELD(T,m,N,g,lo,hi,d) if(section==g && PropertyRow(#N,&LightingComponent::m,[](T& v){return DrawValue(#N,v,lo,hi);})) AfterEdit(reg.get<LightingComponent>(entity),#N);
+#include "engine/ecs/Lighting.inc"
+#undef FIELD
             EndPropertyGroup();
         }
     }

@@ -270,6 +270,7 @@ void StudioApp::Run() {
             DrawViewportPanel(dt);
             DrawExplorerPanel();
             DrawPropertiesPanel();
+            if(m_showLighting) DrawLightingStudio();
             DrawScriptEditorPanel();
             DrawAssetBrowserPanel();
             DrawOutputConsolePanel();

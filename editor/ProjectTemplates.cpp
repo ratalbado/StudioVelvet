@@ -1,4 +1,5 @@
 #include "editor/ProjectTemplates.hpp"
+#include "engine/ecs/AeroShowcase.hpp"
 
 #include "engine/audio/AudioEngine.hpp"
 #include "engine/core/Paths.hpp"
@@ -163,8 +164,13 @@ void PopulatePhysicsScene(World& w, SceneCamera& camera) {
 
 void PopulateBaseplateScene(World& w) {
     w.ResetEmpty();
-    const entt::entity baseplate = AddPart(w, "Baseplate", w.GetWorkspace(), {0, -0.5f, 0}, {80, 1, 80}, {0.36f, 0.40f, 0.48f}, true);
+    const entt::entity baseplate = AddPart(w, "Baseplate", w.GetWorkspace(), {0, -0.5f, 0}, {80, 1, 80}, Rgb(0x21c64b), true);
     w.Registry().get<PartComponent>(baseplate).locked = true;
+    w.Registry().get<PartComponent>(baseplate).receiveCaustics = false;
+    w.Registry().get<PartComponent>(baseplate).reflectivity = .035f;
+    w.Registry().get<PartComponent>(baseplate).fresnelStrength = .05f;
+    w.Registry().get<PartComponent>(baseplate).specularStrength = .07f;
+    ToggleAero(w);
     AddScript(w, "Main", kStarterScript);
     w.UpdateTransforms();
 }
@@ -189,6 +195,7 @@ bool CreateProject(Project& project, const fs::path& folder, const std::string& 
     switch (info.id) {
         case ProjectTemplate::EmptyBaseplate:
             PopulateBaseplateScene(world);
+            camera.pitchDeg=-13.f;
             break;
         case ProjectTemplate::AnimeAction:
             WriteStarterAudioFiles(root);
