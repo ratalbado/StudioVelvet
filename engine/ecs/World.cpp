@@ -1,4 +1,5 @@
 #include "engine/ecs/World.hpp"
+#include "engine/ecs/AeroShowcase.hpp"
 
 #include <unordered_map>
 
@@ -160,7 +161,7 @@ end)
 -- UserInputService keyboard & mouse gameplay controls
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then
-        -- RmlUi button/panel consumed this click — don't attack!
+        -- RmlUi button/panel consumed this click â€” don't attack!
         return
     end
 
@@ -310,16 +311,6 @@ const SoundServiceComponent& World::GetSoundServiceSettings() const {
 void World::PopulateDefaultScene() {
     ResetEmpty();
 
-    {
-        auto& lc = m_registry.get<LightingComponent>(m_lighting);
-        lc.sunColor       = glm::vec3(1.00f, 0.80f, 0.62f);
-        lc.shadowColor    = glm::vec3(0.28f, 0.30f, 0.50f);
-        lc.ambientColor   = glm::vec3(0.18f, 0.20f, 0.32f);
-        lc.fogColor       = glm::vec3(0.22f, 0.25f, 0.42f);
-        lc.bloomEnabled   = true;
-        lc.bloomThreshold = 1.05f;
-        lc.bloomIntensity = 0.72f;
-    }
 
     // Phase 5B Starter ScreenGui HUD under game.StarterGui
     entt::entity mainHud = CreateInstance(ClassType::ScreenGui, "MainHud", m_starterGui);
@@ -336,8 +327,12 @@ void World::PopulateDefaultScene() {
         auto& tr = m_registry.get<TransformComponent>(baseplate);
         tr.position = glm::vec3(0.0f, -0.5f, 0.0f);
         tr.size = glm::vec3(56.0f, 1.0f, 56.0f);
-        m_registry.get<PartComponent>(baseplate).color = glm::vec3(0.28f, 0.31f, 0.40f);
+        m_registry.get<PartComponent>(baseplate).color = Rgb(0x21c64b);
         m_registry.get<PartComponent>(baseplate).locked = true;
+        m_registry.get<PartComponent>(baseplate).receiveCaustics = false;
+        m_registry.get<PartComponent>(baseplate).reflectivity = .035f;
+        m_registry.get<PartComponent>(baseplate).fresnelStrength = .05f;
+        m_registry.get<PartComponent>(baseplate).specularStrength = .07f;
         auto& phys = m_registry.get<PhysicsBodyComponent>(baseplate);
         phys.anchored = true;
         phys.friction = 0.6f;
@@ -408,6 +403,8 @@ void World::PopulateDefaultScene() {
 
     entt::entity dayScript = CreateInstance(ClassType::Script, "DayCycleScript", m_workspace);
     m_registry.get<ScriptComponent>(dayScript).source = kDefaultDayCycleScript;
+    m_registry.get<ScriptComponent>(dayScript).enabled = false;
+    ToggleAero(*this);
 
     UpdateTransforms();
 }
@@ -429,6 +426,9 @@ entt::entity World::CreateInstance(ClassType type, const std::string& name, entt
         m_registry.emplace<MeshPartComponent>(e);
         m_registry.emplace<AnimatorComponent>(e);
         m_registry.emplace<PhysicsBodyComponent>(e);
+    } else if (type == ClassType::PointLight || type == ClassType::SpotLight) {
+        tr.size = glm::vec3(1.f);
+        m_registry.emplace<LightComponent>(e);
     } else if (type == ClassType::VfxSystem) {
         tr.size = glm::vec3(1.0f, 1.0f, 1.0f);
         m_registry.emplace<VfxSystemComponent>(e, CreateAnimeSlashExplosionPreset());
@@ -458,6 +458,8 @@ entt::entity World::CreateInstance(ClassType type, const std::string& name, entt
 }
 
 entt::entity World::CreateInstanceByClassName(std::string_view className, entt::entity parent) {
+    if (className == "PointLight") return CreateInstance(ClassType::PointLight, std::string(className), parent);
+    if (className == "SpotLight") return CreateInstance(ClassType::SpotLight, std::string(className), parent);
     if (className == "Part")      return CreateInstance(ClassType::Part, "Part", parent);
     if (className == "MeshPart")  return CreateInstance(ClassType::MeshPart, "MeshPart", parent);
     if (className == "VfxSystem") return CreateInstance(ClassType::VfxSystem, "VfxSystem", parent);
@@ -586,6 +588,7 @@ entt::entity World::CloneEntity(entt::entity source, entt::entity newParent) {
         m_registry.emplace<TransformComponent>(dst, *tr);
         m_registry.emplace<DirtyTransformTag>(dst);
     }
+    if (auto* x = m_registry.try_get<LightComponent>(source)) m_registry.emplace<LightComponent>(dst, *x);
     if (auto* part = m_registry.try_get<PartComponent>(source))        m_registry.emplace<PartComponent>(dst, *part);
     if (auto* mp   = m_registry.try_get<MeshPartComponent>(source))    m_registry.emplace<MeshPartComponent>(dst, *mp);
     if (auto* anim = m_registry.try_get<AnimatorComponent>(source))    m_registry.emplace<AnimatorComponent>(dst, *anim);
@@ -722,6 +725,7 @@ void World::CloneTo(World& dst) const {
             dst.m_registry.emplace<TransformComponent>(dstEnt, *tr);
             dst.m_registry.emplace<DirtyTransformTag>(dstEnt);
         }
+        if (auto* x = m_registry.try_get<LightComponent>(srcEnt)) dst.m_registry.emplace<LightComponent>(dstEnt, *x);
         if (const auto* part = m_registry.try_get<PartComponent>(srcEnt))        dst.m_registry.emplace<PartComponent>(dstEnt, *part);
         if (const auto* mp   = m_registry.try_get<MeshPartComponent>(srcEnt))    dst.m_registry.emplace<MeshPartComponent>(dstEnt, *mp);
         if (const auto* anim = m_registry.try_get<AnimatorComponent>(srcEnt))    dst.m_registry.emplace<AnimatorComponent>(dstEnt, *anim);
