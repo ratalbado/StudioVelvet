@@ -64,23 +64,66 @@ uniform float uHeightFogY,uHeightFogDensity,uSunScatterPower,uCausticsScale,uCau
 uniform vec3 uHeightFogColor,uSunScatterColor,uCausticsColor;
 struct LocalLight {vec4 posRange; vec4 radiance; vec4 cone;};
 layout(std140) uniform LightBlock {LocalLight lights[16];};
-float web(vec2 p,float t){
-    p+=.54*sin(p.yx*1.51+t);
-    float v=sin(p.x+t)+sin(p.y-t*.7)+sin(p.x+p.y+t*.43);
-    return 1.-smoothstep(.015,.18,abs(v));
+uniform sampler2D uWaterNoise;
+uniform int uQuality;
+
+// The same two currents bend the light on the bottom and tilt the surface.
+// RG = wave slopes, B = concentrated flux, A = softer transmitted light.
+vec2 current(vec2 p, float t, vec2 dx, vec2 dy) {
+    vec2 a=textureGrad(uWaterNoise,p*.61+t*vec2(.048,-.032),dx*.61,dy*.61).rg-.5;
+    if(uQuality==0) return a;
+    vec2 b=textureGrad(uWaterNoise,p.yx*1.07+t*vec2(-.035,.041),dx.yx*1.07,dy.yx*1.07).gr-.5;
+    return a+.58*b;
+}
+vec3 causticLight(vec2 uv,vec2 flow,float t,vec2 dx,vec2 dy) {
+    vec2 q=uv+.061*flow+t*vec2(-.011,.008);
+    vec4 ray=textureGrad(uWaterNoise,q,dx,dy);
+    vec3 core=vec3(ray.b);
+    if(uQuality==3){
+        // Small spectral separation along the refracting normal.
+        vec2 split=flow*.0038;
+        core.r=textureGrad(uWaterNoise,q-split,dx,dy).b;
+        core.b=textureGrad(uWaterNoise,q+split,dx,dy).b;
+    }
+    vec3 light=3.05*core+.16*ray.a;
+    if(uQuality>=2){
+        mat2 crossWave=mat2(1.04,.77,-.77,1.04);
+        vec2 q2=crossWave*uv-.05*flow.yx+t*vec2(.017,.012);
+        vec4 crossing=textureGrad(uWaterNoise,q2,crossWave*dx,crossWave*dy);
+        // Shift focus between the moving wave groups instead of sliding a fixed decal.
+        float focus=smoothstep(-.28,.28,flow.x-flow.y);
+        light*=.57+.58*focus;
+        light+=crossing.b*(1.45-1.22*focus+1.18*ray.a)+.06*crossing.a;
+    }
+    return light*clamp(1.+.87*flow.x-.54*flow.y,.5,1.6);
 }
 void main(){
     vec3 N=normalize(vNormal),V=normalize(uCamPos-vWorldPos),L=uSunDir;
     vec3 base=uColor*texture(uAlbedoMap,vUV).rgb;
     bool water=uSurfaceType==2, bubble=uSurfaceType==1;
     float edge=0.;
+    float t=uTime*uCausticsSpeed;
+    // Refract the sunlight into the water (air/water IOR ratio ~0.75).
+    vec3 sunRay=refract(-L,vec3(0.,1.,0.),.75);
+    vec2 uv=(vWorldPos.xz+vWorldPos.y*sunRay.xz/max(.1,-sunRay.y))*(uCausticsScale*.094);
+    // Evaluate gradients before the per-fragment waterline test.
+    vec2 dx=dFdx(uv),dy=dFdy(uv);
+    bool project=uReceiveCaustics && uCausticsEnabled && uCausticsIntensity>0.
+                 && uSunIntensity>0. && L.y>0. && vWorldPos.y<=uCausticsMaxHeight;
+    vec2 flow=vec2(0.);
+    if(water || project) flow=current(uv,t,dx,dy);
     if(water){
-        vec2 p=vWorldPos.xz;
-        vec2 ripple=sin(p*vec2(1.7,2.3)+uTime*1.3)+.53*cos((p.yx+p*.42)*4.2-uTime*1.7);
-        N=normalize(N+vec3(ripple.x,0.,ripple.y)*.066);
+        vec2 fine=vec2(0.);
+        if(uQuality>0) fine=texture(uWaterNoise,uv*3.4+vec2(.081,.037)*t).rg-.5;
+        vec2 ripple=flow+.52*fine;
+        // Capillary waves perturb the refraction less than the reflected sky.
+        flow+=.19*fine;
+        N=normalize(N+vec3(ripple.x,0.,ripple.y)*.54);
         float shore=min(min(vUV.x,vUV.y),min(1.-vUV.x,1.-vUV.y));
-        edge=(1.-smoothstep(0.,.055,shore))*(.55+.45*ripple.x);
-        base=mix(vec3(.01,.82,.85),vec3(.0,.26,.77),pow(1.-max(dot(V,N),0.),1.5))*mix(vec3(1.),uColor,.24);
+        edge=(1.-smoothstep(0.,.036,shore))*clamp(.32+ripple.x,0.,1.);
+        float grazing=1.-clamp(dot(V,N),0.,1.);
+        base=mix(vec3(.006,.48,.52),vec3(.002,.09,.19),grazing)*mix(vec3(1.),uColor,.36);
+        base*=clamp(1.+.85*ripple.y-.44*ripple.x,.68,1.36);
     }
     float ndl=max(dot(N,L),0.),f=1.-clamp(dot(V,N),0.,1.);
     float fres=f*f*f*f*f, vis=mix(1.,SampleShadow(N,L),uShadowStrength);
@@ -107,16 +150,22 @@ void main(){
     }
     float refl=clamp(uReflectivity*(.12+.32*gloss)+fres*uFresnelStrength,0.,.94);
     vec3 env=environment(R);
+    if(water) {
+        refl=clamp(uReflectivity*.18+fres*uFresnelStrength,0.,.97);
+        env+=uSunColor*uSunIntensity*.35*pow(max(dot(R,L),0.),48.);
+    }
     c=mix(c,env+spec*uSunColor*uSunIntensity,refl);
     c+=uRimColor*uRimStrength*f*f*f;
     vec3 film=.5+.5*cos(f*19.+N.y*3.+vec3(0.,2.09,4.19));
     c=mix(c,c*(.2+film)+film*(.25+f),uIridescence);
     if(bubble) c=c*.56+env*(.09+.45*fres)+vec3(2.)*smoothstep(.94,.997,dot(R,normalize(vec3(-.65,.65,.4))));
     c+=uEmissiveColor*uEmissiveIntensity+edge*vec3(.4,.8,.86);
-    if(uReceiveCaustics && uCausticsEnabled && vWorldPos.y<=uCausticsMaxHeight){
-        vec2 p=(vWorldPos.xz+vWorldPos.y*vec2(.38,.24))*uCausticsScale;
-        float t=uTime*uCausticsSpeed;
-        c+=uCausticsColor*uCausticsIntensity*(web(p,t)+.58*web(p.yx*1.31,-t*.76))*(.25+.75*max(N.y,0.));
+    if(project){
+        if(water) uv-=.024*V.xz;
+        vec3 rays=causticLight(uv,flow,t,dx,dy);
+        float facing=max(dot(N,-sunRay),0.);
+        float transmission=water ? 1.60*(1.-refl) : .54;
+        c+=uCausticsColor*uCausticsIntensity*rays*transmission*vis*(.12+.88*facing)*min(uSunIntensity,2.)*smoothstep(0.,.09,L.y);
     }
     float dist=distance(uCamPos,vWorldPos);
     if(uHeightFogEnabled){

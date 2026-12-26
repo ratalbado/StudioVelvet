@@ -59,6 +59,70 @@ void main() {
 }
 )GLSL";
 
+// Build one periodic slope and irradiance texture. Integer wave vectors keep
+// both the height derivatives and the refracted rays seamless across the tile.
+GLuint CreateWaterNoise() {
+    constexpr int n = 512, mask = n - 1;
+    constexpr float tau = 6.28318530718f;
+    const auto at = [](int x, int y) { return (y & mask) * n + (x & mask); };
+    float wave[n];
+    for (int i = 0; i < n; ++i) wave[i] = std::sin(tau * i / n);
+
+    std::vector<glm::vec2> slope(n*n, glm::vec2(0));
+    unsigned seed = 1729;
+    auto random = [&] {
+        seed = 1664525u * seed + 1013904223u;
+        return float(seed >> 8) / 16777216.f;
+    };
+    for (int i = 0; i < 40; ++i) {
+        float angle = i * 2.39996323f;
+        float frequency = 5.f + 6.f * random();
+        int kx = int(std::round(frequency * std::cos(angle)));
+        int ky = int(std::round(frequency * std::sin(angle)));
+        int phase = int(n * random());
+        glm::vec2 amplitude = glm::normalize(glm::vec2(kx, ky)) * .215f;
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x)
+                slope[y*n+x] += amplitude * wave[(kx*x + ky*y + phase) & mask];
+    }
+
+    // Small-angle refraction onto a flat receiver. Accumulate four subpixel
+    // rays per texel with bilinear weights so convergent rays form bright folds.
+    std::vector<float> energy(n*n, 0.f);
+    for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) {
+        auto a = slope[at(x,y)], b = slope[at(x+1,y)];
+        auto c = slope[at(x,y+1)], d = slope[at(x+1,y+1)];
+        for (float v : {.25f,.75f}) for (float u : {.25f,.75f}) {
+            auto grad = glm::mix(glm::mix(a,b,u), glm::mix(c,d,u), v);
+            auto ray = glm::vec2(x+u,y+v) - grad * 10.4f;
+            int px = int(std::floor(ray.x)), py = int(std::floor(ray.y));
+            float fx = ray.x - px, fy = ray.y - py;
+            energy[at(px,py)]     += .25f*(1-fx)*(1-fy);
+            energy[at(px+1,py)]   += .25f*fx*(1-fy);
+            energy[at(px,py+1)]   += .25f*(1-fx)*fy;
+            energy[at(px+1,py+1)] += .25f*fx*fy;
+        }
+    }
+    auto pack = [](float f) { return static_cast<unsigned char>(255.f*std::clamp(f,0.f,1.f)+.5f); };
+    std::vector<unsigned char> pixels(n*n*4);
+    for (int i = 0; i < n*n; ++i) {
+        pixels[4*i]   = pack(.5f + .21f*slope[i].x);
+        pixels[4*i+1] = pack(.5f + .21f*slope[i].y);
+        pixels[4*i+2] = pack((energy[i]-1.f)/8.f);
+        pixels[4*i+3] = pack(energy[i]*.42f);
+    }
+    GLuint tex;
+    glGenTextures(1,&tex);
+    glBindTexture(GL_TEXTURE_2D,tex);
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,n,n,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels.data());
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    return tex;
+}
+
 #include "Atmosphere.inl"
 const std::string kCelSource = std::string(R"GLSL(#version 330 core
 uniform float uShadowBias;
@@ -429,6 +493,7 @@ bool SceneRenderer::Init() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
+    m_waterNoise = CreateWaterNoise();
     InitShadowMap();
 
     glGenVertexArrays(1, &m_cubeVao);
@@ -511,6 +576,7 @@ void SceneRenderer::Shutdown() {
 
     if (m_shadowTex)      { glDeleteTextures(1, &m_shadowTex); m_shadowTex = 0; }
     if (m_shadowFbo)      { glDeleteFramebuffers(1, &m_shadowFbo); m_shadowFbo = 0; }
+    if (m_waterNoise)     { glDeleteTextures(1, &m_waterNoise); m_waterNoise = 0; }
     if (m_whiteTex)       { glDeleteTextures(1, &m_whiteTex); m_whiteTex = 0; }
     if (m_wireCubeVbo)    { glDeleteBuffers(1, &m_wireCubeVbo); m_wireCubeVbo = 0; }
     if (m_wireCubeVao)    { glDeleteVertexArrays(1, &m_wireCubeVao); m_wireCubeVao = 0; }
@@ -685,6 +751,7 @@ void SceneRenderer::ApplyLightingUniforms(
     setInt("uQuality",int(m_graphics.quality));
     setInt("uPanorama",m_panorama!=0);
     setInt("uSkyTexture",2);
+    setInt("uWaterNoise",3);
     setInt("uLightCount",m_lightCount);
     setInt("uFogMode",lighting.fogMode=="Exp"?1:lighting.fogMode=="Exp2"?2:0);
     GLuint block=glGetUniformBlockIndex(program,"LightBlock");
@@ -823,6 +890,8 @@ void SceneRenderer::Render(
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
 
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, m_waterNoise);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, m_shadowTex);
     glActiveTexture(GL_TEXTURE0);

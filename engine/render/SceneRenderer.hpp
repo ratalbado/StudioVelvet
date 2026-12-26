@@ -84,6 +84,7 @@ private:
     GLuint m_sky=0, m_lights=0, m_panorama=0, m_ball=0, m_ballBuffer=0;
     GLsizei m_ballCount=0;
     int m_lightCount=0;
+    GLuint m_waterNoise=0;
     std::string m_skyPath;
     void PrepareEnvironment(World&,const LightingComponent&,const glm::mat4&,const glm::vec3&,float);
     GLuint m_celProgram     = 0;

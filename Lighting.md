@@ -25,6 +25,14 @@ Open **Properties → Surface** on a Part or MeshPart. Standard uses the origina
 
 Use Explorer **+** to insert a PointLight or SpotLight. The renderer uses the first 16 enabled lights in the workspace with positive range and brightness. Spotlights point along local negative Z. Rotate them with Transform. Set ReceiveCaustics on objects that should catch the projection below CausticsMaxHeight.
 
+## Animated water caustics
+
+In **View → Lighting → Caustics**, start with Scale 1.4, Speed 0.65 and Intensity 0.32. Increase Scale for smaller cells. A negative Speed reverses the currents and zero freezes the pattern and the surface ripples. Turning off CausticsEnabled removes the projected light while retaining the reflective surface.
+
+Enable ReceiveCaustics on each surface that should catch light and set CausticsMaxHeight just above the pool. The projection follows the sun and respects directional shadows. The height limit applies across the scene, so turn off ReceiveCaustics on unrelated objects like the baseplate. GlossyWater adds surface ripples and view-dependent refraction. A standard material can receive the pattern without looking like water.
+
+The renderer generates one seamless 512 × 512 texture at startup, about 1.33 MiB with mipmaps. It stores wave slopes and the light density from approximate refraction onto a flat plane. Moving samples deform the pattern without rendering a separate caustics pass. Potato uses one current, Low adds a second current and fine ripples, Medium adds a second light pattern, and High adds subtle color separation. This approximates a shallow pool and does not simulate fluid depth or light transport through arbitrary geometry.
+
 ## Luau
 
 ```lua
