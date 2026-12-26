@@ -84,7 +84,12 @@ private:
     GLuint m_sky=0, m_lights=0, m_panorama=0, m_ball=0, m_ballBuffer=0;
     GLsizei m_ballCount=0;
     int m_lightCount=0;
-    GLuint m_waterNoise=0;
+    GLuint m_waterNoise=0, m_cloudAtlas=0, m_detail=0;
+    GLuint m_opaqueColor=0, m_opaqueDepth=0;
+    int m_copyW=0, m_copyH=0;
+    glm::mat4 m_projection{1.f};
+    glm::mat3 m_viewRotation{1.f};
+    void CaptureOpaque();
     std::string m_skyPath;
     void PrepareEnvironment(World&,const LightingComponent&,const glm::mat4&,const glm::vec3&,float);
     GLuint m_celProgram     = 0;

@@ -156,6 +156,8 @@ void LoadChildren(const JsonValue& owner, World& world, entt::entity parent) {
 
 } // namespace
 
+#include "LightingPresets.inl"
+
 glm::vec3 SceneCamera::GetForward() const {
     const float yaw = glm::radians(yawDeg);
     const float pitch = glm::radians(pitchDeg);
@@ -165,7 +167,7 @@ glm::vec3 SceneCamera::GetForward() const {
 std::optional<ClassType> InstanceClassFromString(const std::string& name) {
     // Local lights use the same transform and hierarchy as other spatial instances.
     for (ClassType t : {ClassType::Folder, ClassType::Part, ClassType::MeshPart, ClassType::VfxSystem,
-                        ClassType::PointLight, ClassType::SpotLight, ClassType::Sound, ClassType::ScreenGui, ClassType::Script}) {
+                        ClassType::PointLight, ClassType::SpotLight, ClassType::AreaLight, ClassType::EmissiveLight, ClassType::Sound, ClassType::ScreenGui, ClassType::Script}) {
         if (name == ClassTypeToString(t)) return t;
     }
     return std::nullopt;
@@ -177,11 +179,7 @@ InstanceProperties SerializeInstanceProperties(const World& world, entt::entity 
     PropertyList out(result);
 
     if (const auto* c = reg.try_get<LightingComponent>(e)) {
-        out.Object("lighting", [&](ObjectWriter& o, std::ostringstream&) {
-#define FIELD(T,m,N,g,l,h,d) o.Field(#m, c->m);
-#include "engine/ecs/Lighting.inc"
-#undef FIELD
-        });
+        result.emplace_back("lighting", EncodeLightingPreset(*c));
     }
     if (const auto* c = reg.try_get<SoundServiceComponent>(e)) {
         out.Object("soundService", [&](ObjectWriter& o, std::ostringstream&) {

@@ -30,7 +30,7 @@ uniform float uThreshold;
 
 vec3 Prefilter(vec3 c) {
     c = clamp(c, vec3(0.0), vec3(24.0));
-    float br = max(c.r, max(c.g, c.b));
+    float br = dot(c,vec3(.2126,.7152,.0722));
     float knee = 0.25;
     float soft = clamp(br - uThreshold + knee, 0.0, 2.0 * knee);
     soft = (soft * soft) / (4.0 * knee + 0.0001);
@@ -334,7 +334,7 @@ void Framebuffer::ResolvePostProcess(
     float radius=std::clamp(l.bloomRadius,.25f,4.f);
     const glm::vec4 clip=vp*glm::vec4(l.sunDirection,0);
     const glm::vec2 sun=glm::vec2(clip)*(.5f/std::max(.0001f,clip.w))+.5f;
-    const bool visible=clip.w>0 && sun.x>=0 && sun.x<=1 && sun.y>=0 && sun.y<=1;
+    const bool visible=l.sunEnabled && l.sunIntensity>0 && clip.w>0 && sun.x>=0 && sun.x<=1 && sun.y>=0 && sun.y<=1;
     bool shafts=visible && quality>=2 && m_rayProg && l.godRaysEnabled && l.godRaysIntensity>0.f;
     if(shafts){
         int w=std::max(1,m_width/4),h=std::max(1,m_height/4);
@@ -430,13 +430,20 @@ void Framebuffer::ResolvePostProcess(
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D,m_depthTex);
     glUniform1i(loc("depthMap"),3);
-    glUniform1f(loc("shafts"),shafts?l.godRaysIntensity:0.f);
+    glUniform1f(loc("shafts"),shafts?l.godRaysIntensity*l.godRaysWeight:0.f);
     glUniform1f(loc("flare"),visible && l.lensFlareEnabled && quality>0?l.lensFlareIntensity:0.f);
     glUniform2f(loc("sun"),sun.x,sun.y);
     glUniform1f(loc("time"),seconds);
-    glUniform1i(loc("op"),l.toneMapping=="Reinhard"?1:l.toneMapping=="ACES Filmic"?2:l.toneMapping=="AgX"?3:l.toneMapping=="Neutral"?4:0);
+    glUniform1i(loc("op"),l.toneMapping=="None"?5:l.toneMapping=="Reinhard"?1:l.toneMapping=="ACES Filmic"?2:l.toneMapping=="AgX"?3:l.toneMapping=="Neutral"?4:0);
+    glUniform1f(loc("glintThreshold"),l.glintThreshold);
+    glUniform1f(loc("glintPower"),l.sparklesEnabled && quality>=2?l.glintIntensity:0.f);
+    glUniform1f(loc("aoStrength"),l.aoEnabled && quality>=2?l.aoStrength:0.f);
+    glUniform1f(loc("aoRadius"),l.aoRadius);
+    glUniform3fv(loc("aoColor"),1,&l.aoColor.x);
+    const auto invVP=glm::inverse(vp);
+    glUniformMatrix4fv(loc("invVP"),1,GL_FALSE,&invVP[0][0]);
     glUniform1f(loc("Sharpen"),quality>0?l.sharpen:0.f);
-    glUniform1f(loc("ChromaticAberration"),quality>0?l.chromaticAberration:0.f);
+    glUniform1f(loc("ChromaticAberration"),quality>0 && l.chromaticEnabled?l.chromaticAberration:0.f);
     glUniform1f(loc("Exposure"),l.exposure);
     glUniform1f(loc("Contrast"),l.contrast);
     glUniform1f(loc("Brightness"),l.brightness);

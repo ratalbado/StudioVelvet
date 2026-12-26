@@ -1327,6 +1327,13 @@ double LuaEngine::ElapsedSeconds() const {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - m_startTime).count();
 }
 
+void LuaEngine::ApplyPreset(const LightingConfig& target,float duration){
+    if(!m_world) return;
+    auto& current=m_world->Registry().get<LightingComponent>(m_world->GetLighting());
+    if(duration>0 && std::isfinite(duration)) m_transition=Transition{current,target,0,duration};
+    else { m_transition.reset(); current=target; }
+}
+
 void LuaEngine::RegisterBindings() {
     lua_pushlightuserdata(m_L, this);
     lua_setfield(m_L, LUA_REGISTRYINDEX, kEngineRegKey);
@@ -1339,6 +1346,26 @@ void LuaEngine::RegisterBindings() {
     SetFieldFn(m_L, -1, "readFile", LuaFsReadFile);
     SetFieldFn(m_L, -1, "writeFile", LuaFsWriteFile);
     lua_setglobal(m_L, "fs");
+    lua_newtable(m_L);
+    SetFieldFn(m_L,-1,"Apply",[](lua_State* L){
+        const char* id=luaL_checkstring(L,1);
+        float seconds=float(luaL_optnumber(L,2,0));
+        for(int i=0;i<int(std::size(kPresetNames));++i){
+            if(!std::strcmp(id,kPresetNames[i])){
+                GetEngine(L)->ApplyPreset(BuiltinLighting(i),seconds);
+                lua_pushboolean(L,1); return 1;
+            }
+        }
+        LightingConfig next;
+        bool valid=DecodeLightingPreset(id,next);
+        if(valid) GetEngine(L)->ApplyPreset(next,seconds);
+        lua_pushboolean(L,valid); return 1;
+    });
+    SetFieldFn(m_L,-1,"Save",[](lua_State* L){
+        auto json=EncodeLightingPreset(GetEngine(L)->GetWorld()->GetLightingSettings());
+        lua_pushlstring(L,json.data(),json.size()); return 1;
+    });
+    lua_setglobal(m_L,"LightingPresets");
 
     luaL_newmetatable(m_L, kMtVector3);
     SetFieldFn(m_L, -1, "__index", Vec3_Index); SetFieldFn(m_L, -1, "__add", Vec3_Add);
@@ -1536,6 +1563,14 @@ end)
 }
 
 void LuaEngine::Step(float dt) {
+    if(m_transition && m_world){
+        auto& state=*m_transition;
+        state.elapsed+=std::max(dt,0.f);
+        float t=std::min(1.f,state.elapsed/state.duration);
+        m_world->Registry().get<LightingComponent>(m_world->GetLighting())=
+            BlendLighting(state.from,state.to,t*t*(3-2*t));
+        if(t>=1)m_transition.reset();
+    }
     if (!m_L || m_connections.empty()) return;
     std::vector<int> ids;
     for (const auto& c : m_connections) if (c.connected && c.kind == SignalKind::Heartbeat) ids.push_back(c.id);
@@ -1679,6 +1714,7 @@ void LuaEngine::ExecuteSnippet(const std::string& source, const std::string& chu
 }
 
 void LuaEngine::Stop() {
+    m_transition.reset();
     if (m_L) {
         m_connections.clear();
         lua_close(m_L);

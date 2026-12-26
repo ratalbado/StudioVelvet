@@ -23,7 +23,7 @@ enum class ClassType : uint8_t {
     VfxSystem,
     Sound,
     ScreenGui,
-    Script, PointLight, SpotLight
+    Script, PointLight, SpotLight, AreaLight, EmissiveLight
 };
 
 inline const char* ClassTypeToString(ClassType type) {
@@ -40,6 +40,8 @@ inline const char* ClassTypeToString(ClassType type) {
         case ClassType::Sound:        return "Sound";
         case ClassType::ScreenGui:    return "ScreenGui";
         case ClassType::PointLight: return "PointLight";
+        case ClassType::AreaLight: return "AreaLight";
+        case ClassType::EmissiveLight: return "EmissiveLight";
         case ClassType::SpotLight: return "SpotLight";
         case ClassType::Script:       return "Script";
     }
@@ -136,6 +138,8 @@ struct LightingComponent {
         sunDirection = {std::sin(angle)*std::cos(az), std::cos(angle), std::sin(angle)*std::sin(az)};
     }
 };
+
+using LightingConfig = LightingComponent;
 
 struct SoundServiceComponent {
     float masterVolume = 1.0f;

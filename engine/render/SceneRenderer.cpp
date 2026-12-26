@@ -11,6 +11,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 #include <stb_image.h>
+#include "engine/render/TextureFilter.hpp"
 
 namespace lego {
 
@@ -123,9 +124,18 @@ GLuint CreateWaterNoise() {
     return tex;
 }
 
+#include "SkyAtlas.inl"
+glm::vec3 KeyColor(const LightingConfig& c){
+    if(!c.kelvinEnabled)return c.sunColor;
+    float k=glm::clamp(c.sunKelvin*.01f,10.f,160.f);
+    float r=k<=66?1.f:1.29294f*std::pow(k-60,-.133205f);
+    float g=k<=66?.39008f*std::log(k)-.63184f:1.12989f*std::pow(k-60,-.075515f);
+    float b=k>=66?1.f:k<=19?0.f:.543207f*std::log(k-10)-1.19625f;
+    return c.sunColor*glm::clamp(glm::vec3(r,g,b),0.f,1.f);
+}
 #include "Atmosphere.inl"
 const std::string kCelSource = std::string(R"GLSL(#version 330 core
-uniform float uShadowBias;
+uniform float uShadowBias,uShadowRadius,uShadowDistance;
 layout (location = 0) out vec4 FragColor;
 layout (location = 1) out uint FragEntityID;
 
@@ -166,7 +176,17 @@ float SampleShadow(vec3 N, vec3 L) {
     }
     float ndotl = max(dot(N, L), 0.0);
     float bias = uShadowBias*(1.+2.*(1.-ndotl));
-    return texture(uShadowMap, vec3(proj.xy, proj.z - bias));
+    float dist=distance(vWorldPos,uCamPos)/uShadowDistance;
+    if(dist>=1.)return 1.;
+    vec3 center=vec3(proj.xy,proj.z-bias);
+    float sum=texture(uShadowMap,center);
+    if(uShadowRadius>0.){
+        vec2 d=vec2(.85,.36)*uShadowRadius/vec2(textureSize(uShadowMap,0));
+        vec2 e=vec2(-d.y,d.x);
+        sum=(sum+texture(uShadowMap,center+vec3(d,0))+texture(uShadowMap,center-vec3(d,0))
+               +texture(uShadowMap,center+vec3(e,0))+texture(uShadowMap,center-vec3(e,0)))*.2;
+    }
+    return mix(sum,1.,smoothstep(.78,1.,dist));
 }
 
 )GLSL") + kEnvironment + kSurface;
@@ -493,6 +513,8 @@ bool SceneRenderer::Init() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 
+    m_cloudAtlas=BuildCloudAtlas();
+    m_detail=BuildDetailNoise();
     m_waterNoise = CreateWaterNoise();
     InitShadowMap();
 
@@ -513,11 +535,11 @@ bool SceneRenderer::Init() {
     // A reusable UV sphere for bubble Parts. MeshParts keep their authored geometry.
     std::vector<float> sphere;
     auto vertex=[&](int x,int y){
-        float u=x/40.f,v=y/24.f,a=u*6.283185f,b=(v-.5f)*3.141593f;
+        float u=x/64.f,v=y/40.f,a=u*6.283185f,b=(v-.5f)*3.141593f;
         glm::vec3 n(std::cos(a)*std::cos(b),std::sin(b),std::sin(a)*std::cos(b));
         sphere.insert(sphere.end(),{n.x*.5f,n.y*.5f,n.z*.5f,n.x,n.y,n.z,u,v});
     };
-    for(int y=0;y<24;++y) for(int x=0;x<40;++x){
+    for(int y=0;y<40;++y) for(int x=0;x<64;++x){
         vertex(x,y); vertex(x,y+1); vertex(x+1,y);
         vertex(x+1,y); vertex(x,y+1); vertex(x+1,y+1);
     }
@@ -576,6 +598,10 @@ void SceneRenderer::Shutdown() {
 
     if (m_shadowTex)      { glDeleteTextures(1, &m_shadowTex); m_shadowTex = 0; }
     if (m_shadowFbo)      { glDeleteFramebuffers(1, &m_shadowFbo); m_shadowFbo = 0; }
+    GLuint optical[]={m_cloudAtlas,m_detail,m_opaqueColor,m_opaqueDepth};
+    glDeleteTextures(4,optical);
+    m_cloudAtlas=m_detail=m_opaqueColor=m_opaqueDepth=0;
+    m_copyW=m_copyH=0;
     if (m_waterNoise)     { glDeleteTextures(1, &m_waterNoise); m_waterNoise = 0; }
     if (m_whiteTex)       { glDeleteTextures(1, &m_whiteTex); m_whiteTex = 0; }
     if (m_wireCubeVbo)    { glDeleteBuffers(1, &m_wireCubeVbo); m_wireCubeVbo = 0; }
@@ -645,12 +671,12 @@ glm::mat4 SceneRenderer::ComputeLightSpaceMatrix(const LightingComponent& lighti
         0.0f,
         std::floor(cameraPos.z / 2.0f) * 2.0f
     );
-    glm::vec3 lightPos = center + sunDir * 55.0f;
+    glm::vec3 lightPos = center + sunDir * (lighting.shadowDistance*1.6f);
     glm::vec3 up = (std::abs(sunDir.y) > 0.98f) ? glm::vec3(0.0f, 0.0f, 1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
 
     glm::mat4 lightView = glm::lookAt(lightPos, center, up);
-    constexpr float kOrthoRadius = 36.0f;
-    glm::mat4 lightProj = glm::ortho(-kOrthoRadius, kOrthoRadius, -kOrthoRadius, kOrthoRadius, 1.0f, 140.0f);
+    const float kOrthoRadius = std::max(5.f,lighting.shadowDistance);
+    glm::mat4 lightProj = glm::ortho(-kOrthoRadius, kOrthoRadius, -kOrthoRadius, kOrthoRadius, .1f, kOrthoRadius*3.5f);
     return lightProj * lightView;
 }
 
@@ -678,7 +704,9 @@ void SceneRenderer::RenderShadowPass(World& world, const glm::mat4& lightSpace) 
     auto partView = world.Registry().view<TransformComponent, PartComponent>();
     for (entt::entity e : partView) {
         if (!world.IsDescendantOf(e, world.GetWorkspace())) continue;
-        if(partView.get<PartComponent>(e).transparency>0.f) continue;
+        if(partView.get<PartComponent>(e).transparency>0.f ||
+           partView.get<PartComponent>(e).surfaceType=="GlossyWater" ||
+           partView.get<PartComponent>(e).surfaceType=="GlassBubble") continue;
 
         const auto& tr = partView.get<TransformComponent>(e);
         glm::mat4 model = tr.worldMatrix * glm::scale(glm::mat4(1.0f), tr.size);
@@ -747,11 +775,55 @@ void SceneRenderer::ApplyLightingUniforms(
     setInt("uShadowMap", 1);
 
     setVec3("uSunDir", sunDir);
-    setVec3("uSunColor", lighting.sunColor);
+    setVec3("uSunColor", KeyColor(lighting));
     setInt("uQuality",int(m_graphics.quality));
     setInt("uPanorama",m_panorama!=0);
     setInt("uSkyTexture",2);
     setInt("uWaterNoise",3);
+    setInt("uCloudAtlas",4);
+    setInt("uDetail",5);
+    setInt("uSceneColor",6);
+    setInt("uSceneDepth",7);
+    setMat4("uProjection",m_projection);
+    setMat4("uViewRotation",glm::mat4(m_viewRotation));
+    setFloat("uEnvAngle",glm::radians(lighting.environmentRotation));
+    setFloat("uShadowRadius",int(m_graphics.quality)>=2?
+        lighting.shadowSoftness*lighting.sunAngularRadius/.53f:0.f);
+    setFloat("uSunCore",lighting.sunCore);
+    setVec3("uHaloColor",lighting.haloColor);
+    setFloat("uHaloIntensity",lighting.haloIntensity);
+    setFloat("uRayleigh",lighting.rayleigh);
+    setFloat("uMie",lighting.mie);
+    setFloat("uCloudScale",lighting.cloudScale);
+    setFloat("uSilverLining",lighting.silverLining);
+    setFloat("uBounceIntensity",lighting.bounceIntensity);
+    setVec3("uWaterBounceColor",lighting.waterBounceColor);
+    setFloat("uWaterBounce",lighting.waterBounce);
+    setFloat("uEnvironmentIntensity",lighting.environmentIntensity);
+    setFloat("uShadowDistance",lighting.shadowDistance);
+    setFloat("uRimPower",lighting.rimPower);
+    setFloat("uFresnelBoost",lighting.fresnelBoost);
+    setFloat("uSpecularMultiplier",lighting.specularMultiplier);
+    setFloat("uGlossBoost",lighting.glossBoost);
+    setFloat("uFogDensity",lighting.fogDensity);
+    setInt("uUnderwater",lighting.underwater);
+    setVec3("uAbsorption",lighting.absorption);
+    setFloat("uWaterDepthScale",lighting.waterDepthScale);
+    setVec3("uWaterColor",lighting.waterColor);
+    setVec3("uUnderwaterColor",lighting.underwaterColor);
+    setFloat("uUnderwaterDensity",lighting.underwaterDensity);
+    setFloat("uRefraction",lighting.refraction);
+    setFloat("uWaveStrength",lighting.waveStrength);
+    setFloat("uMicroRipples",lighting.microRipples);
+    setFloat("uWaterIOR",lighting.waterIOR);
+    setFloat("uFoamWidth",lighting.foamWidth);
+    setFloat("uWaterGlint",lighting.waterGlint);
+    setVec3("uBubbleTint",lighting.bubbleTint);
+    setFloat("uBubbleRim",lighting.bubbleRim);
+    setFloat("uFilmStrength",lighting.filmStrength);
+    setFloat("uBubbleBend",lighting.bubbleBend);
+    setFloat("uBubbleDrift",lighting.bubbleDrift);
+    setFloat("uBubbleGlint",lighting.bubbleGlint);
     setInt("uLightCount",m_lightCount);
     setInt("uFogMode",lighting.fogMode=="Exp"?1:lighting.fogMode=="Exp2"?2:0);
     GLuint block=glGetUniformBlockIndex(program,"LightBlock");
@@ -794,7 +866,7 @@ void SceneRenderer::ApplyLightingUniforms(
     setInt("uCelSteps", std::clamp(lighting.celSteps, 2, 8));
     setFloat("uCelSmoothness", lighting.celSmoothness);
     setVec3("uRimColor", lighting.rimColor);
-    setFloat("uRimStrength", lighting.rimStrength);
+    setFloat("uRimStrength", lighting.rimEnabled?lighting.rimStrength:0.f);
     setInt("uShadowsEnabled", lighting.shadowsEnabled ? 1 : 0);
     setInt("uFogEnabled", lighting.fogEnabled ? 1 : 0);
     setFloat("uFogStart", lighting.fogStart);
@@ -807,8 +879,8 @@ glm::vec3 SceneRenderer::GetSkyColor(const World& world) const {
 }
 
 void SceneRenderer::PrepareEnvironment(World& world,const LightingComponent& l,const glm::mat4& vp,const glm::vec3& camera,float seconds){
-    struct Light { glm::vec4 position, color, cone; };
-    static_assert(sizeof(Light)==48);
+    struct Light { glm::vec4 position,color,cone,axisX,axisY,params; };
+    static_assert(sizeof(Light)==96);
     Light data[16]{};
     m_lightCount=0;
     auto& reg=world.Registry();
@@ -816,11 +888,35 @@ void SceneRenderer::PrepareEnvironment(World& world,const LightingComponent& l,c
         auto& lamp=reg.get<LightComponent>(e);
         if(!lamp.enabled || lamp.range<=0 || lamp.brightness<=0 || !world.IsDescendantOf(e,world.GetWorkspace())) continue;
         const auto& m=reg.get<TransformComponent>(e).worldMatrix;
-        bool spot=reg.get<InstanceComponent>(e).classType==ClassType::SpotLight;
-        data[m_lightCount++]={glm::vec4(glm::vec3(m[3]),lamp.range),glm::vec4(lamp.color*lamp.brightness,0),
-            glm::vec4(-glm::normalize(glm::vec3(m[2])),spot?std::cos(glm::radians(lamp.spotAngle*.5f)):-1.f)};
+        auto kind=reg.get<InstanceComponent>(e).classType;
+        bool spot=kind==ClassType::SpotLight;
+        float type=spot?1.f:kind==ClassType::AreaLight?2.f:kind==ClassType::EmissiveLight?3.f:0.f;
+        float angle=glm::radians(.5f*lamp.spotAngle);
+        float inner=glm::radians(.5f*std::min(lamp.innerAngle,lamp.spotAngle));
+        data[m_lightCount++]={glm::vec4(glm::vec3(m[3]),lamp.range),glm::vec4(lamp.color*lamp.brightness,type),
+            glm::vec4(-glm::normalize(glm::vec3(m[2])),std::cos(angle)),
+            glm::vec4(glm::normalize(glm::vec3(m[0])),lamp.width*.5f),
+            glm::vec4(glm::normalize(glm::vec3(m[1])),lamp.height*.5f),
+            {std::cos(inner),lamp.falloff,lamp.castShadows?1.f:0.f,0}};
         if(m_lightCount==16) break;
     }
+    // Only gather analytic box occluders if a local light requested shadows.
+    int blockers=0;
+    if(m_graphics.shadowsEnabled && std::any_of(data,data+m_lightCount,[](const Light& v){return v.params.z>0;})){
+        glUseProgram(m_celProgram);
+        glm::mat4 boxes[12];
+        for(auto e:reg.view<PartComponent,TransformComponent>()){
+            auto& part=reg.get<PartComponent>(e);
+            auto& tr=reg.get<TransformComponent>(e);
+            if(part.transparency>0 || part.surfaceType=="GlassBubble" || part.surfaceType=="GlossyWater" ||
+               !world.IsDescendantOf(e,world.GetWorkspace()) || glm::any(glm::lessThanEqual(tr.size,glm::vec3(.0001f)))) continue;
+            boxes[blockers++]=glm::inverse(glm::scale(tr.worldMatrix,tr.size));
+            if(blockers==12)break;
+        }
+        if(blockers)glUniformMatrix4fv(glGetUniformLocation(m_celProgram,"uBoxes"),blockers,GL_FALSE,glm::value_ptr(boxes[0]));
+    }
+    glUseProgram(m_celProgram);
+    glUniform1i(glGetUniformLocation(m_celProgram,"uBoxCount"),blockers);
     glBindBuffer(GL_UNIFORM_BUFFER,m_lights);
     glBufferData(GL_UNIFORM_BUFFER,sizeof(data),data,GL_STREAM_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER,2,m_lights);
@@ -838,8 +934,9 @@ void SceneRenderer::PrepareEnvironment(World& world,const LightingComponent& l,c
             if(pixels){
                 glGenTextures(1,&m_panorama);
                 glBindTexture(GL_TEXTURE_2D,m_panorama);
-                glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
-                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+                glTexImage2D(GL_TEXTURE_2D,0,GL_SRGB8_ALPHA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+                glGenerateMipmap(GL_TEXTURE_2D);
+                FilterSurfaceTexture(4);
                 glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
                 stbi_image_free(pixels);
             }
@@ -859,6 +956,35 @@ void SceneRenderer::PrepareEnvironment(World& world,const LightingComponent& l,c
     glDepthMask(GL_TRUE);
 }
 
+// Capture only at optical pass boundaries. Scene depth stays attached for
+// picking and particles. These independent textures avoid framebuffer feedback.
+void SceneRenderer::CaptureOpaque(){
+    GLint viewport[4],readFbo,drawFbo;
+    glGetIntegerv(GL_VIEWPORT,viewport);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING,&readFbo);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING,&drawFbo);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,drawFbo);
+    int w=viewport[2],h=viewport[3];
+    auto capture=[&](int slot,GLuint& tex,bool depth){
+        glActiveTexture(GL_TEXTURE0+slot);
+        if(!tex)glGenTextures(1,&tex);
+        glBindTexture(GL_TEXTURE_2D,tex);
+        if(w!=m_copyW || h!=m_copyH){
+            glTexImage2D(GL_TEXTURE_2D,0,depth?GL_DEPTH_COMPONENT24:GL_RGBA16F,w,h,0,
+                depth?GL_DEPTH_COMPONENT:GL_RGBA,depth?GL_UNSIGNED_INT:GL_HALF_FLOAT,nullptr);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,depth?GL_NEAREST:GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,depth?GL_NEAREST:GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        }
+        glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,viewport[0],viewport[1],w,h);
+    };
+    capture(6,m_opaqueColor,false); capture(7,m_opaqueDepth,true);
+    m_copyW=w;m_copyH=h;
+    glActiveTexture(GL_TEXTURE0);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,readFbo);
+}
+
 void SceneRenderer::Render(
     World& world,
     const glm::mat4& view,
@@ -871,7 +997,12 @@ void SceneRenderer::Render(
     world.UpdateTransforms();
 
     LightingComponent lighting = world.GetLightingSettings();
-    lighting.shadowsEnabled = lighting.shadowsEnabled && m_graphics.shadowsEnabled;
+    m_projection=projection;
+    m_viewRotation=glm::mat3(view);
+    lighting.shadowsEnabled = lighting.sunEnabled && lighting.shadowsEnabled && m_graphics.shadowsEnabled;
+    if(!lighting.sunEnabled)lighting.sunIntensity=0;
+    if(lighting.fogMode=="None")lighting.fogEnabled=false;
+    if(lighting.fogMode=="Height"){lighting.heightFogEnabled=lighting.fogEnabled;lighting.fogEnabled=false;}
     lighting.outlineEnabled = lighting.outlineEnabled && m_graphics.outlinesEnabled;
     const glm::mat4 viewProj = projection * view;
     const glm::mat4 lightSpace = ComputeLightSpaceMatrix(lighting, cameraPos);
@@ -890,6 +1021,14 @@ void SceneRenderer::Render(
     glEnable(GL_CULL_FACE);
     glCullFace(GL_BACK);
 
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_2D,m_cloudAtlas);
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_2D,m_detail);
+    glActiveTexture(GL_TEXTURE6);
+    glBindTexture(GL_TEXTURE_2D,m_opaqueColor);
+    glActiveTexture(GL_TEXTURE7);
+    glBindTexture(GL_TEXTURE_2D,m_opaqueDepth);
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D, m_waterNoise);
     glActiveTexture(GL_TEXTURE1);
@@ -917,7 +1056,7 @@ void SceneRenderer::Render(
     // Draw opaque geometry first and sort translucent objects back to front.
     // Cache material locations once per pass, independent of the number of Parts.
     struct SurfaceBindings {
-        GLint uReceiveCaustics;
+        GLint uMaterialParams,uReceiveCaustics;
         GLint uSurfaceType;
         GLint uEmissiveColor;
         GLint uGlossiness;
@@ -928,6 +1067,7 @@ void SceneRenderer::Render(
         GLint uEmissiveIntensity;
         GLint uTransparency;
     } surface{
+        glGetUniformLocation(m_celProgram,"uMaterialParams"),
         glGetUniformLocation(m_celProgram,"uReceiveCaustics"),
         glGetUniformLocation(m_celProgram,"uSurfaceType"),
         glGetUniformLocation(m_celProgram,"uEmissiveColor"),
@@ -944,10 +1084,20 @@ void SceneRenderer::Render(
 
     std::vector<entt::entity> order;
     for(auto e:partView) if(world.IsDescendantOf(e,world.GetWorkspace()) && partView.get<PartComponent>(e).transparency<1.f) order.push_back(e);
-    auto split=std::partition(order.begin(),order.end(),[&](auto e){return partView.get<PartComponent>(e).transparency<=0.f;});
+    auto water=std::partition(order.begin(),order.end(),[&](auto e){
+        const auto& p=partView.get<PartComponent>(e);
+        return p.transparency<=0.f && p.surfaceType!="GlossyWater" && p.surfaceType!="GlassBubble";
+    });
+    auto split=std::partition(water,order.end(),[&](auto e){
+        return partView.get<PartComponent>(e).surfaceType=="GlossyWater";
+    });
+    bool bubbles=std::any_of(split,order.end(),[&](auto e){
+        return partView.get<PartComponent>(e).surfaceType=="GlassBubble";
+    });
     auto depth=[&](auto e){return (view*partView.get<TransformComponent>(e).worldMatrix[3]).z;};
     std::sort(split,order.end(),[&](auto a,auto b){return depth(a)<depth(b);});
     for(auto it=order.begin();it!=order.end();++it){
+        if((it==water && water!=split) || (it==split && bubbles)) CaptureOpaque();
         if(it==split){
             glEnablei(GL_BLEND,0);
             glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
@@ -966,10 +1116,19 @@ void SceneRenderer::Render(
 
         glm::mat4 model = tr.worldMatrix * glm::scale(glm::mat4(1.0f), tr.size);
         bool bubble=part.surfaceType=="GlassBubble";
-        if(bubble && part.bubbleMotion) model[3].y+=.19f*std::sin(elapsedTime*1.35f+model[3].x);
+        if(bubble && part.bubbleMotion){
+            float phase=elapsedTime*1.26f+model[3].x+model[3].z*.73f;
+            float drift=lighting.bubbleDrift;
+            model[3].y+=drift*std::sin(phase);
+            model[3].x+=drift*.48f*std::sin(phase*.64f);
+            float wobble=1+drift*.095f*std::sin(phase*1.43f);
+            model=glm::scale(model,glm::vec3(wobble,1.f/(wobble*wobble),wobble));
+        }
         if(program==m_celProgram){
             glUniform1i(surface.uReceiveCaustics,part.receiveCaustics);
-            glUniform1i(surface.uSurfaceType,bubble?1:part.surfaceType=="GlossyWater"?2:0);
+            glUniform4f(surface.uMaterialParams,part.uvScale,part.macroVariation,part.normalStrength,part.worldUV?1.f:0.f);
+            glUniform1i(surface.uSurfaceType,bubble?1:part.surfaceType=="GlossyWater"?2:
+                part.surfaceType=="Grass"?3:part.surfaceType=="Foliage"?4:part.surfaceType=="Sand"?5:0);
             glUniform3fv(surface.uEmissiveColor,1,glm::value_ptr(part.emissiveColor));
             glUniform1f(surface.uGlossiness,part.glossiness);
             glUniform1f(surface.uSpecularStrength,part.specularStrength);
@@ -1042,7 +1201,9 @@ void SceneRenderer::Render(
 
         for (entt::entity e : partView) {
             if (!world.IsDescendantOf(e, world.GetWorkspace())) continue;
-            if(partView.get<PartComponent>(e).transparency>0.f) continue;
+            if(partView.get<PartComponent>(e).transparency>0.f ||
+           partView.get<PartComponent>(e).surfaceType=="GlossyWater" ||
+           partView.get<PartComponent>(e).surfaceType=="GlassBubble") continue;
 
             const auto& tr = partView.get<TransformComponent>(e);
             glm::mat4 model = tr.worldMatrix * glm::scale(glm::mat4(1.0f), tr.size);

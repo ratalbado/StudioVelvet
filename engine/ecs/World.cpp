@@ -327,9 +327,12 @@ void World::PopulateDefaultScene() {
         auto& tr = m_registry.get<TransformComponent>(baseplate);
         tr.position = glm::vec3(0.0f, -0.5f, 0.0f);
         tr.size = glm::vec3(56.0f, 1.0f, 56.0f);
-        m_registry.get<PartComponent>(baseplate).color = Rgb(0x21c64b);
+        m_registry.get<PartComponent>(baseplate).color = Rgb(0x78bd38);
         m_registry.get<PartComponent>(baseplate).locked = true;
         m_registry.get<PartComponent>(baseplate).receiveCaustics = false;
+    m_registry.get<PartComponent>(baseplate).surfaceType = "Grass";
+    m_registry.get<PartComponent>(baseplate).macroVariation = .85f;
+    m_registry.get<PartComponent>(baseplate).glossiness = .18f;
         m_registry.get<PartComponent>(baseplate).reflectivity = .035f;
         m_registry.get<PartComponent>(baseplate).fresnelStrength = .05f;
         m_registry.get<PartComponent>(baseplate).specularStrength = .07f;
@@ -426,7 +429,7 @@ entt::entity World::CreateInstance(ClassType type, const std::string& name, entt
         m_registry.emplace<MeshPartComponent>(e);
         m_registry.emplace<AnimatorComponent>(e);
         m_registry.emplace<PhysicsBodyComponent>(e);
-    } else if (type == ClassType::PointLight || type == ClassType::SpotLight) {
+    } else if (type == ClassType::PointLight || type == ClassType::SpotLight || type == ClassType::AreaLight || type == ClassType::EmissiveLight) {
         tr.size = glm::vec3(1.f);
         m_registry.emplace<LightComponent>(e);
     } else if (type == ClassType::VfxSystem) {
@@ -459,6 +462,8 @@ entt::entity World::CreateInstance(ClassType type, const std::string& name, entt
 
 entt::entity World::CreateInstanceByClassName(std::string_view className, entt::entity parent) {
     if (className == "PointLight") return CreateInstance(ClassType::PointLight, std::string(className), parent);
+    if (className == "AreaLight") return CreateInstance(ClassType::AreaLight, std::string(className), parent);
+    if (className == "EmissiveLight") return CreateInstance(ClassType::EmissiveLight, std::string(className), parent);
     if (className == "SpotLight") return CreateInstance(ClassType::SpotLight, std::string(className), parent);
     if (className == "Part")      return CreateInstance(ClassType::Part, "Part", parent);
     if (className == "MeshPart")  return CreateInstance(ClassType::MeshPart, "MeshPart", parent);

@@ -393,3 +393,12 @@ add_dependencies(LegoStudio LegoPlayer) # Export Game needs an up-to-date LegoPl
 if(MSVC)
     target_compile_options(LegoStudio PRIVATE /W3 /utf-8)
 endif()
+
+option(LEGO_LIGHTING_TESTS "Build OpenGL lighting integration tests" OFF)
+if(LEGO_LIGHTING_TESTS)
+    enable_testing()
+    add_executable(LightingSmoke tests/LightingSmoke.cpp)
+    target_link_libraries(LightingSmoke PRIVATE LegoEngineCore)
+    target_compile_definitions(LightingSmoke PRIVATE LEGO_EDITOR=0)
+    add_test(NAME LightingSmoke COMMAND LightingSmoke)
+endif()

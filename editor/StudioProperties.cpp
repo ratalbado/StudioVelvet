@@ -290,7 +290,7 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
     }
     if(reg.all_of<LightingComponent>(entity)){
         if(ImGui::Button("Open Lighting Studio",ImVec2(-1,0))) m_showLighting=true;
-        for(int section=1;section<=5;++section){
+        for(int section=1;section<int(std::size(groups));++section){
             if(!BeginPropertyGroup(groups[section],{
 #define FIELD(T,m,N,g,lo,hi,d) #N,
 #include "engine/ecs/Lighting.inc"

@@ -12,6 +12,11 @@
 namespace lego {
 
 struct JsonValue;
+bool DecodeLightingPreset(const std::string& json, LightingConfig& result);
+std::string EncodeLightingPreset(const LightingConfig& config);
+LightingConfig BlendLighting(const LightingConfig& from, const LightingConfig& to, float amount);
+LightingConfig BuiltinLighting(int index);
+inline constexpr const char* kPresetNames[]{"FrutigerAero","Aqua","Anime","Cyber","Sunset","Noir","Studio","Natural"};
 
 // Where the game looks from. Stored in the scene file so an exported game opens on
 // the same view the Studio camera had when the scene was saved.

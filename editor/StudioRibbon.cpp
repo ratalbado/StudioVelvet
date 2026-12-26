@@ -20,6 +20,8 @@ constexpr InsertableClass kClasses[] = {
     {ClassType::Part, "Part", "A block"},
     {ClassType::MeshPart, "MeshPart", "A 3D model (.glb), with animations"},
     {ClassType::PointLight, "PointLight", "Light in all directions"},
+    {ClassType::AreaLight, "AreaLight", "Rectangular emitter along local -Z"},
+    {ClassType::EmissiveLight, "EmissiveLight", "Soft spherical emitter"},
     {ClassType::SpotLight, "SpotLight", "A cone along local -Z"},
     {ClassType::Script, "Script", "Luau code"},
     {ClassType::Folder, "Folder", "Keeps things together"},

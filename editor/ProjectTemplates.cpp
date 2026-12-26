@@ -164,9 +164,12 @@ void PopulatePhysicsScene(World& w, SceneCamera& camera) {
 
 void PopulateBaseplateScene(World& w) {
     w.ResetEmpty();
-    const entt::entity baseplate = AddPart(w, "Baseplate", w.GetWorkspace(), {0, -0.5f, 0}, {80, 1, 80}, Rgb(0x21c64b), true);
+    const entt::entity baseplate = AddPart(w, "Baseplate", w.GetWorkspace(), {0, -0.5f, 0}, {80, 1, 80}, Rgb(0x78bd38), true);
     w.Registry().get<PartComponent>(baseplate).locked = true;
     w.Registry().get<PartComponent>(baseplate).receiveCaustics = false;
+    w.Registry().get<PartComponent>(baseplate).surfaceType = "Grass";
+    w.Registry().get<PartComponent>(baseplate).macroVariation = .85f;
+    w.Registry().get<PartComponent>(baseplate).glossiness = .18f;
     w.Registry().get<PartComponent>(baseplate).reflectivity = .035f;
     w.Registry().get<PartComponent>(baseplate).fresnelStrength = .05f;
     w.Registry().get<PartComponent>(baseplate).specularStrength = .07f;
@@ -195,7 +198,7 @@ bool CreateProject(Project& project, const fs::path& folder, const std::string& 
     switch (info.id) {
         case ProjectTemplate::EmptyBaseplate:
             PopulateBaseplateScene(world);
-            camera.pitchDeg=-13.f;
+            camera.pitchDeg=-10.f;
             break;
         case ProjectTemplate::AnimeAction:
             WriteStarterAudioFiles(root);

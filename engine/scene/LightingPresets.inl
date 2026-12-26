@@ -1,0 +1,141 @@
+// Shared by the editor, player and Luau. All preset data uses the scene schema.
+LightingConfig BuiltinLighting(int i){
+    LightingComponent v;
+    if(!i) return v;
+    v.kelvinEnabled=false;
+    v.causticsEnabled=false;
+    if(i==6 || i==7){
+        v.cloudsEnabled=i==7; v.lensFlareEnabled=false; v.godRaysEnabled=false;
+        v.saturation=1; v.vibrance=1; v.bloomIntensity=.09f; v.sparklesEnabled=false;
+        v.toneMapping="ACES Filmic"; v.rimStrength=.04f; v.clockTime=14.5f; v.UpdateSun();
+        if(i==6){
+            v.skyZenithColor=Rgb(0x717680); v.skyMidColor=Rgb(0xc8cdd2); v.skyHorizonColor=Rgb(0xe1e5ee);
+            v.groundColor=v.groundBounceColor=Rgb(0x797980); v.skyAmbientColor=Rgb(0xc4c9d1);
+            v.fogEnabled=false; v.shadowColor=Rgb(0x32363c); v.shadowSoftness=3.f;
+        }
+        return v;
+    }
+    v.vibrance=1; v.saturation=1; v.lensFlareEnabled=false;
+    v.godRaysEnabled=false;
+    if(i==1){
+        v.skyZenithColor=Rgb(0x004080); v.skyMidColor=Rgb(0x00a9be); v.skyHorizonColor=Rgb(0x00848e);
+        v.cloudsEnabled=false; v.fogStart=0; v.fogEnd=37; v.fogMode="Exp2"; v.fogColor=Rgb(0x006e87);
+        v.sunScatterColor=Rgb(0x57faff); v.godRaysEnabled=true; v.godRaysIntensity=1.65f;
+        v.godRaysColor=Rgb(0x24eaff); v.causticsEnabled=true; v.causticsMaxHeight=100; v.underwater=true;
+        v.causticsIntensity=1.15f; v.underwaterWaveIntensity=.004f; v.colorFilter=Rgb(0x71efff);
+        v.vignetteIntensity=.32f; v.sunDirection=glm::normalize(glm::vec3(-.35f,.12f,-1.f));
+    } else if(i==2){
+        v.shadingBlend=1; v.celSteps=3; v.celSmoothness=.012f; v.sunColor=Rgb(0xffdbac);
+        v.shadowColor=Rgb(0x6871bf); v.outlineEnabled=true; v.outlineThickness=.028f;
+        v.skyMidColor=Rgb(0x72beff); v.bloomIntensity=.16f; v.saturation=1.13f;
+    } else if(i==4){
+        v.clockTime=17.55f; v.sunAzimuth=230; v.UpdateSun();
+        v.skyZenithColor=Rgb(0x43328a); v.skyMidColor=Rgb(0xff816b); v.skyHorizonColor=Rgb(0xffda82);
+        v.sunColor=Rgb(0xffab53); v.cloudShadowColor=Rgb(0xc96161); v.cloudColor=Rgb(0xffd599);
+        v.fogColor=Rgb(0xf98465); v.sunScatterColor=Rgb(0xffd657); v.godRaysEnabled=true;
+        v.godRaysIntensity=.75f; v.godRaysColor=Rgb(0xffba66); v.shadowColor=Rgb(0x673358);
+        v.skyAmbientColor=Rgb(0xffa480); v.groundBounceColor=Rgb(0xae4857); v.temperature=.35f;
+        v.bloomTint=Rgb(0xffb265); v.lensFlareEnabled=true;
+    } else {
+        bool noir=i==5;
+        v.cloudsEnabled=false; v.sunIntensity=noir?.09f:.26f; v.sunColor=Rgb(0x667bff);
+        v.skyZenithColor=Rgb(0x030417); v.skyMidColor=Rgb(0x101331); v.skyHorizonColor=Rgb(0x26354c);
+        v.groundColor=v.shadowColor=v.ambientColor=Rgb(0x07091b);
+        v.skyAmbientColor=Rgb(0x253059); v.groundBounceColor=Rgb(0x141426);
+        v.fogStart=1; v.fogEnd=noir?31.f:90.f; v.fogMode="Exp"; v.fogColor=Rgb(noir?0x020203:0x101433);
+        v.sunScatterColor=Rgb(0x234292); v.rimColor=Rgb(0x02ecff); v.rimStrength=noir?.06f:1.6f;
+        v.bloomThreshold=.68f; v.bloomIntensity=noir?.28f:1.4f; v.bloomTint=Rgb(0x44fcff);
+        v.saturation=noir?.15f:1.16f; v.vignetteColor=glm::vec3(0); v.vignetteIntensity=noir?.89f:.4f;
+        v.contrast=1.21f; v.toneMapping="ACES Filmic";
+        if(noir) v.skyZenithColor=v.skyMidColor=v.skyHorizonColor=v.groundColor=Rgb(0x06080a);
+    }
+    return v;
+}
+
+std::string EncodeLightingPreset(const LightingConfig& c){
+    std::ostringstream stream;
+    ObjectWriter o(stream);
+#define FIELD(T,m,N,g,l,h,d) o.Field(#m,c.m);
+#include "engine/ecs/Lighting.inc"
+#undef FIELD
+    o.End();
+    return stream.str();
+}
+
+namespace {
+template<class T> bool ReadSetting(const JsonValue& o,const char* name,T& value,double lo,double hi){
+    const auto* j=o.Get(name);
+    if(!j) return true;
+    using K=JsonValue::Kind;
+    if constexpr(std::is_same_v<T,glm::vec3>){
+        if(j->kind!=K::Array || j->arr.size()!=3) return false;
+        for(auto& n:j->arr) if(n.kind!=K::Number || !std::isfinite(float(n.num))) return false;
+        value=j->AsVec3(value);
+        if(std::string_view(name)!="sunDirection") value=glm::clamp(value,0.f,1.f);
+        else if(!std::isfinite(glm::dot(value,value))) return false;
+    } else if constexpr(std::is_same_v<T,bool>){
+        if(j->kind!=K::Bool) return false;
+        value=j->boolean;
+    } else if constexpr(std::is_same_v<T,std::string>){
+        if(j->kind!=K::String) return false;
+        value=j->str;
+    } else {
+        if(j->kind!=K::Number || !std::isfinite(j->num)) return false;
+        value=T(std::clamp(j->num,lo,hi));
+    }
+    return true;
+}
+template<class T> T BlendSetting(const T& a,const T& b,float t){
+    if constexpr(std::is_same_v<T,int>) return int(std::round(a+(b-a)*t));
+    else if constexpr(std::is_same_v<T,bool> || std::is_same_v<T,std::string>) return t<.5f?a:b;
+    else return glm::mix(a,b,t);
+}
+}
+bool DecodeLightingPreset(const std::string& json,LightingConfig& result){
+    JsonValue o;
+    if(!JsonParser(json).Parse(o) || o.kind!=JsonValue::Kind::Object) return false;
+    LightingConfig c;
+    bool any=false;
+#define FIELD(T,m,N,g,l,h,d) if(o.Get(#m)){any=true; if(!ReadSetting(o,#m,c.m,l,h))return false;}
+#include "engine/ecs/Lighting.inc"
+#undef FIELD
+    if(!any) return false;
+    if(c.fogMode!="None" && c.fogMode!="Linear" && c.fogMode!="Exp" &&
+       c.fogMode!="Exp2" && c.fogMode!="Height") return false;
+    if(c.toneMapping!="Vibrant" && c.toneMapping!="Neutral" && c.toneMapping!="ACES Filmic" &&
+       c.toneMapping!="AgX" && c.toneMapping!="Reinhard" && c.toneMapping!="None") return false;
+    if(!o.Get("sunDirection") || glm::length(c.sunDirection)<.0001f)c.UpdateSun();
+    result=c;
+    return true;
+}
+
+LightingConfig BlendLighting(const LightingConfig& a,const LightingConfig& b,float t){
+    if(t<=0)return a;
+    if(t>=1)return b;
+    LightingConfig c;
+#define FIELD(T,m,N,g,l,h,d) c.m=BlendSetting(a.m,b.m,t);
+#include "engine/ecs/Lighting.inc"
+#undef FIELD
+    c.environmentRotation=a.environmentRotation+std::remainder(b.environmentRotation-a.environmentRotation,360.f)*t;
+    auto unit=[](glm::vec3 d){return glm::length(d)>.0001f?glm::normalize(d):glm::vec3(0,1,0);};
+    auto x=unit(a.sunDirection),y=unit(b.sunDirection);
+    float cosine=std::clamp(glm::dot(x,y),-1.f,1.f);
+    if(cosine>.9999f) c.sunDirection=unit(glm::mix(x,y,t));
+    else{
+        glm::vec3 tangent=y-x*cosine;
+        if(glm::length(tangent)<.0001f) tangent=glm::cross(x,std::abs(x.y)<.9f?glm::vec3(0,1,0):glm::vec3(1,0,0));
+        float arc=std::acos(cosine)*t;
+        c.sunDirection=x*std::cos(arc)+unit(tangent)*std::sin(arc);
+    }
+    // Fade energy through switches so a disabled source does not pop on at mid-blend.
+#define FADE(sw,v) c.sw=a.sw||b.sw; c.v=glm::mix(a.sw?a.v:0.f,b.sw?b.v:0.f,t)
+    FADE(sunEnabled,sunIntensity); FADE(cloudsEnabled,cloudDensity);
+    FADE(bloomEnabled,bloomIntensity); FADE(godRaysEnabled,godRaysIntensity);
+    FADE(lensFlareEnabled,lensFlareIntensity); FADE(causticsEnabled,causticsIntensity);
+    FADE(rimEnabled,rimStrength); FADE(underwater,underwaterDensity);
+    FADE(fogEnabled,fogDensity); FADE(heightFogEnabled,heightFogDensity);
+    FADE(chromaticEnabled,chromaticAberration); FADE(shadowsEnabled,shadowStrength);
+    FADE(aoEnabled,aoStrength); FADE(sparklesEnabled,glintIntensity);
+#undef FADE
+    return c;
+}

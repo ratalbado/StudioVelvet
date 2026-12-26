@@ -34,6 +34,11 @@ enum class SignalKind : uint8_t {
 class LuaEngine {
 public:
     LuaEngine() = default;
+    void ApplyPreset(const LightingConfig& config,float duration);
+private:
+    struct Transition { LightingConfig from,to; float elapsed=0, duration=0; };
+    std::optional<Transition> m_transition;
+public:
     ~LuaEngine();
 
     LuaEngine(const LuaEngine&) = delete;
