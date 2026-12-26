@@ -9,6 +9,8 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "engine/core/Log.hpp"
+#include "engine/core/Paths.hpp"
+#include <stb_image.h>
 
 namespace lego {
 
@@ -57,7 +59,9 @@ void main() {
 }
 )GLSL";
 
-const char* kCelFragSrc = R"GLSL(#version 330 core
+#include "Atmosphere.inl"
+const std::string kCelSource = std::string(R"GLSL(#version 330 core
+uniform float uShadowBias;
 layout (location = 0) out vec4 FragColor;
 layout (location = 1) out uint FragEntityID;
 
@@ -97,55 +101,12 @@ float SampleShadow(vec3 N, vec3 L) {
         return 1.0;
     }
     float ndotl = max(dot(N, L), 0.0);
-    float bias = max(0.0022 * (1.0 - ndotl), 0.0007);
+    float bias = uShadowBias*(1.+2.*(1.-ndotl));
     return texture(uShadowMap, vec3(proj.xy, proj.z - bias));
 }
 
-void main() {
-    vec3 N = normalize(vNormal);
-    vec3 V = normalize(uCamPos - vWorldPos);
-    vec3 L = normalize(uSunDir);
-
-    vec3 baseCol = uColor * texture(uAlbedoMap, vUV).rgb;
-
-    float shadow = SampleShadow(N, L);
-    float halfLambert = clamp(dot(N, L) * 0.5 + 0.5, 0.0, 1.0);
-    float lit = min(halfLambert, mix(0.14, 1.0, shadow));
-
-    float levels = float(clamp(uCelSteps, 2, 4)) - 1.0;
-    float x = clamp(lit, 0.0, 0.9999) * levels;
-    float baseBand = floor(x);
-    float frac = fract(x);
-    float w = clamp(uCelSmoothness, 0.001, 0.45);
-    float celFactor = clamp((baseBand + smoothstep(0.5 - w, 0.5 + w, frac)) / levels, 0.0, 1.0);
-
-    vec3 lightTint = mix(uShadowColor, uSunColor, celFactor);
-    vec3 col = baseCol * (lightTint + uAmbientColor * 0.30);
-
-    float fresnel = 1.0 - max(dot(N, V), 0.0);
-    float rimEdge = smoothstep(0.60, 0.60 + max(w * 2.0, 0.06), fresnel);
-    float sunFacing = smoothstep(-0.25, 0.40, dot(N, L));
-    col += uRimColor * (rimEdge * uRimStrength * sunFacing * mix(0.25, 1.0, shadow));
-
-    if (uFogEnabled != 0) {
-        float dist = length(uCamPos - vWorldPos);
-        float fogRange = max(uFogEnd - uFogStart, 0.001);
-        float fogFactor = clamp((dist - uFogStart) / fogRange, 0.0, 1.0);
-        col = mix(col, uFogColor, fogFactor);
-    }
-
-    if (uSelected != 0) {
-        vec2 edgeDist = min(vUV, 1.0 - vUV);
-        float minEdge = min(edgeDist.x, edgeDist.y);
-        float selBorder = 1.0 - smoothstep(0.02, 0.05, minEdge);
-        col = mix(col, vec3(0.15, 0.80, 1.0), selBorder * 0.85);
-    }
-
-    FragColor = vec4(col, 1.0);
-    FragEntityID = uEntityID;
-}
-)GLSL";
-
+)GLSL") + kEnvironment + kSurface;
+const char* kCelFragSrc = kCelSource.c_str();
 // Inverted-hull anime outline pass with full GPU skinning support
 const char* kOutlineVertSrc = R"GLSL(#version 330 core
 layout (location = 0) in vec3 aPos;
@@ -295,7 +256,7 @@ void main() {
     float dist = length(vWorldPos.xz - uCamPos.xz);
     float fade = 1.0 - smoothstep(35.0, 145.0, dist);
 
-    vec3 baseCol = mix(uSkyColor, vec3(0.22, 0.25, 0.30), fade);
+    vec3 baseCol = mix(uSkyColor, vec3(0.22, 0.25, 0.30), fade*exp(-dist*.044));
     vec3 col = mix(baseCol, vec3(0.45, 0.50, 0.58), clamp(minor + major, 0.0, 1.0) * fade);
 
     if (abs(vWorldPos.z) < 0.05) col = mix(col, vec3(0.85, 0.25, 0.25), 0.75 * fade);
@@ -449,6 +410,9 @@ void SceneRenderer::InitShadowMap() {
 }
 
 bool SceneRenderer::Init() {
+    m_sky=CompileShader(kSkyVert,kSkyFrag.c_str(),"Atmosphere");
+    if(!m_sky) return false;
+    glGenBuffers(1,&m_lights);
     m_celProgram     = CompileShader(kCelVertSrc, kCelFragSrc, "CelShader");
     m_outlineProgram = CompileShader(kOutlineVertSrc, kOutlineFragSrc, "OutlineShader");
     m_shadowProgram  = CompileShader(kShadowVertSrc, kShadowFragSrc, "ShadowShader");
@@ -481,6 +445,27 @@ bool SceneRenderer::Init() {
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, stride, reinterpret_cast<void*>(6 * sizeof(float)));
 
+    // A reusable UV sphere for bubble Parts. MeshParts keep their authored geometry.
+    std::vector<float> sphere;
+    auto vertex=[&](int x,int y){
+        float u=x/40.f,v=y/24.f,a=u*6.283185f,b=(v-.5f)*3.141593f;
+        glm::vec3 n(std::cos(a)*std::cos(b),std::sin(b),std::sin(a)*std::cos(b));
+        sphere.insert(sphere.end(),{n.x*.5f,n.y*.5f,n.z*.5f,n.x,n.y,n.z,u,v});
+    };
+    for(int y=0;y<24;++y) for(int x=0;x<40;++x){
+        vertex(x,y); vertex(x,y+1); vertex(x+1,y);
+        vertex(x+1,y); vertex(x,y+1); vertex(x+1,y+1);
+    }
+    m_ballCount=GLsizei(sphere.size()/8);
+    glGenVertexArrays(1,&m_ball);
+    glGenBuffers(1,&m_ballBuffer);
+    glBindVertexArray(m_ball);
+    glBindBuffer(GL_ARRAY_BUFFER,m_ballBuffer);
+    glBufferData(GL_ARRAY_BUFFER,sphere.size()*sizeof(float),sphere.data(),GL_STATIC_DRAW);
+    for(GLuint i=0;i<3;i++){
+        glEnableVertexAttribArray(i);
+        glVertexAttribPointer(i,i==2?2:3,GL_FLOAT,GL_FALSE,stride,reinterpret_cast<void*>(size_t(i)*12));
+    }
     glGenVertexArrays(1, &m_gridVao);
     glGenBuffers(1, &m_gridVbo);
     glBindVertexArray(m_gridVao);
@@ -506,10 +491,19 @@ void SceneRenderer::ReloadShaders() {
         if (prog != 0) glDeleteProgram(prog);
     }
     m_customPrograms.clear();
+    m_skyPath.clear();
+    if(m_panorama){glDeleteTextures(1,&m_panorama);m_panorama=0;}
     Logger::Info("Reloaded custom GLSL shaders.");
 }
 
 void SceneRenderer::Shutdown() {
+    if(m_sky) glDeleteProgram(m_sky);
+    if(m_lights) glDeleteBuffers(1,&m_lights);
+    if(m_ballBuffer) glDeleteBuffers(1,&m_ballBuffer);
+    if(m_ball) glDeleteVertexArrays(1,&m_ball);
+    if(m_panorama) glDeleteTextures(1,&m_panorama);
+    m_sky=m_lights=m_ballBuffer=m_ball=m_panorama=0;
+    m_skyPath.clear();
     for (auto& [key, prog] : m_customPrograms) {
         if (prog != 0) glDeleteProgram(prog);
     }
@@ -618,6 +612,7 @@ void SceneRenderer::RenderShadowPass(World& world, const glm::mat4& lightSpace) 
     auto partView = world.Registry().view<TransformComponent, PartComponent>();
     for (entt::entity e : partView) {
         if (!world.IsDescendantOf(e, world.GetWorkspace())) continue;
+        if(partView.get<PartComponent>(e).transparency>0.f) continue;
 
         const auto& tr = partView.get<TransformComponent>(e);
         glm::mat4 model = tr.worldMatrix * glm::scale(glm::mat4(1.0f), tr.size);
@@ -687,9 +682,49 @@ void SceneRenderer::ApplyLightingUniforms(
 
     setVec3("uSunDir", sunDir);
     setVec3("uSunColor", lighting.sunColor);
+    setInt("uQuality",int(m_graphics.quality));
+    setInt("uPanorama",m_panorama!=0);
+    setInt("uSkyTexture",2);
+    setInt("uLightCount",m_lightCount);
+    setInt("uFogMode",lighting.fogMode=="Exp"?1:lighting.fogMode=="Exp2"?2:0);
+    GLuint block=glGetUniformBlockIndex(program,"LightBlock");
+    if(block!=GL_INVALID_INDEX) glUniformBlockBinding(program,block,2);
+    setVec3("uSkyZenithColor",lighting.skyZenithColor);
+    setVec3("uSkyMidColor",lighting.skyMidColor);
+    setVec3("uSkyHorizonColor",lighting.skyHorizonColor);
+    setVec3("uGroundColor",lighting.groundColor);
+    setVec3("uCloudColor",lighting.cloudColor);
+    setVec3("uCloudShadowColor",lighting.cloudShadowColor);
+    setVec3("uSkyAmbientColor",lighting.skyAmbientColor);
+    setVec3("uGroundBounceColor",lighting.groundBounceColor);
+    setVec3("uHeightFogColor",lighting.heightFogColor);
+    setVec3("uSunScatterColor",lighting.sunScatterColor);
+    setVec3("uCausticsColor",lighting.causticsColor);
+    setFloat("uSkyCurve",lighting.skyCurve);
+    setFloat("uSunSize",lighting.sunSize);
+    setFloat("uSunGlowRadius",lighting.sunGlowRadius);
+    setFloat("uSunIntensity",lighting.sunIntensity);
+    setFloat("uCloudSpeed",lighting.cloudSpeed);
+    setFloat("uCloudDensity",lighting.cloudDensity);
+    setFloat("uCloudCoverage",lighting.cloudCoverage);
+    setFloat("uCloudSoftness",lighting.cloudSoftness);
+    setFloat("uShadingBlend",lighting.shadingBlend);
+    setFloat("uShadowStrength",lighting.shadowStrength);
+    setFloat("uShadowBias",lighting.shadowBias);
+    setFloat("uHeightFogY",lighting.heightFogY);
+    setFloat("uHeightFogDensity",lighting.heightFogDensity);
+    setFloat("uSunScatterPower",lighting.sunScatterPower);
+    setFloat("uCausticsScale",lighting.causticsScale);
+    setFloat("uCausticsSpeed",lighting.causticsSpeed);
+    setFloat("uCausticsIntensity",lighting.causticsIntensity);
+    setFloat("uCausticsMaxHeight",lighting.causticsMaxHeight);
+    setInt("uHeightFogEnabled",lighting.heightFogEnabled);
+    setInt("uCloudsEnabled",lighting.cloudsEnabled);
+    setInt("uCausticsEnabled",lighting.causticsEnabled);
+
     setVec3("uShadowColor", lighting.shadowColor);
     setVec3("uAmbientColor", lighting.ambientColor);
-    setInt("uCelSteps", std::clamp(lighting.celSteps, 2, 4));
+    setInt("uCelSteps", std::clamp(lighting.celSteps, 2, 8));
     setFloat("uCelSmoothness", lighting.celSmoothness);
     setVec3("uRimColor", lighting.rimColor);
     setFloat("uRimStrength", lighting.rimStrength);
@@ -702,6 +737,59 @@ void SceneRenderer::ApplyLightingUniforms(
 
 glm::vec3 SceneRenderer::GetSkyColor(const World& world) const {
     return world.GetLightingSettings().fogColor;
+}
+
+void SceneRenderer::PrepareEnvironment(World& world,const LightingComponent& l,const glm::mat4& vp,const glm::vec3& camera,float seconds){
+    struct Light { glm::vec4 position, color, cone; };
+    static_assert(sizeof(Light)==48);
+    Light data[16]{};
+    m_lightCount=0;
+    auto& reg=world.Registry();
+    for(auto e:reg.view<LightComponent,TransformComponent>()){
+        auto& lamp=reg.get<LightComponent>(e);
+        if(!lamp.enabled || lamp.range<=0 || lamp.brightness<=0 || !world.IsDescendantOf(e,world.GetWorkspace())) continue;
+        const auto& m=reg.get<TransformComponent>(e).worldMatrix;
+        bool spot=reg.get<InstanceComponent>(e).classType==ClassType::SpotLight;
+        data[m_lightCount++]={glm::vec4(glm::vec3(m[3]),lamp.range),glm::vec4(lamp.color*lamp.brightness,0),
+            glm::vec4(-glm::normalize(glm::vec3(m[2])),spot?std::cos(glm::radians(lamp.spotAngle*.5f)):-1.f)};
+        if(m_lightCount==16) break;
+    }
+    glBindBuffer(GL_UNIFORM_BUFFER,m_lights);
+    glBufferData(GL_UNIFORM_BUFFER,sizeof(data),data,GL_STREAM_DRAW);
+    glBindBufferBase(GL_UNIFORM_BUFFER,2,m_lights);
+    glActiveTexture(GL_TEXTURE2);
+    std::string path=l.skyboxTexture.empty()?"":PathToUtf8(std::filesystem::current_path())+"/"+l.skyboxTexture;
+    if(m_skyPath!=path){
+        m_skyPath=path;
+        if(m_panorama) glDeleteTextures(1,&m_panorama);
+        m_panorama=0;
+        auto file=ResolveInside(std::filesystem::current_path(),l.skyboxTexture);
+        std::string bytes;
+        int w,h,n;
+        if(!path.empty() && file && ReadFile(*file,bytes)){
+            auto* pixels=stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(bytes.data()),int(bytes.size()),&w,&h,&n,4);
+            if(pixels){
+                glGenTextures(1,&m_panorama);
+                glBindTexture(GL_TEXTURE_2D,m_panorama);
+                glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,pixels);
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+                stbi_image_free(pixels);
+            }
+        }
+        if(!path.empty()&&!m_panorama) Logger::Warn("Could not load sky panorama: "+l.skyboxTexture);
+    }
+    glBindTexture(GL_TEXTURE_2D,m_panorama);
+    glActiveTexture(GL_TEXTURE0);
+    glUseProgram(m_sky);
+    ApplyLightingUniforms(m_sky,l,vp,glm::mat4(1),camera,seconds);
+    glUniformMatrix4fv(glGetUniformLocation(m_sky,"uInvVP"),1,GL_FALSE,glm::value_ptr(glm::inverse(vp)));
+    glDepthMask(GL_FALSE);
+    glDepthFunc(GL_LEQUAL);
+    glBindVertexArray(m_gridVao);
+    glDrawArrays(GL_TRIANGLES,0,3);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
 }
 
 void SceneRenderer::Render(
@@ -739,13 +827,64 @@ void SceneRenderer::Render(
     glBindTexture(GL_TEXTURE_2D, m_shadowTex);
     glActiveTexture(GL_TEXTURE0);
 
-    // Pass 2: Main Anime Cel-Shader Pass (with GPU skinning & custom GLSL)
+    PrepareEnvironment(world,lighting,projection*glm::mat4(glm::mat3(view)),cameraPos,elapsedTime);
+    // Draw the grid behind transparent objects.
+    if (drawGrid) {
+        glDisable(GL_CULL_FACE);
+        glUseProgram(m_gridProgram);
+        glUniformMatrix4fv(glGetUniformLocation(m_gridProgram, "uViewProj"), 1, GL_FALSE, glm::value_ptr(viewProj));
+        glUniform3fv(glGetUniformLocation(m_gridProgram, "uCamPos"), 1, glm::value_ptr(cameraPos));
+        glm::vec3 sky = GetSkyColor(world);
+        glUniform3fv(glGetUniformLocation(m_gridProgram, "uSkyColor"), 1, glm::value_ptr(sky));
+        glUniform1i(glGetUniformLocation(m_gridProgram, "uFogEnabled"), lighting.fogEnabled ? 1 : 0);
+        glUniform1f(glGetUniformLocation(m_gridProgram, "uFogStart"), lighting.fogStart);
+        glUniform1f(glGetUniformLocation(m_gridProgram, "uFogEnd"), lighting.fogEnd);
+
+        glBindVertexArray(m_gridVao);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glEnable(GL_CULL_FACE);
+    }
+
+    // Draw opaque geometry first and sort translucent objects back to front.
+    // Cache material locations once per pass, independent of the number of Parts.
+    struct SurfaceBindings {
+        GLint uReceiveCaustics;
+        GLint uSurfaceType;
+        GLint uEmissiveColor;
+        GLint uGlossiness;
+        GLint uSpecularStrength;
+        GLint uReflectivity;
+        GLint uFresnelStrength;
+        GLint uIridescence;
+        GLint uEmissiveIntensity;
+        GLint uTransparency;
+    } surface{
+        glGetUniformLocation(m_celProgram,"uReceiveCaustics"),
+        glGetUniformLocation(m_celProgram,"uSurfaceType"),
+        glGetUniformLocation(m_celProgram,"uEmissiveColor"),
+        glGetUniformLocation(m_celProgram,"uGlossiness"),
+        glGetUniformLocation(m_celProgram,"uSpecularStrength"),
+        glGetUniformLocation(m_celProgram,"uReflectivity"),
+        glGetUniformLocation(m_celProgram,"uFresnelStrength"),
+        glGetUniformLocation(m_celProgram,"uIridescence"),
+        glGetUniformLocation(m_celProgram,"uEmissiveIntensity"),
+        glGetUniformLocation(m_celProgram,"uTransparency"),
+    };
     GLuint boundProgram = 0;
     auto partView = world.Registry().view<TransformComponent, PartComponent>();
 
-    for (entt::entity e : partView) {
-        if (!world.IsDescendantOf(e, world.GetWorkspace())) continue;
-
+    std::vector<entt::entity> order;
+    for(auto e:partView) if(world.IsDescendantOf(e,world.GetWorkspace()) && partView.get<PartComponent>(e).transparency<1.f) order.push_back(e);
+    auto split=std::partition(order.begin(),order.end(),[&](auto e){return partView.get<PartComponent>(e).transparency<=0.f;});
+    auto depth=[&](auto e){return (view*partView.get<TransformComponent>(e).worldMatrix[3]).z;};
+    std::sort(split,order.end(),[&](auto a,auto b){return depth(a)<depth(b);});
+    for(auto it=order.begin();it!=order.end();++it){
+        if(it==split){
+            glEnablei(GL_BLEND,0);
+            glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+        }
+        auto e=*it;
         const auto& tr = partView.get<TransformComponent>(e);
         const auto& part = partView.get<PartComponent>(e);
 
@@ -757,6 +896,20 @@ void SceneRenderer::Render(
         }
 
         glm::mat4 model = tr.worldMatrix * glm::scale(glm::mat4(1.0f), tr.size);
+        bool bubble=part.surfaceType=="GlassBubble";
+        if(bubble && part.bubbleMotion) model[3].y+=.19f*std::sin(elapsedTime*1.35f+model[3].x);
+        if(program==m_celProgram){
+            glUniform1i(surface.uReceiveCaustics,part.receiveCaustics);
+            glUniform1i(surface.uSurfaceType,bubble?1:part.surfaceType=="GlossyWater"?2:0);
+            glUniform3fv(surface.uEmissiveColor,1,glm::value_ptr(part.emissiveColor));
+            glUniform1f(surface.uGlossiness,part.glossiness);
+            glUniform1f(surface.uSpecularStrength,part.specularStrength);
+            glUniform1f(surface.uReflectivity,part.reflectivity);
+            glUniform1f(surface.uFresnelStrength,part.fresnelStrength);
+            glUniform1f(surface.uIridescence,part.iridescence);
+            glUniform1f(surface.uEmissiveIntensity,part.emissiveIntensity);
+            glUniform1f(surface.uTransparency,part.transparency);
+        }
         if (GLint l = glGetUniformLocation(program, "uModel"); l >= 0) {
             glUniformMatrix4fv(l, 1, GL_FALSE, glm::value_ptr(model));
         }
@@ -789,12 +942,13 @@ void SceneRenderer::Render(
                 glDrawArrays(GL_TRIANGLES, 0, customMesh.count);
             }
         } else {
-            glBindVertexArray(m_cubeVao);
-            glDrawArrays(GL_TRIANGLES, 0, 36);
+            glBindVertexArray(bubble?m_ball:m_cubeVao);
+            glDrawArrays(GL_TRIANGLES,0,bubble?m_ballCount:36);
         }
     }
+    glDepthMask(GL_TRUE);
+    glDisablei(GL_BLEND,0);
 
-    // Pass 3: Inverted-Hull Backface Anime Outlines (with GPU skinning!)
     if (lighting.outlineEnabled && lighting.outlineThickness > 0.0005f) {
         if (hasPickingTarget) {
             glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
@@ -819,6 +973,7 @@ void SceneRenderer::Render(
 
         for (entt::entity e : partView) {
             if (!world.IsDescendantOf(e, world.GetWorkspace())) continue;
+            if(partView.get<PartComponent>(e).transparency>0.f) continue;
 
             const auto& tr = partView.get<TransformComponent>(e);
             glm::mat4 model = tr.worldMatrix * glm::scale(glm::mat4(1.0f), tr.size);
@@ -849,23 +1004,6 @@ void SceneRenderer::Render(
         if (hasPickingTarget) {
             glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         }
-    }
-
-    // Pass 4: Reference Grid Floor
-    if (drawGrid) {
-        glDisable(GL_CULL_FACE);
-        glUseProgram(m_gridProgram);
-        glUniformMatrix4fv(glGetUniformLocation(m_gridProgram, "uViewProj"), 1, GL_FALSE, glm::value_ptr(viewProj));
-        glUniform3fv(glGetUniformLocation(m_gridProgram, "uCamPos"), 1, glm::value_ptr(cameraPos));
-        glm::vec3 sky = GetSkyColor(world);
-        glUniform3fv(glGetUniformLocation(m_gridProgram, "uSkyColor"), 1, glm::value_ptr(sky));
-        glUniform1i(glGetUniformLocation(m_gridProgram, "uFogEnabled"), lighting.fogEnabled ? 1 : 0);
-        glUniform1f(glGetUniformLocation(m_gridProgram, "uFogStart"), lighting.fogStart);
-        glUniform1f(glGetUniformLocation(m_gridProgram, "uFogEnd"), lighting.fogEnd);
-
-        glBindVertexArray(m_gridVao);
-        glDrawArrays(GL_TRIANGLES, 0, 6);
-        glEnable(GL_CULL_FACE);
     }
 
     glBindVertexArray(0);
