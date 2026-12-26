@@ -351,7 +351,11 @@ void main() {
         // Procedural crisp anime billboard masks
         vec2 c = vUV * 2.0 - 1.0;
         float r = length(c);
-        if (uProceduralShape == 1) {
+        if (uProceduralShape == 4) {
+            vec2 axes = abs(c);
+            float star = exp(-22.0*min(axes.x,axes.y))*(1.0-smoothstep(0.0,1.0,r));
+            texCol = vec4(1.0,1.0,1.0,star + .6*exp(-15.0*r*r));
+        } else if (uProceduralShape == 1) {
             // Sharp stretched anime spark diamond
             float d = length(vec2(c.x * 2.1, c.y));
             float mask = smoothstep(1.0, 0.12, d);
