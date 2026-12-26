@@ -937,11 +937,32 @@ int Workspace_Raycast(lua_State* L) {
     return 1;
 }
 
+template<class T> void PushField(lua_State* L,const T& x,const char* name) {
+    if constexpr(std::is_same_v<T,glm::vec3>) {
+        if (!strcmp(name,"SunDirection")) PushVector3(L,x); else PushColor3(L,x);
+    } else if constexpr(std::is_same_v<T,std::string>) lua_pushstring(L,x.c_str());
+    else if constexpr(std::is_same_v<T,bool>) lua_pushboolean(L,x);
+    else lua_pushnumber(L,x);
+}
+template<class T> void SetFieldValue(lua_State* L,T& x,const char* name,double lo,double hi) {
+    if constexpr(std::is_same_v<T,glm::vec3>) {
+        if (!strcmp(name,"SunDirection")) {
+            auto dir=CheckVector3(L,3);
+            if(glm::dot(dir,dir)>1e-9f) x=glm::normalize(dir);
+        } else x=CheckColor3(L,3);
+    } else if constexpr(std::is_same_v<T,std::string>) x=luaL_checkstring(L,3);
+    else if constexpr(std::is_same_v<T,bool>) x=lua_toboolean(L,3)!=0;
+    else {
+        double v=luaL_checknumber(L,3);
+        if(std::isfinite(v)) x=static_cast<T>(std::clamp(v,lo,hi));
+    }
+}
 int Instance_GetService(lua_State* L) {
     entt::entity self = CheckInstance(L, 1);
     const char* s = luaL_checkstring(L, 2);
     World* w = GetEngine(L)->GetWorld();
     if (self != w->GetDataModel()) luaL_error(L, "GetService can only be called on game");
+    if (!strcmp(s,"TweenService")) { lua_getglobal(L,"TweenService"); return 1; }
     if (std::strcmp(s, "Workspace") == 0)        { PushInstance(L, w->GetWorkspace()); return 1; }
     if (std::strcmp(s, "Lighting") == 0)         { PushInstance(L, w->GetLighting()); return 1; }
     if (std::strcmp(s, "SoundService") == 0)     { PushInstance(L, w->GetSoundService()); return 1; }
@@ -1006,6 +1027,7 @@ int Instance_Index(lua_State* L) {
 
     if (self == world->GetDataModel()) {
         if (std::strcmp(key, "Workspace") == 0)        { PushInstance(L, world->GetWorkspace()); return 1; }
+        if (!strcmp(key,"TweenService")) { lua_getglobal(L,"TweenService"); return 1; }
         if (std::strcmp(key, "Lighting") == 0)         { PushInstance(L, world->GetLighting()); return 1; }
         if (std::strcmp(key, "SoundService") == 0)     { PushInstance(L, world->GetSoundService()); return 1; }
         if (std::strcmp(key, "StarterGui") == 0)       { PushInstance(L, world->GetStarterGui()); return 1; }
@@ -1040,26 +1062,21 @@ int Instance_Index(lua_State* L) {
         if (std::strcmp(key, "Group") == 0)       { lua_pushlstring(L, snd->group.data(), snd->group.size()); return 1; }
     }
 
-    if (auto* lc = reg.try_get<LightingComponent>(self)) {
-        if (std::strcmp(key, "SunDirection") == 0)     { PushVector3(L, lc->sunDirection); return 1; }
-        if (std::strcmp(key, "SunColor") == 0)         { PushColor3(L, lc->sunColor); return 1; }
-        if (std::strcmp(key, "ShadowColor") == 0)      { PushColor3(L, lc->shadowColor); return 1; }
-        if (std::strcmp(key, "AmbientColor") == 0)     { PushColor3(L, lc->ambientColor); return 1; }
-        if (std::strcmp(key, "CelSteps") == 0)         { lua_pushinteger(L, lc->celSteps); return 1; }
-        if (std::strcmp(key, "CelSmoothness") == 0)    { lua_pushnumber(L, lc->celSmoothness); return 1; }
-        if (std::strcmp(key, "RimColor") == 0)         { PushColor3(L, lc->rimColor); return 1; }
-        if (std::strcmp(key, "RimStrength") == 0)      { lua_pushnumber(L, lc->rimStrength); return 1; }
-        if (std::strcmp(key, "OutlineEnabled") == 0)   { lua_pushboolean(L, lc->outlineEnabled ? 1 : 0); return 1; }
-        if (std::strcmp(key, "OutlineThickness") == 0) { lua_pushnumber(L, lc->outlineThickness); return 1; }
-        if (std::strcmp(key, "OutlineColor") == 0)     { PushColor3(L, lc->outlineColor); return 1; }
-        if (std::strcmp(key, "ShadowsEnabled") == 0)   { lua_pushboolean(L, lc->shadowsEnabled ? 1 : 0); return 1; }
-        if (std::strcmp(key, "FogEnabled") == 0)       { lua_pushboolean(L, lc->fogEnabled ? 1 : 0); return 1; }
-        if (std::strcmp(key, "FogStart") == 0)         { lua_pushnumber(L, lc->fogStart); return 1; }
-        if (std::strcmp(key, "FogEnd") == 0)           { lua_pushnumber(L, lc->fogEnd); return 1; }
-        if (std::strcmp(key, "FogColor") == 0)         { PushColor3(L, lc->fogColor); return 1; }
-        if (std::strcmp(key, "BloomEnabled") == 0)     { lua_pushboolean(L, lc->bloomEnabled ? 1 : 0); return 1; }
-        if (std::strcmp(key, "BloomThreshold") == 0)   { lua_pushnumber(L, lc->bloomThreshold); return 1; }
-        if (std::strcmp(key, "BloomIntensity") == 0)   { lua_pushnumber(L, lc->bloomIntensity); return 1; }
+    if (auto* obj = reg.try_get<LightingComponent>(self)) {
+#define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { PushField(L,obj->m,#N); return 1; }
+#include "engine/ecs/Lighting.inc"
+#undef FIELD
+    }
+    if (auto* obj = reg.try_get<LightComponent>(self)) {
+#define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { PushField(L,obj->m,#N); return 1; }
+#include "engine/ecs/Light.inc"
+#undef FIELD
+    }
+    if (!strcmp(key,"Smoothness")) key="Glossiness";
+    if (auto* obj = reg.try_get<PartComponent>(self)) {
+#define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { PushField(L,obj->m,#N); return 1; }
+#include "engine/ecs/Surface.inc"
+#undef FIELD
     }
 
     if (auto* vfx = reg.try_get<VfxSystemComponent>(self)) {
@@ -1159,26 +1176,21 @@ int Instance_NewIndex(lua_State* L) {
         }
     }
 
-    if (auto* lc = reg.try_get<LightingComponent>(self)) {
-        if (std::strcmp(key, "SunDirection") == 0) { glm::vec3 d = CheckVector3(L, 3); if (glm::length(d) > 1e-4f) lc->sunDirection = glm::normalize(d); return 0; }
-        if (std::strcmp(key, "SunColor") == 0)         { lc->sunColor = CheckColor3(L, 3); return 0; }
-        if (std::strcmp(key, "ShadowColor") == 0)      { lc->shadowColor = CheckColor3(L, 3); return 0; }
-        if (std::strcmp(key, "AmbientColor") == 0)     { lc->ambientColor = CheckColor3(L, 3); return 0; }
-        if (std::strcmp(key, "CelSteps") == 0)         { lc->celSteps = std::clamp(luaL_checkinteger(L, 3), 2, 4); return 0; }
-        if (std::strcmp(key, "CelSmoothness") == 0)    { lc->celSmoothness = std::clamp(static_cast<float>(luaL_checknumber(L, 3)), 0.001f, 0.45f); return 0; }
-        if (std::strcmp(key, "RimColor") == 0)         { lc->rimColor = CheckColor3(L, 3); return 0; }
-        if (std::strcmp(key, "RimStrength") == 0)      { lc->rimStrength = std::max(0.0f, static_cast<float>(luaL_checknumber(L, 3))); return 0; }
-        if (std::strcmp(key, "OutlineEnabled") == 0)   { lc->outlineEnabled = lua_toboolean(L, 3) != 0; return 0; }
-        if (std::strcmp(key, "OutlineThickness") == 0) { lc->outlineThickness = std::max(0.0f, static_cast<float>(luaL_checknumber(L, 3))); return 0; }
-        if (std::strcmp(key, "OutlineColor") == 0)     { lc->outlineColor = CheckColor3(L, 3); return 0; }
-        if (std::strcmp(key, "ShadowsEnabled") == 0)   { lc->shadowsEnabled = lua_toboolean(L, 3) != 0; return 0; }
-        if (std::strcmp(key, "FogEnabled") == 0)       { lc->fogEnabled = lua_toboolean(L, 3) != 0; return 0; }
-        if (std::strcmp(key, "FogStart") == 0)         { lc->fogStart = std::max(0.0f, static_cast<float>(luaL_checknumber(L, 3))); return 0; }
-        if (std::strcmp(key, "FogEnd") == 0)           { lc->fogEnd = std::max(0.1f, static_cast<float>(luaL_checknumber(L, 3))); return 0; }
-        if (std::strcmp(key, "FogColor") == 0)         { lc->fogColor = CheckColor3(L, 3); return 0; }
-        if (std::strcmp(key, "BloomEnabled") == 0)     { lc->bloomEnabled = lua_toboolean(L, 3) != 0; return 0; }
-        if (std::strcmp(key, "BloomThreshold") == 0)   { lc->bloomThreshold = std::max(0.0f, static_cast<float>(luaL_checknumber(L, 3))); return 0; }
-        if (std::strcmp(key, "BloomIntensity") == 0)   { lc->bloomIntensity = std::max(0.0f, static_cast<float>(luaL_checknumber(L, 3))); return 0; }
+    if (auto* obj = reg.try_get<LightingComponent>(self)) {
+#define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { SetFieldValue(L,obj->m,#N,l,h); if (!std::strcmp(key,"ClockTime") || !std::strcmp(key,"SunAzimuth")) obj->UpdateSun(); return 0; }
+#include "engine/ecs/Lighting.inc"
+#undef FIELD
+    }
+    if (auto* obj = reg.try_get<LightComponent>(self)) {
+#define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { SetFieldValue(L,obj->m,#N,l,h); return 0; }
+#include "engine/ecs/Light.inc"
+#undef FIELD
+    }
+    if (!strcmp(key,"Smoothness")) key="Glossiness";
+    if (auto* obj = reg.try_get<PartComponent>(self)) {
+#define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { SetFieldValue(L,obj->m,#N,l,h); return 0; }
+#include "engine/ecs/Surface.inc"
+#undef FIELD
     }
 
     if (auto* vfx = reg.try_get<VfxSystemComponent>(self)) {
@@ -1479,6 +1491,44 @@ bool LuaEngine::Start(
 
     luaL_openlibs(m_L);
     RegisterBindings();
+    ExecuteSnippet(R"LUAU(
+TweenInfo = {new = function(seconds) return {Time=seconds} end}
+TweenService = {}
+local active = {}
+function TweenService:Create(target, info, goals)
+    assert(target == game.Lighting, "Expected game.Lighting")
+    local duration = math.max(0, type(info) == "number" and info or info.Time)
+    local tween = {}
+    function tween:Cancel() active[self] = nil end
+    function tween:Play()
+        local keys = {}
+        for name, goal in pairs(goals) do
+            local start = target[name]
+            if type(start) == "number" then
+                assert(type(goal) == "number", name)
+            else
+                assert(start and start.Lerp, name)
+                start:Lerp(goal, 0)
+            end
+            keys[name] = {start, goal}
+            for _, state in pairs(active) do state.keys[name] = nil end
+        end
+        active[self] = {keys=keys, time=0, duration=duration}
+    end
+    return tween
+end
+RunService.Heartbeat:Connect(function(dt)
+    for tween, state in pairs(active) do
+        state.time += dt
+        local t = state.duration == 0 and 1 or math.min(1,state.time/state.duration)
+        for name, pair in pairs(state.keys) do
+            local a,b = pair[1],pair[2]
+            Lighting[name] = if type(a) == "number" then a+(b-a)*t else a:Lerp(b,t)
+        end
+        if t >= 1 then active[tween] = nil end
+    end
+end)
+)LUAU","=LightingTweens");
 
     Logger::Info("--- Play Mode Started (Full Stack + RmlUi HUD + UserInputService) ---");
     RunScriptsRecursive(m_world->GetWorkspace());
