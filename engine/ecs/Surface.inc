@@ -1,0 +1,12 @@
+// Type, member, public name, panel, min, max, default. Shared by ECS, scene IO, Luau and Studio.
+FIELD(float, glossiness, Glossiness, 1, 0, 1, float(.78))
+FIELD(float, specularStrength, SpecularStrength, 1, 0, 8, float(.8))
+FIELD(float, reflectivity, Reflectivity, 1, 0, 1, float(.25))
+FIELD(float, fresnelStrength, FresnelStrength, 1, 0, 4, float(.46))
+FIELD(float, iridescence, Iridescence, 1, 0, 1, float(0))
+FIELD(glm::vec3, emissiveColor, EmissiveColor, 1, 0, 1, Rgb(0xffffff))
+FIELD(float, emissiveIntensity, EmissiveIntensity, 1, 0, 25, float(0))
+FIELD(float, transparency, Transparency, 1, 0, 1, float(0))
+FIELD(std::string, surfaceType, SurfaceType, 1, 0, 1, "Standard")
+FIELD(bool, bubbleMotion, BubbleMotion, 1, 0, 1, false)
+FIELD(bool, receiveCaustics, ReceiveCaustics, 1, 0, 1, true)

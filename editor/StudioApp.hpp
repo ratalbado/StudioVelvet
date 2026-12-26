@@ -120,6 +120,9 @@ private:
     void DrawExplorerRow(const ExplorerRow& row, int index, const std::vector<ExplorerRow>& rows);
     void DrawInstanceMenu(entt::entity entity);
     void DrawPropertiesPanel();
+    bool m_showLighting=false;
+    std::string m_presetPath="Aero.lighting.json", m_presetStatus;
+    void DrawLightingStudio();
     void DrawPropertyRows(World& w, entt::entity entity);
     void DrawVfxInspector(World& w, entt::entity entity, VfxSystemComponent& vfx);
     template <typename C, typename T, typename Draw> bool PropertyRow(const char* label, T C::*member, Draw&& draw);

@@ -207,6 +207,7 @@ void ForEachAssetPath(World& world, entt::entity e, const AssetPathVisitor& visi
         visit(c->customVertPath, AssetKind::Shader);
         visit(c->customFragPath, AssetKind::Shader);
     }
+    if (auto* c = reg.try_get<LightingComponent>(e))  visit(c->skyboxTexture, AssetKind::Texture);
     if (auto* c = reg.try_get<MeshPartComponent>(e))  visit(c->meshPath, AssetKind::Model);
     if (auto* c = reg.try_get<SoundComponent>(e))     visit(c->audioPath, AssetKind::Audio);
     if (auto* c = reg.try_get<ScreenGuiComponent>(e)) visit(c->documentPath, AssetKind::Ui);

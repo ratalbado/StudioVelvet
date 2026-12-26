@@ -195,7 +195,7 @@ void StudioApp::InsertEntity(ClassType type, entt::entity parent) {
         const entt::entity e = w.CreateInstance(type, ClassTypeToString(type), parent);
         m_undo.TrackCreated(w.GetUuid(e));
         const bool hasBody = type == ClassType::Part || type == ClassType::MeshPart;
-        if (hasBody || type == ClassType::VfxSystem || type == ClassType::Sound) {
+        if (hasBody || type == ClassType::PointLight || type == ClassType::SpotLight || type == ClassType::VfxSystem || type == ClassType::Sound) {
             if (!hasBody && w.Registry().any_of<PartComponent, MeshPartComponent>(parent)) {
                 w.Registry().get<TransformComponent>(e).position = glm::vec3(0.0f); // Attached to it
                 w.MarkTransformDirty(e);

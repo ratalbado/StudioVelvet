@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include "engine/ecs/Components.hpp"
+#include "engine/core/GraphicsSettings.hpp"
 
 #include <glad/gl.h>
 #include <glm/glm.hpp>
@@ -32,9 +34,7 @@ public:
     void CopyDepthForSoftParticles() const;
 
     void ResolvePostProcess(
-        bool bloomEnabled,
-        float bloomThreshold,
-        float bloomIntensity,
+    const LightingComponent& l, const GraphicsSettings& graphics, const glm::mat4& vp, float seconds,
         bool outputToSwapchain = false,
         int swapchainW = 0,
         int swapchainH = 0
@@ -73,6 +73,7 @@ private:
     GLuint m_displayFbo = 0;
     GLuint m_displayTex = 0;
 
+    GLuint m_rayFbo=0,m_rayTex=0,m_rayProg=0;
     GLuint m_quadVao = 0;
     GLuint m_brightDownProg = 0;
     GLuint m_kawaseDownProg = 0;

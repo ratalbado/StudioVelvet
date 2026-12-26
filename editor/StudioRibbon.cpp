@@ -19,6 +19,8 @@ struct InsertableClass { ClassType type; const char* name; const char* what; };
 constexpr InsertableClass kClasses[] = {
     {ClassType::Part, "Part", "A block"},
     {ClassType::MeshPart, "MeshPart", "A 3D model (.glb), with animations"},
+    {ClassType::PointLight, "PointLight", "Light in all directions"},
+    {ClassType::SpotLight, "SpotLight", "A cone along local -Z"},
     {ClassType::Script, "Script", "Luau code"},
     {ClassType::Folder, "Folder", "Keeps things together"},
     {ClassType::VfxSystem, "VfxSystem", "Particles and effects"},
@@ -283,6 +285,8 @@ void StudioApp::DrawRibbon() {
             break;
         case kView:
             BeginCard();
+            if (RibbonButton("Lighting", Icon::Palette, "Lighting Studio", m_showLighting)) m_showLighting = !m_showLighting;
+            ImGui::SameLine();
             big("Zoom to", Icon::Focus, Action::FocusSelection);
             if (RibbonButton("Colliders", Icon::Colliders, "Show the physics shapes", m_showColliders)) m_showColliders = !m_showColliders;
             EndCard("3D view");

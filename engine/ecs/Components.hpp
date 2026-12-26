@@ -23,7 +23,7 @@ enum class ClassType : uint8_t {
     VfxSystem,
     Sound,
     ScreenGui,
-    Script
+    Script, PointLight, SpotLight
 };
 
 inline const char* ClassTypeToString(ClassType type) {
@@ -39,6 +39,8 @@ inline const char* ClassTypeToString(ClassType type) {
         case ClassType::VfxSystem:    return "VfxSystem";
         case ClassType::Sound:        return "Sound";
         case ClassType::ScreenGui:    return "ScreenGui";
+        case ClassType::PointLight: return "PointLight";
+        case ClassType::SpotLight: return "SpotLight";
         case ClassType::Script:       return "Script";
     }
     return "Instance";
@@ -78,12 +80,23 @@ struct TransformComponent {
     }
 };
 
+inline glm::vec3 Rgb(unsigned hex) {
+    return glm::vec3(hex >> 16, (hex >> 8) & 255, hex & 255) / 255.f;
+}
+struct LightComponent {
+#define FIELD(T,m,N,g,l,h,d) T m = d;
+#include "engine/ecs/Light.inc"
+#undef FIELD
+};
 struct PartComponent {
     glm::vec3   color{0.64f, 0.64f, 0.66f};
     std::string customVertPath;
     std::string customFragPath;
     uint32_t    albedoTexture = 0;
     bool        locked = false; // Studio: cannot be clicked or dragged in the 3D view, like a baseplate
+#define FIELD(T,m,N,g,l,h,d) T m = d;
+#include "engine/ecs/Surface.inc"
+#undef FIELD
 };
 
 struct MeshPartComponent {
@@ -115,26 +128,13 @@ struct PhysicsBodyComponent {
 };
 
 struct LightingComponent {
-    glm::vec3 sunDirection    = glm::normalize(glm::vec3(0.55f, 0.85f, 0.40f));
-    glm::vec3 sunColor        = glm::vec3(1.00f, 0.96f, 0.88f);
-    glm::vec3 shadowColor     = glm::vec3(0.42f, 0.48f, 0.68f);
-    glm::vec3 ambientColor    = glm::vec3(0.24f, 0.28f, 0.36f);
-    int       celSteps        = 3;
-    float     celSmoothness   = 0.035f;
-    glm::vec3 rimColor        = glm::vec3(1.00f, 0.98f, 0.92f);
-    float     rimStrength     = 0.38f;
-    bool      outlineEnabled   = true;
-    float     outlineThickness = 0.035f;
-    glm::vec3 outlineColor     = glm::vec3(0.11f, 0.10f, 0.15f);
-    bool      shadowsEnabled   = true;
-    bool      fogEnabled       = true;
-    float     fogStart         = 55.0f;
-    float     fogEnd           = 175.0f;
-    glm::vec3 fogColor         = glm::vec3(0.50f, 0.72f, 0.94f);
-
-    bool      bloomEnabled     = true;
-    float     bloomThreshold   = 1.05f;
-    float     bloomIntensity   = 0.65f;
+#define FIELD(T,m,N,g,l,h,d) T m = d;
+#include "engine/ecs/Lighting.inc"
+#undef FIELD
+    void UpdateSun() {
+        float angle = glm::radians((clockTime - 12.f) * 15.f), az = glm::radians(sunAzimuth);
+        sunDirection = {std::sin(angle)*std::cos(az), std::cos(angle), std::sin(angle)*std::sin(az)};
+    }
 };
 
 struct SoundServiceComponent {
