@@ -163,8 +163,9 @@ glm::vec3 SceneCamera::GetForward() const {
 }
 
 std::optional<ClassType> InstanceClassFromString(const std::string& name) {
+    // Local lights use the same transform and hierarchy as other spatial instances.
     for (ClassType t : {ClassType::Folder, ClassType::Part, ClassType::MeshPart, ClassType::VfxSystem,
-                        ClassType::Sound, ClassType::ScreenGui, ClassType::Script}) {
+                        ClassType::PointLight, ClassType::SpotLight, ClassType::Sound, ClassType::ScreenGui, ClassType::Script}) {
         if (name == ClassTypeToString(t)) return t;
     }
     return std::nullopt;
@@ -177,15 +178,9 @@ InstanceProperties SerializeInstanceProperties(const World& world, entt::entity 
 
     if (const auto* c = reg.try_get<LightingComponent>(e)) {
         out.Object("lighting", [&](ObjectWriter& o, std::ostringstream&) {
-            o.Field("sunDirection", c->sunDirection).Field("sunColor", c->sunColor)
-                .Field("shadowColor", c->shadowColor).Field("ambientColor", c->ambientColor)
-                .Field("celSteps", c->celSteps).Field("celSmoothness", c->celSmoothness)
-                .Field("rimColor", c->rimColor).Field("rimStrength", c->rimStrength)
-                .Field("outlineEnabled", c->outlineEnabled).Field("outlineThickness", c->outlineThickness)
-                .Field("outlineColor", c->outlineColor).Field("shadowsEnabled", c->shadowsEnabled)
-                .Field("fogEnabled", c->fogEnabled).Field("fogStart", c->fogStart).Field("fogEnd", c->fogEnd)
-                .Field("fogColor", c->fogColor).Field("bloomEnabled", c->bloomEnabled)
-                .Field("bloomThreshold", c->bloomThreshold).Field("bloomIntensity", c->bloomIntensity);
+#define FIELD(T,m,N,g,l,h,d) o.Field(#m, c->m);
+#include "engine/ecs/Lighting.inc"
+#undef FIELD
         });
     }
     if (const auto* c = reg.try_get<SoundServiceComponent>(e)) {
@@ -202,8 +197,18 @@ InstanceProperties SerializeInstanceProperties(const World& world, entt::entity 
         out.Field("rotation", c->rotation);
         out.Field("size", c->size);
     }
+    if (const auto* c = reg.try_get<LightComponent>(e)) {
+        out.Object("light", [&](ObjectWriter& o, std::ostringstream&) {
+#define FIELD(T,m,N,g,l,h,d) o.Field(#m, c->m);
+#include "engine/ecs/Light.inc"
+#undef FIELD
+        });
+    }
     if (const auto* c = reg.try_get<PartComponent>(e)) {
         out.Object("part", [&](ObjectWriter& o, std::ostringstream&) {
+#define FIELD(T,m,N,g,l,h,d) o.Field(#m, c->m);
+#include "engine/ecs/Surface.inc"
+#undef FIELD
             o.Field("color", c->color).Field("customVertPath", c->customVertPath).Field("customFragPath", c->customFragPath)
                 .Field("locked", c->locked);
         });
@@ -265,16 +270,9 @@ void ApplyInstanceProperty(World& world, entt::entity e, const std::string& key,
     auto& reg = world.Registry();
     if (world.IsProtectedService(e)) {
         if (auto* c = reg.try_get<LightingComponent>(e); c && key == "lighting") {
-            Read(o, "sunDirection", c->sunDirection);         Read(o, "sunColor", c->sunColor);
-            Read(o, "shadowColor", c->shadowColor);           Read(o, "ambientColor", c->ambientColor);
-            Read(o, "celSteps", c->celSteps);                 Read(o, "celSmoothness", c->celSmoothness);
-            Read(o, "rimColor", c->rimColor);                 Read(o, "rimStrength", c->rimStrength);
-            Read(o, "outlineEnabled", c->outlineEnabled);     Read(o, "outlineThickness", c->outlineThickness);
-            Read(o, "outlineColor", c->outlineColor);         Read(o, "shadowsEnabled", c->shadowsEnabled);
-            Read(o, "fogEnabled", c->fogEnabled);             Read(o, "fogStart", c->fogStart);
-            Read(o, "fogEnd", c->fogEnd);                     Read(o, "fogColor", c->fogColor);
-            Read(o, "bloomEnabled", c->bloomEnabled);         Read(o, "bloomThreshold", c->bloomThreshold);
-            Read(o, "bloomIntensity", c->bloomIntensity);
+#define FIELD(T,m,N,g,l,h,d) Read(o, #m, c->m);
+#include "engine/ecs/Lighting.inc"
+#undef FIELD
         }
         if (auto* c = reg.try_get<SoundServiceComponent>(e); c && key == "soundService") {
             Read(o, "masterVolume", c->masterVolume);         Read(o, "bgmVolume", c->bgmVolume);
@@ -291,7 +289,15 @@ void ApplyInstanceProperty(World& world, entt::entity e, const std::string& key,
         world.MarkTransformDirty(e);
         return;
     }
+    if (auto* c = reg.try_get<LightComponent>(e); c && key == "light") {
+#define FIELD(T,m,N,g,l,h,d) Read(o, #m, c->m);
+#include "engine/ecs/Light.inc"
+#undef FIELD
+    }
     if (auto* c = reg.try_get<PartComponent>(e); c && key == "part") {
+#define FIELD(T,m,N,g,l,h,d) Read(o, #m, c->m);
+#include "engine/ecs/Surface.inc"
+#undef FIELD
         Read(o, "color", c->color);
         Read(o, "customVertPath", c->customVertPath);
         Read(o, "customFragPath", c->customFragPath);
@@ -354,7 +360,7 @@ void ApplyInstanceProperty(World& world, entt::entity e, const std::string& key,
 bool IsInstanceProperty(const std::string& key) {
     static constexpr const char* kKeys[] = {
         "name", "position", "rotation", "size", "part", "physics", "mesh", "animator", "sound", "gui", "script", "vfx",
-        "lighting", "soundService"
+        "lighting", "soundService", "light"
     };
     return std::any_of(std::begin(kKeys), std::end(kKeys), [&](const char* k) { return key == k; });
 }
