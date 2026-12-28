@@ -35,7 +35,7 @@ int main(){
     CHECK(lua.Start(source));
     lua.ExecuteSnippet(R"lua(
         assert(LightingPresets.Apply("FrutigerAero"))
-        Lighting.Exposure = 2
+        Lighting.Exposure = 4
         local saved = LightingPresets.Save()
         assert(LightingPresets.Apply("Noir"))
         assert(not LightingPresets.Apply("invalid"))
@@ -54,9 +54,9 @@ int main(){
         p.UVScale = 2
     )lua");
     lua.Step(.5f);
-    CHECK(std::abs(source.GetLightingSettings().exposure-1.5f)<.001f);
+    CHECK(std::abs(source.GetLightingSettings().exposure-(BuiltinLighting(5).exposure+4.f)*.5f)<.001f);
     lua.Step(.5f);
-    CHECK(source.GetLightingSettings().exposure==2.f);
+    CHECK(source.GetLightingSettings().exposure==4.f);
     lua.Stop();
     ToggleAero(source);
     SceneCamera cam;
