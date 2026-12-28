@@ -26,14 +26,18 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "engine/core/Log.hpp"
+#include "engine/terrain/TerrainData.hpp"
 
 namespace velvet {
 
@@ -167,8 +171,9 @@ public:
 
 class SpatialQueryBodyFilter final : public JPH::BodyFilter {
 public:
-    SpatialQueryBodyFilter(const World& world, const SpatialFilter* filter, bool defaultRespectCanCollide)
+    SpatialQueryBodyFilter(const World& world, const SpatialFilter* filter, bool defaultRespectCanCollide, bool partsOnly = false)
         : m_world(world)
+        , m_partsOnly(partsOnly)
         , m_hasFilter(filter != nullptr)
         , m_filterType(filter ? filter->filterType : SpatialFilterType::Exclude)
         , m_respectCanCollide(filter ? filter->respectCanCollide : defaultRespectCanCollide) {
@@ -188,6 +193,7 @@ public:
         if (m_respectCanCollide && inBody.IsSensor()) return false;
         const entt::entity e = UserDataToEntity(inBody.GetUserData());
         if (!m_world.IsValid(e)) return false;
+        if (m_partsOnly && m_world.Registry().all_of<TerrainComponent>(e)) return false;
         if (!m_hasFilter) return true;
 
         const bool inSet = m_entities.contains(e);
@@ -199,6 +205,7 @@ public:
 
 private:
     const World&                      m_world;
+    bool                              m_partsOnly;
     bool                              m_hasFilter;
     SpatialFilterType                 m_filterType;
     bool                              m_respectCanCollide;
@@ -256,6 +263,15 @@ struct PhysicsWorld::Impl {
 
     std::unordered_map<entt::entity, JPH::BodyID> entityToBody;
     MeshColliderProvider meshProvider;
+
+    // The collider of the Terrain and what it was built from
+    struct TerrainBody {
+        entt::entity entity = entt::null;
+        JPH::BodyID body;
+        uint64_t heights = 0;
+        float worldSize = 0.0f, maxHeight = 0.0f;
+        glm::vec3 position{0.0f};
+    } terrain;
 
     glm::vec3 gravity{0.0f, -19.62f, 0.0f};
     float accumulator = 0.0f;
@@ -334,6 +350,8 @@ struct PhysicsWorld::Impl {
         bcs.mFriction = std::max(0.0f, phys.friction);
         bcs.mRestitution = std::clamp(phys.restitution, 0.0f, 1.0f);
         bcs.mUserData = EntityToUserData(entity);
+        // Terrain is a surface without thickness: small, fast Parts would skip through it between two steps
+        if (terrain.entity != entt::null) bcs.mMotionQuality = JPH::EMotionQuality::LinearCast;
         if (!phys.anchored) {
             bcs.mLinearVelocity = ToJolt(phys.linearVelocity);
             bcs.mAngularVelocity = ToJolt(phys.angularVelocity);
@@ -361,7 +379,139 @@ struct PhysicsWorld::Impl {
         entityToBody.erase(it);
     }
 
+    static JPH::ShapeRefC BuildTerrainShape(const TerrainSurface& surface) {
+        // Jolt stores 8 bits per height, relative to the range of each block of 2x2 cells. With 513
+        // samples those blocks are small enough to stay within a few millimeters; a 257 grid is
+        // subdivided, which keeps its exact surface. Jolt pads the odd count with empty samples.
+        // Only blocks on steep cliffs span so much height that it would show: those become a mesh.
+        constexpr int kSamples = 513, kBlock = 2;
+        constexpr float kMaxBlockRange = 4.0f; // Times 1/510 is the largest error
+        const TerrainGrid& grid = *surface.grid;
+        const int step = (kSamples - 1) / (grid.Resolution() - 1);
+        JPH::HeightFieldShapeSettings settings;
+        settings.mSampleCount = kSamples;
+        settings.mBlockSize = kBlock;
+        settings.mBitsPerSample = 8;
+        settings.mOffset = JPH::Vec3(-surface.size * 0.5f, 0.0f, -surface.size * 0.5f);
+        const float cell = surface.size / static_cast<float>(kSamples - 1);
+        settings.mScale = JPH::Vec3(cell, surface.heightStep, cell);
+        settings.mHeightSamples.resize(static_cast<size_t>(kSamples) * kSamples);
+        for (int z = 0; z < kSamples; ++z) {
+            for (int x = 0; x < kSamples; ++x) {
+                // Halfway points lie on an edge of the drawn triangles: a side of the cell or its diagonal
+                const int x0 = x / step, z0 = z / step, x1 = x0 + (x % step != 0), z1 = z0 + (z % step != 0);
+                settings.mHeightSamples[static_cast<size_t>(z) * kSamples + x] = 0.5f * (static_cast<float>(grid.Height(x0, z0)) + static_cast<float>(grid.Height(x1, z1)));
+            }
+        }
+
+        std::vector<uint8_t> steep(settings.mHeightSamples.size(), 0);
+        const auto at = [](int x, int z) { return static_cast<size_t>(z) * kSamples + x; };
+        bool anySteep = false;
+        for (int bz = 0; bz < kSamples; bz += kBlock) {
+            for (int bx = 0; bx < kSamples; bx += kBlock) {
+                const int x1 = std::min(bx + kBlock, kSamples - 1), z1 = std::min(bz + kBlock, kSamples - 1);
+                float low = FLT_MAX, high = -FLT_MAX;
+                for (int z = bz; z <= z1; ++z) for (int x = bx; x <= x1; ++x) {
+                    low = std::min(low, settings.mHeightSamples[at(x, z)]);
+                    high = std::max(high, settings.mHeightSamples[at(x, z)]);
+                }
+                if ((high - low) * surface.heightStep <= kMaxBlockRange) continue;
+                anySteep = true;
+                for (int z = bz; z <= z1; ++z) for (int x = bx; x <= x1; ++x) steep[at(x, z)] = 1;
+            }
+        }
+
+        const auto finish = [](const JPH::ShapeSettings::ShapeResult& result) -> JPH::ShapeRefC {
+            if (result.IsValid()) return result.Get();
+            Logger::Error(std::string("Could not build the Terrain collider: ") + (result.HasError() ? result.GetError().c_str() : ""));
+            return nullptr;
+        };
+        if (!anySteep) return finish(settings.Create());
+
+        // A triangle leaves the height field with any of its corners
+        JPH::VertexList vertices;
+        JPH::IndexedTriangleList triangles;
+        std::vector<int> vertexOf(steep.size(), -1);
+        const auto vertex = [&](int x, int z) {
+            int& index = vertexOf[at(x, z)];
+            if (index < 0) {
+                index = static_cast<int>(vertices.size());
+                vertices.push_back(JPH::Float3(settings.mOffset.GetX() + static_cast<float>(x) * cell, settings.mHeightSamples[at(x, z)] * surface.heightStep, settings.mOffset.GetZ() + static_cast<float>(z) * cell));
+            }
+            return static_cast<JPH::uint32>(index);
+        };
+        for (int z = 0; z + 1 < kSamples; ++z) {
+            for (int x = 0; x + 1 < kSamples; ++x) {
+                const bool diagonal = steep[at(x, z)] || steep[at(x + 1, z + 1)];
+                if (diagonal || steep[at(x, z + 1)]) triangles.push_back(JPH::IndexedTriangle(vertex(x, z), vertex(x, z + 1), vertex(x + 1, z + 1)));
+                if (diagonal || steep[at(x + 1, z)]) triangles.push_back(JPH::IndexedTriangle(vertex(x, z), vertex(x + 1, z + 1), vertex(x + 1, z)));
+            }
+        }
+        bool anyFlat = false;
+        for (size_t i = 0; i < steep.size(); ++i) {
+            if (steep[i]) settings.mHeightSamples[i] = JPH::HeightFieldShapeConstants::cNoCollisionValue;
+            else anyFlat = true;
+        }
+        const JPH::ShapeRefC cliffs = finish(JPH::MeshShapeSettings(std::move(vertices), std::move(triangles)).Create());
+        if (!cliffs || !anyFlat) return cliffs;
+        const JPH::ShapeRefC ground = finish(settings.Create());
+        if (!ground) return nullptr;
+        JPH::StaticCompoundShapeSettings both;
+        both.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), ground.GetPtr());
+        both.AddShape(JPH::Vec3::sZero(), JPH::Quat::sIdentity(), cliffs.GetPtr());
+        return finish(both.Create());
+    }
+
+    void RemoveTerrain() {
+        if (terrain.entity == entt::null || !physicsSystem) { terrain = {}; return; }
+        JPH::BodyInterface& bi = physicsSystem->GetBodyInterface();
+        const JPH::AABox area = bi.GetTransformedShape(terrain.body).GetWorldSpaceBounds();
+        bi.RemoveBody(terrain.body);
+        bi.DestroyBody(terrain.body);
+        bi.ActivateBodiesInAABox(area, {}, {}); // What rested on it falls
+        terrain = {};
+    }
+
+    // Builds, moves or removes the collider when the Terrain is not the one it was made for
+    void SyncTerrain(World& world) {
+        if (!running || !physicsSystem) return;
+        const entt::entity entity = FindTerrain(world);
+        const TerrainComponent* component = entity != entt::null ? &world.Registry().get<TerrainComponent>(entity) : nullptr;
+        if (!component || !component->grid) { RemoveTerrain(); return; }
+
+        TerrainBody now;
+        now.entity = entity;
+        now.heights = component->grid->HeightVersion();
+        now.worldSize = component->worldSize;
+        now.maxHeight = component->maxHeight;
+        now.position = glm::vec3(world.GetWorldMatrix(entity)[3]);
+        const bool sameShape = terrain.entity == entity && terrain.heights == now.heights && terrain.worldSize == now.worldSize && terrain.maxHeight == now.maxHeight;
+        if (sameShape && terrain.position == now.position) return;
+
+        JPH::BodyInterface& bi = physicsSystem->GetBodyInterface();
+        if (sameShape) {
+            now.body = terrain.body;
+            const JPH::AABox before = bi.GetTransformedShape(now.body).GetWorldSpaceBounds();
+            bi.SetPosition(now.body, ToJoltR(now.position), JPH::EActivation::DontActivate);
+            bi.ActivateBodiesInAABox(before, {}, {});
+        } else {
+            RemoveTerrain();
+            const JPH::ShapeRefC shape = BuildTerrainShape(TerrainSurface(*component, now.position));
+            if (!shape) return;
+            JPH::BodyCreationSettings bcs(shape.GetPtr(), ToJoltR(now.position), JPH::Quat::sIdentity(), JPH::EMotionType::Static, Layers::NON_MOVING);
+            bcs.mFriction = PhysicsBodyComponent{}.friction;
+            bcs.mRestitution = PhysicsBodyComponent{}.restitution;
+            bcs.mUserData = EntityToUserData(entity);
+            now.body = bi.CreateAndAddBody(bcs, JPH::EActivation::DontActivate);
+            if (now.body.IsInvalid()) return;
+            for (const auto& [part, body] : entityToBody) bi.SetMotionQuality(body, JPH::EMotionQuality::LinearCast);
+        }
+        terrain = now;
+        bi.ActivateBodiesInAABox(bi.GetTransformedShape(terrain.body).GetWorldSpaceBounds(), {}, {});
+    }
+
     void ReconcileEntities(World& world) {
+        SyncTerrain(world);
         std::vector<entt::entity> toRemove;
         for (const auto& [ent, bodyId] : entityToBody) {
             if (!world.IsValid(ent) ||
@@ -445,6 +595,7 @@ void PhysicsWorld::Start(World& world) {
     m_impl->running = true;
 
     world.UpdateTransforms();
+    m_impl->SyncTerrain(world);
     auto view = world.Registry().view<TransformComponent, PhysicsBodyComponent>();
     for (entt::entity e : view) {
         m_impl->CreateBodyForEntity(world, e);
@@ -461,6 +612,7 @@ void PhysicsWorld::Stop() {
 
     if (m_impl->physicsSystem) {
         JPH::BodyInterface& bi = m_impl->physicsSystem->GetBodyInterface();
+        m_impl->RemoveTerrain();
         for (const auto& [ent, id] : m_impl->entityToBody) {
             if (bi.IsAdded(id)) {
                 bi.RemoveBody(id);
@@ -536,6 +688,7 @@ std::vector<TouchEvent> PhysicsWorld::ConsumeTouchEvents() {
 
 void PhysicsWorld::SyncEntityHierarchy(World& world, entt::entity entity) {
     if (!m_impl->running || !world.IsValid(entity)) return;
+    if (world.Registry().all_of<TerrainComponent>(entity)) m_impl->SyncTerrain(world);
 
     bool inWorkspace = world.IsDescendantOf(entity, world.GetWorkspace());
     if (inWorkspace) {
@@ -557,6 +710,11 @@ void PhysicsWorld::SyncEntityHierarchy(World& world, entt::entity entity) {
 
 void PhysicsWorld::SyncEntityTransform(World& world, entt::entity entity, bool sizeChanged) {
     if (!m_impl->running || !m_impl->physicsSystem || !world.IsValid(entity)) return;
+    if (world.Registry().all_of<TerrainComponent>(entity)) {
+        m_impl->SyncTerrain(world);
+        for (entt::entity child : world.GetChildren(entity)) SyncEntityTransform(world, child, false);
+        return;
+    }
 
     auto it = m_impl->entityToBody.find(entity);
     if (it == m_impl->entityToBody.end()) {
@@ -630,6 +788,7 @@ void PhysicsWorld::SyncEntityPhysicsProps(World& world, entt::entity entity) {
 
 void PhysicsWorld::SyncEntityDestroyed(entt::entity entity) {
     if (!m_impl) return;
+    if (entity != entt::null && entity == m_impl->terrain.entity) m_impl->RemoveTerrain();
     m_impl->RemoveBodyForEntity(entity);
 }
 
@@ -684,7 +843,30 @@ std::optional<RaycastHit> PhysicsWorld::Raycast(
     result.position = FromJoltR(hitPos);
     result.normal = glm::normalize(FromJolt(hitNormal));
     result.distance = hit.mFraction * rayLen;
+    if (hitEntity == m_impl->terrain.entity) {
+        // Exactly the point that is drawn and that GetHeightAt returns
+        const TerrainSurface surface(world.Registry().get<TerrainComponent>(hitEntity), m_impl->terrain.position);
+        const float start = std::max(0.0f, result.distance - 1.0f);
+        const glm::vec3 unit = direction / rayLen;
+        if (const auto exact = surface.Raycast(origin + unit * start, unit, std::min(rayLen - start, 2.0f))) {
+            result.position = exact->position;
+            result.normal = exact->normal;
+            result.distance = start + exact->distance;
+        }
+    }
     return result;
+}
+
+std::optional<float> PhysicsWorld::TerrainColliderHeight(float x, float z) const {
+    if (!m_impl->running || m_impl->terrain.entity == entt::null) return std::nullopt;
+    JPH::BodyLockRead lock(m_impl->physicsSystem->GetBodyLockInterface(), m_impl->terrain.body);
+    if (!lock.Succeeded()) return std::nullopt;
+    const JPH::Shape* shape = lock.GetBody().GetShape();
+    const float top = m_impl->terrain.maxHeight + 1.0f, length = top + 1.0f;
+    const JPH::RayCast down{ToJolt(glm::vec3(x - m_impl->terrain.position.x, top, z - m_impl->terrain.position.z)) - shape->GetCenterOfMass(), JPH::Vec3(0, -length, 0)};
+    JPH::RayCastResult hit;
+    if (!shape->CastRay(down, JPH::SubShapeIDCreator(), hit)) return std::nullopt;
+    return m_impl->terrain.position.y + top - hit.mFraction * length;
 }
 
 std::vector<entt::entity> PhysicsWorld::GetPartBoundsInBox(
@@ -708,7 +890,7 @@ std::vector<entt::entity> PhysicsWorld::GetPartBoundsInBox(
     JPH::CollideShapeSettings settings;
     settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
     JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
-    SpatialQueryBodyFilter bodyFilter(world, filter, false);
+    SpatialQueryBodyFilter bodyFilter(world, filter, false, true);
 
     m_impl->physicsSystem->GetNarrowPhaseQuery().CollideShape(
         &boxShape, JPH::Vec3::sReplicate(1.0f), transform, settings, ToJoltR(pos), collector, {}, {}, bodyFilter
@@ -746,7 +928,7 @@ std::vector<entt::entity> PhysicsWorld::GetPartBoundsInRadius(
     JPH::CollideShapeSettings settings;
     settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
     JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
-    SpatialQueryBodyFilter bodyFilter(world, filter, false);
+    SpatialQueryBodyFilter bodyFilter(world, filter, false, true);
 
     m_impl->physicsSystem->GetNarrowPhaseQuery().CollideShape(
         &sphereShape, JPH::Vec3::sReplicate(1.0f), transform, settings, ToJoltR(position), collector, {}, {}, bodyFilter

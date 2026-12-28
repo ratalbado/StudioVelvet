@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "engine/core/Json.hpp"
+#include "engine/terrain/TerrainData.hpp"
 
 namespace velvet {
 
@@ -31,6 +32,7 @@ UndoRedoStack::State UndoRedoStack::Capture(const World& world, uint64_t uuid) {
     s.next = world.GetUuid(h.nextSibling);
     s.className = ClassTypeToString(world.Registry().get<InstanceComponent>(e).classType);
     s.properties = SerializeInstanceProperties(world, e);
+    if (const auto* terrain = world.Registry().try_get<TerrainComponent>(e)) s.grid = terrain->grid;
     return s;
 }
 
@@ -96,7 +98,12 @@ bool UndoRedoStack::Commit(const World& world, std::vector<uint64_t> selection) 
 
     for (Change& c : step.changes) {
         c.after = Capture(world, c.uuid);
-        if (!c.before.exists || !c.after.exists) continue;
+        const TerrainGridPtr gridBefore = std::move(c.before.grid), gridAfter = std::move(c.after.grid);
+        if (!c.before.exists || !c.after.exists) {
+            if (gridBefore) c.before.properties.emplace_back("terrainGrid", JsonEscape(EncodeTerrainText(*gridBefore)));
+            if (gridAfter) c.after.properties.emplace_back("terrainGrid", JsonEscape(EncodeTerrainText(*gridAfter)));
+            continue;
+        }
         // Keep only what differs: smaller, and other edits to the same Instance stay
         InstanceProperties before, after;
         for (auto& [key, json] : c.after.properties) {
@@ -104,6 +111,13 @@ bool UndoRedoStack::Commit(const World& world, std::vector<uint64_t> selection) 
             if (old && *old == json) continue;
             if (old) before.emplace_back(key, *old);
             after.emplace_back(key, std::move(json));
+        }
+        if (gridBefore && gridAfter) {
+            if (const TerrainChange change = DiffTerrain(*gridBefore, *gridAfter); !change.rect.Empty()) {
+                const bool sameSize = gridBefore->Resolution() == gridAfter->Resolution();
+                before.emplace_back("terrainGrid", JsonEscape(sameSize ? EncodeTerrainText(*gridBefore, change) : EncodeTerrainText(*gridBefore)));
+                after.emplace_back("terrainGrid", JsonEscape(EncodeTerrainText(*gridAfter, change)));
+            }
         }
         c.before.properties = std::move(before);
         c.after.properties = std::move(after);
@@ -140,6 +154,10 @@ void UndoRedoStack::Cancel(World& world) {
     for (const uint64_t uuid : FindCreated(world)) step.changes.push_back(Change{uuid, {}, Capture(world, uuid)});
     m_open = {};
     ApplyStep(world, step, false, {});
+    for (const Change& c : step.changes) {
+        auto* terrain = c.before.grid ? world.Registry().try_get<TerrainComponent>(world.FindByUuid(c.uuid)) : nullptr;
+        if (terrain) terrain->grid = c.before.grid;
+    }
 }
 
 void UndoRedoStack::Clear() {

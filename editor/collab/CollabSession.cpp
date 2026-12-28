@@ -6,9 +6,11 @@
 
 #include "editor/collab/DirectTransport.hpp"
 #include "editor/collab/OnlineTransport.hpp"
+#include "engine/core/Json.hpp"
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 #include "engine/core/Uuid.hpp"
+#include "engine/terrain/TerrainData.hpp"
 
 namespace fs = std::filesystem;
 
@@ -512,6 +514,14 @@ SceneOps CollabSession::Correction(const SceneOp& rejected) const {
             const bool changed = std::any_of(rejected.properties.begin(), rejected.properties.end(), [&](const auto& p) { return p.first == property.first; });
             if (changed) fix.properties.push_back(std::move(property));
         }
+        const auto* terrain = m_world.Registry().try_get<TerrainComponent>(e);
+        for (const auto& [key, json] : rejected.properties) {
+            if (key != "terrainGrid" || !terrain || !terrain->grid) continue;
+            // The same rectangle as it is here. All of it if theirs has another resolution or makes no sense.
+            const auto change = json.size() > 2 ? PeekTerrainText(json.substr(1, json.size() - 2)) : std::nullopt;
+            const bool whole = !change || change->resolution != terrain->grid->Resolution();
+            fix.properties.emplace_back(key, JsonEscape(whole ? EncodeTerrainText(*terrain->grid) : EncodeTerrainText(*terrain->grid, *change)));
+        }
         return {fix};
     }
     return SceneSync::DescribeSubtree(m_world, rejected.uuid); // Creating what exists already updates it
@@ -706,7 +716,7 @@ void CollabSession::SendOps(const SceneOps& ops) {
 }
 
 void CollabSession::SendSnapshot(PeerId id) {
-    const std::string scene = SerializeScene(m_world, m_local.camera);
+    const std::string scene = SerializeScene(m_world, m_local.camera, true);
     if (scene.size() > kMaxSceneText) { Logger::Error("The scene is too large for Team Create."); return; }
     ByteWriter w = Message(Msg::Snapshot);
     w.Text(m_scenePath).Text(scene);

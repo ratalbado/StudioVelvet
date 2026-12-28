@@ -41,12 +41,17 @@ bool IsInstanceProperty(const std::string& key);
 // Classes that can be created, i.e. not services
 std::optional<ClassType> InstanceClassFromString(const std::string& name);
 
-std::string SerializeScene(const World& world, const SceneCamera& camera);
+// A Terrain keeps its heights and paint in a .terrain file of its own. Scene text has only a hash
+// of them, or all of them with `embedTerrain` (auto-save, joining a Team Create session).
+std::string SerializeScene(const World& world, const SceneCamera& camera, bool embedTerrain = false);
 
 // Checks the whole file first, so `world` is left untouched when this returns false.
 bool DeserializeScene(const std::string& json, World& world, SceneCamera& camera, std::string& error);
 
-bool SaveSceneFile(const std::string& path, const World& world, const SceneCamera& camera);
-bool LoadSceneFile(const std::string& path, World& world, SceneCamera& camera);
+// `path` is relative to the project folder `root`, empty for the current directory.
+bool SaveSceneFile(const std::string& path, const World& world, const SceneCamera& camera, const std::string& root = "");
+bool LoadSceneFile(const std::string& path, World& world, SceneCamera& camera); // Terrain comes from the current directory
+// Where SaveSceneFile puts the grid of `terrain`: "scenes/main.scene.json" -> "assets/terrain/main.terrain"
+std::string TerrainFilePath(const World& world, entt::entity terrain, const std::string& scenePath);
 
 } // namespace velvet

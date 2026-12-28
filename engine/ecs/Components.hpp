@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -13,6 +14,8 @@
 #include "engine/vfx/VfxTypes.hpp"
 
 namespace velvet {
+
+class TerrainGrid;
 
 enum class ClassType : uint8_t {
     DataModel,
@@ -28,7 +31,8 @@ enum class ClassType : uint8_t {
     VfxSystem,
     Sound,
     ScreenGui,
-    Script, ModuleScript, PointLight, SpotLight, AreaLight, EmissiveLight
+    Script, ModuleScript, PointLight, SpotLight, AreaLight, EmissiveLight,
+    Terrain
 };
 
 inline const char* ClassTypeToString(ClassType type) {
@@ -52,6 +56,7 @@ inline const char* ClassTypeToString(ClassType type) {
         case ClassType::SpotLight: return "SpotLight";
         case ClassType::Script:       return "Script";
         case ClassType::ModuleScript: return "ModuleScript";
+        case ClassType::Terrain:      return "Terrain";
     }
     return "Instance";
 }
@@ -135,6 +140,16 @@ struct PartComponent {
 #include "engine/ecs/Surface.inc"
 #undef FIELD
     int         shape  = 1;     // Enum.PartType: 0=Ball, 1=Block, 2=Cylinder, 3=Wedge. Transparency is in Surface.inc
+};
+
+// The ground of a Workspace, at most one. Centered on the Position of the Instance along x and z,
+// its lowest possible point is Position.Y. Never rotated or scaled. See engine/terrain/TerrainData.hpp.
+struct TerrainComponent {
+    float worldSize    = 512.0f;
+    float maxHeight    = 100.0f;
+    bool  waterEnabled = false;
+    float waterLevel   = -4.0f; // World Y
+    std::shared_ptr<const TerrainGrid> grid; // Shared between worlds, change it only through EditTerrainGrid
 };
 
 struct MeshPartComponent {

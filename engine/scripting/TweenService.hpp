@@ -52,7 +52,7 @@ struct TweenPropertyTrack {
     std::string   attrName; // Used only for Attr* tracks
 
     // Used only for Field* tracks: which component, and where the value is inside it
-    uint8_t  fieldOwner  = 0; // 1 = Lighting, 2 = light, 3 = Part
+    uint8_t  fieldOwner  = 0; // 1 = Lighting, 2 = light, 3 = Part, 4 = Terrain
     uint32_t fieldOffset = 0;
     float    fieldMin = 0.0f, fieldMax = 0.0f;
     bool     isDirection = false, updatesSun = false;

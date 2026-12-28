@@ -193,7 +193,7 @@ void StudioApp::UpdateAutosave() {
     if (!dirty) { RemoveAutosave(); return; } // An autosave on disk always means "work that was not saved"
 
     fs::remove_all(AutosaveFiles(m_project), ec);
-    bool ok = WriteFileAtomic(AutosaveScene(m_project), SerializeScene(m_editWorld, CurrentSceneCamera()));
+    bool ok = WriteFileAtomic(AutosaveScene(m_project), SerializeScene(m_editWorld, CurrentSceneCamera(), true));
     for (const OpenTextFile& f : m_openFiles) {
         if (f.text != f.saved) ok &= WriteFileAtomic(AutosaveFiles(m_project) / PathFromUtf8(f.path), f.text);
     }

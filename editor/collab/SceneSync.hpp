@@ -3,9 +3,11 @@
 // Finds what changed in a World since the last sync, as small operations that name Instances by
 // UUID, and applies such operations from teammates.
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -49,7 +51,8 @@ public:
 
     // Local changes since the last call. They count as synced from then on.
     SceneOps TakeStructureChanges(const World& world); // Created, deleted and moved Instances
-    SceneOps TakePropertyChanges(const World& world, uint64_t uuid, bool skipTransform = false);
+    // `dragging`: leaves out the transform, and sends terrain strokes only as often as the network can take
+    SceneOps TakePropertyChanges(const World& world, uint64_t uuid, bool dragging = false);
     SceneOps TakeNextPropertyChanges(const World& world, size_t count); // A few Instances per call, in turns
 
     // Applies a teammate's operation. False (and no change) if it does not fit the scene any more.
@@ -65,11 +68,13 @@ private:
     struct Node {
         uint64_t parent = 0;
         std::map<std::string, std::string> properties; // As JSON text
+        std::shared_ptr<const TerrainGrid> grid;       // Changes go out as the rectangle that differs
     };
     void Remember(const World& world, entt::entity entity);
 
     std::unordered_map<uint64_t, Node> m_nodes;
     std::vector<uint64_t> m_turn; // Instances still to check in this round
+    std::chrono::steady_clock::time_point m_nextTerrain{};
 };
 
 } // namespace velvet

@@ -258,6 +258,11 @@ GameExportResult ExportGame(const World& scene, const SceneCamera& camera, const
         scene.CloneTo(world);
         AssetCollector assets(project);
         CollectSceneAssets(world, assets);
+        std::vector<std::string> terrainFiles; // Written with the scene from what is loaded, never copied from the project
+        for (const entt::entity e : world.Registry().view<TerrainComponent>()) {
+            terrainFiles.push_back(TerrainFilePath(world, e, options.manifest.startupScene));
+            assets.MarkEmbedded(terrainFiles.back());
+        }
         if (IsFile(project / "assets/fonts/default.ttf")) assets.AddProjectFile("assets/fonts/default.ttf"); // Loaded by the HUD
         if (options.includeAllAssets) {
             for (const std::string& asset : assets.ProjectAssets()) assets.AddProjectFile(asset);
@@ -275,8 +280,9 @@ GameExportResult ExportGame(const World& scene, const SceneCamera& camera, const
         for (const auto& [target, source] : assets.Files()) {
             fs::copy_file(source, prepare(output / PathFromUtf8(target)), fs::copy_options::overwrite_existing);
         }
-        const fs::path sceneFile = prepare(output / PathFromUtf8(options.manifest.startupScene));
-        if (!SaveSceneFile(PathToUtf8(sceneFile), world, camera)) throw std::runtime_error("Could not write the scene file.");
+        prepare(output / PathFromUtf8(options.manifest.startupScene));
+        for (const std::string& file : terrainFiles) fs::remove(prepare(output / PathFromUtf8(file)));
+        if (!SaveSceneFile(options.manifest.startupScene, world, camera, PathToUtf8(output))) throw std::runtime_error("Could not write the scene file.");
         if (!SaveGameManifest(prepare(output / GameManifest::kFileName), options.manifest)) {
             throw std::runtime_error("Could not write game.manifest.json.");
         }
