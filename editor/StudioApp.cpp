@@ -102,6 +102,8 @@ bool StudioApp::Init(const std::string& projectToOpen) {
 void StudioApp::EnterPlayMode() {
     if (m_isPlaying) return;
 
+    EndStroke(true);
+    EndWaterDrag(true);
     if (m_drag.kind != DragKind::None) EndDrag(true);
     EndPropertyEdit();
     m_audio.StopWorld(&m_editWorld);
@@ -291,7 +293,8 @@ void StudioApp::Run() {
             m_wasEditingItem = editing;
             if (!editing) EndPropertyEdit();
         }
-        m_uiInteracting = !m_showHub && (IsTransforming() || ImGui::IsAnyItemActive());
+        EndWaterDrag();
+        m_uiInteracting = !m_showHub && (IsTransforming() || m_stroke.IsActive() || ImGui::IsAnyItemActive());
         DrawJoinModal();
         DrawUnsavedModal();
         if (m_settingsChanged && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) { m_settingsChanged = false; SaveSettings(); }
@@ -321,6 +324,7 @@ void StudioApp::Shutdown() {
     m_audio.Shutdown();
     m_vfx.Shutdown();
     m_anim.Shutdown();
+    m_ring.Destroy();
     m_viewportFbo.Destroy();
     m_renderer.Shutdown();
 

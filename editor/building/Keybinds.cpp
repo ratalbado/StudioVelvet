@@ -44,6 +44,8 @@ constexpr ActionInfo kActions[] = {
     {"Settings",         "Settings",                 "Studio", {kCtrl | ImGuiKey_Comma, 0}, false, false},
     {"ReloadUi",         "Reload game UI",           "Studio", {kCtrl | kShift | ImGuiKey_R, 0}, false, false},
     {"Performance",      "Performance numbers",      "View",  {ImGuiKey_F3, 0}, true, false},
+    {"BrushSmaller",     "Smaller terrain brush",    "Tools", {ImGuiKey_LeftBracket, 0}, false, true},
+    {"BrushLarger",      "Larger terrain brush",     "Tools", {ImGuiKey_RightBracket, 0}, false, true},
 };
 static_assert(std::size(kActions) == static_cast<size_t>(Action::Count));
 

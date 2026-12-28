@@ -122,6 +122,7 @@ Icon IconFor(ClassType type) {
         case ClassType::ScreenGui:    return Icon::ScreenGui;
         case ClassType::Script:       return Icon::Script;
         case ClassType::ModuleScript: return Icon::ModuleScript;
+        case ClassType::Terrain:      return Icon::Terrain;
     }
     return Icon::File;
 }
@@ -144,6 +145,7 @@ ImVec4 IconColor(ClassType type, bool light) {
         case ClassType::ScreenGui:    c = {0.96f, 0.62f, 0.86f, 1.0f}; break;
         case ClassType::Script:       c = {0.72f, 0.58f, 0.98f, 1.0f}; break;
         case ClassType::ModuleScript: c = {0.46f, 0.72f, 1.00f, 1.0f}; break;
+        case ClassType::Terrain:      c = {0.52f, 0.82f, 0.38f, 1.0f}; break;
     }
     return light ? ImVec4(c.x * 0.68f, c.y * 0.68f, c.z * 0.72f, 1.0f) : c;
 }
@@ -260,6 +262,14 @@ void DrawIcon(ImDrawList* draw, Icon icon, ImVec2 center, float size, ImU32 colo
         case Icon::Code: path({{5, 4}, {1.6f, 8}, {5, 12}}, false); path({{11, 4}, {14.4f, 8}, {11, 12}}, false); line(9.4f, 2.8f, 6.6f, 13.2f); break;
         case Icon::Check: path({{3, 8.4f}, {6.6f, 12}, {13.2f, 4.4f}}, false); break;
         case Icon::More: dot(3.6f, 8, 1.3f); dot(8, 8, 1.3f); dot(12.4f, 8, 1.3f); break;
+        case Icon::Terrain: path({{1.4f, 13}, {5.6f, 5}, {8.4f, 9.4f}, {10.6f, 6.6f}, {14.6f, 13}}, true, true); circle(12.4f, 3.4f, 1.3f); break;
+        case Icon::TerrainRaise: path({{1.4f, 13.6f}, {4.6f, 12.6f}, {8, 8.6f}, {11.4f, 12.6f}, {14.6f, 13.6f}}, false); line(8, 6.4f, 8, 3.4f); tri({8, 0.9f}, {5.8f, 3.9f}, {10.2f, 3.9f}); break;
+        case Icon::TerrainSmooth: path({{1.4f, 5.4f}, {3.6f, 2.6f}, {5.4f, 5.8f}, {7.6f, 2.6f}, {9.6f, 5.8f}, {11.8f, 2.6f}, {14.6f, 5.4f}}, false); path({{1.4f, 12.6f}, {4.6f, 11}, {8, 10.4f}, {11.4f, 11}, {14.6f, 12.6f}}, false); break;
+        case Icon::TerrainFlatten: line(1.4f, 12, 14.6f, 12); line(8, 2, 8, 6.6f); tri({8, 9.6f}, {5.8f, 6.4f}, {10.2f, 6.4f}); break;
+        case Icon::TerrainErode: path({{1.4f, 5}, {5.4f, 6}, {8, 13}, {10.6f, 6}, {14.6f, 5}}, false); line(4.4f, 1.6f, 3.6f, 3.4f); line(8.4f, 2.2f, 7.6f, 5.4f); line(12.4f, 1.6f, 11.6f, 3.4f); break;
+        case Icon::TerrainTerrace: path({{1.4f, 13}, {4.6f, 13}, {4.6f, 9.6f}, {8, 9.6f}, {8, 6.2f}, {11.4f, 6.2f}, {11.4f, 2.8f}, {14.6f, 2.8f}}, false); break;
+        case Icon::Paint: dot(8, 8, 5.6f); circle(8, 8, 6.6f); break;
+        case Icon::Water: for (const float y : {4.6f, 8.0f, 11.4f}) path({{1.4f, y}, {3.6f, y - 1.6f}, {5.8f, y}, {8, y + 1.2f}, {10.2f, y}, {12.4f, y - 1.6f}, {14.6f, y}}, false); break;
     }
 }
 

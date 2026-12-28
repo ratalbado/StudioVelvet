@@ -9,6 +9,7 @@
 
 #include "engine/core/Json.hpp"
 #include "engine/core/Log.hpp"
+#include "engine/terrain/TerrainData.hpp"
 
 namespace velvet {
 
@@ -50,8 +51,9 @@ void StudioApp::EndPropertyEdit() {
 
 void StudioApp::ClearUndo() {
     m_undo.Clear();
-    m_editingProperties = false;
+    m_editingProperties = m_draggingWater = false;
     m_drag = {};
+    m_stroke.End();
 }
 
 void StudioApp::UndoRedo(bool undo) {
@@ -106,10 +108,12 @@ void StudioApp::RunAction(Action action) {
         return;
     }
     switch (action) {
-        case Action::ToolSelect:       m_tool = Tool::Select; break;
-        case Action::ToolMove:         m_tool = Tool::Move; break;
-        case Action::ToolScale:        m_tool = Tool::Scale; break;
-        case Action::ToolRotate:       m_tool = Tool::Rotate; break;
+        case Action::ToolSelect:       m_tool = Tool::Select; SetTerrainTool(TerrainTool::None); break;
+        case Action::ToolMove:         m_tool = Tool::Move; SetTerrainTool(TerrainTool::None); break;
+        case Action::ToolScale:        m_tool = Tool::Scale; SetTerrainTool(TerrainTool::None); break;
+        case Action::ToolRotate:       m_tool = Tool::Rotate; SetTerrainTool(TerrainTool::None); break;
+        case Action::BrushSmaller:     if (IsBrushing()) ResizeBrush(1.0f / 1.15f); break;
+        case Action::BrushLarger:      if (IsBrushing()) ResizeBrush(1.15f); break;
         case Action::ToggleSpace:      m_localSpace = !m_localSpace; m_settingsChanged = true; ShowPill(m_localSpace ? "Local axes" : "World axes"); break;
         case Action::ToggleCollisions: m_collisions = !m_collisions; m_settingsChanged = true; ShowPill(m_collisions ? "Collisions on" : "Collisions off"); break;
         case Action::RotateSelection:  TurnSelected({0.0f, 1.0f, 0.0f}); break;
@@ -127,7 +131,7 @@ void StudioApp::RunAction(Action action) {
             std::vector<uint64_t> all;
             for (const entt::entity e : w.GetChildren(w.GetWorkspace())) {
                 const auto* part = w.Registry().try_get<PartComponent>(e);
-                if (!part || !part->locked) all.push_back(w.GetUuid(e));
+                if ((!part || !part->locked) && !w.Registry().all_of<TerrainComponent>(e)) all.push_back(w.GetUuid(e));
             }
             m_selection.Set(all);
             break;
@@ -151,7 +155,7 @@ void StudioApp::RunAction(Action action) {
 void StudioApp::HandleShortcuts() {
     // Letters belong to the text field while typing, to the camera while flying, and to the game
     // while playing. In a drag, only the drag's own keys count.
-    if (m_rebinding >= 0 || m_isFlying || m_drag.kind != DragKind::None || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) return;
+    if (m_rebinding >= 0 || m_isFlying || m_drag.kind != DragKind::None || m_stroke.IsActive() || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) return;
     const bool typing = ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive();
     for (int i = 0; i < Keybinds::kCount; ++i) {
         const Action action = static_cast<Action>(i);
@@ -185,6 +189,7 @@ const CollabUser* StudioApp::AnyLockedByTeammate(const std::vector<entt::entity>
 entt::entity StudioApp::ParentFor(ClassType type, entt::entity wanted) {
     World& w = ActiveWorld();
     if (type == ClassType::ScreenGui) return w.GetStarterGui();
+    if (type == ClassType::Terrain) return w.GetWorkspace();
     if (!w.IsValid(wanted) || wanted == w.GetDataModel() || wanted == w.GetLighting() || wanted == w.GetStarterGui() ||
         (wanted == w.GetSoundService() && type != ClassType::Sound)) return w.GetWorkspace();
     return wanted;
@@ -193,6 +198,11 @@ entt::entity StudioApp::ParentFor(ClassType type, entt::entity wanted) {
 void StudioApp::InsertEntity(ClassType type, entt::entity parent) {
     World& w = ActiveWorld();
     parent = ParentFor(type, parent);
+    if (const entt::entity terrain = type == ClassType::Terrain ? FindTerrain(w) : entt::null; terrain != entt::null) {
+        Select(terrain);
+        ShowPill("There is already a Terrain");
+        return;
+    }
     RecordEdit((std::string("Insert ") + ClassTypeToString(type)).c_str(), [&] {
         const entt::entity e = w.CreateInstance(type, ClassTypeToString(type), parent);
         m_undo.TrackCreated(w.GetUuid(e));
@@ -205,14 +215,15 @@ void StudioApp::InsertEntity(ClassType type, entt::entity parent) {
                 // On whatever is in the middle of the view, or a few studs ahead
                 glm::vec3 at = m_camera.position + m_camera.GetForward() * 9.0f;
                 at.y = std::max(at.y, 0.0f);
-                const auto hit = RaycastObstacles({m_camera.position, m_camera.GetForward()}, CollectObstacles(w, {e}, GetMeshBounds()));
+                const auto hit = RaycastScene(w, {m_camera.position, m_camera.GetForward()}, CollectObstacles(w, {e}, GetMeshBounds()));
                 OrientedBox box;
                 if (hit && hit->distance < 60.0f && hasBody && GetInstanceBox(w, e, GetMeshBounds(), box)) {
                     const glm::vec3 originFromCenter = glm::vec3(w.GetWorldMatrix(e)[3]) - box.center;
-                    at = PlaceOnSurface(box, glm::vec3(0.0f), *hit, m_moveSnap).center + originFromCenter;
+                    at = PlaceInScene(w, box, glm::vec3(0.0f), *hit, m_moveSnap).center + originFromCenter;
                 } else if (type == ClassType::Part) {
                     at.y = std::max(at.y, 0.5f);
                 }
+                if (const TerrainSurface ground = GetTerrainSurface(w); ground && ground.Contains(at.x, at.z)) at.y = std::max(at.y, ground.HeightAt(at.x, at.z));
                 w.SetWorldTransform(e, at, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
             }
             if (type == ClassType::MeshPart) {
@@ -252,7 +263,8 @@ void StudioApp::DeleteSelected() {
 
 void StudioApp::DuplicateSelected() {
     World& w = ActiveWorld();
-    const std::vector<entt::entity> roots = m_selection.Roots(w);
+    std::vector<entt::entity> roots = m_selection.Roots(w);
+    if (std::erase_if(roots, [&](entt::entity e) { return w.Registry().all_of<TerrainComponent>(e); })) ShowPill("There can only be one Terrain");
     if (roots.empty()) return;
     RecordEdit("Duplicate", [&] {
         std::vector<uint64_t> copies;
@@ -284,6 +296,7 @@ void StudioApp::Paste(entt::entity into) {
     RecordEdit("Paste", [&] {
         std::vector<uint64_t> pasted;
         for (const ClipboardItem& item : m_clipboard) {
+            if (!item.instances.empty() && item.instances.front().className == "Terrain" && FindTerrain(w) != entt::null) { ShowPill("There can only be one Terrain"); continue; }
             std::unordered_map<uint64_t, entt::entity> created; // By the UUID of the original
             entt::entity root = entt::null;
             for (const SceneOp& op : item.instances) {
@@ -313,7 +326,8 @@ void StudioApp::Paste(entt::entity into) {
 
 void StudioApp::GroupSelected() {
     World& w = ActiveWorld();
-    const std::vector<entt::entity> roots = m_selection.Roots(w);
+    std::vector<entt::entity> roots = m_selection.Roots(w);
+    if (std::erase_if(roots, [&](entt::entity e) { return w.Registry().all_of<TerrainComponent>(e); })) ShowPill("The Terrain stays in the Workspace");
     if (roots.empty()) return;
     if (const CollabUser* user = AnyLockedByTeammate(roots)) { ShowPill(user->name + " is editing that"); return; }
     RecordEdit("Group", [&] {
@@ -358,6 +372,7 @@ void StudioApp::ReparentSelected(entt::entity parent) {
     World& w = ActiveWorld();
     std::vector<entt::entity> roots = m_selection.Roots(w);
     std::erase_if(roots, [&](entt::entity e) { return w.IsDescendantOf(parent, e) || w.Registry().get<HierarchyComponent>(e).parent == parent; });
+    if (parent != w.GetWorkspace() && std::erase_if(roots, [&](entt::entity e) { return w.Registry().all_of<TerrainComponent>(e); })) ShowPill("The Terrain stays in the Workspace");
     if (roots.empty()) return;
     if (const CollabUser* user = AnyLockedByTeammate(roots)) { Logger::Warn("Not moved: " + user->name + " is editing it."); return; }
     RecordEdit("Move to another parent", [&] {
@@ -402,6 +417,9 @@ void StudioApp::FocusSelected() {
     if (const auto box = GetBoundingBox(w, selected, GetMeshBounds())) {
         const float distance = glm::length(box->half) / std::tan(glm::radians(m_camera.fovDeg) * 0.5f) * 1.25f;
         m_camera.FocusOn(box->center, std::clamp(distance, 3.0f, 300.0f));
+    } else if (const auto* terrain = w.Registry().try_get<TerrainComponent>(Selected())) {
+        const glm::vec3 middle(w.GetWorldMatrix(Selected())[3]);
+        m_camera.FocusOn({middle.x, TerrainSurface(*terrain, middle).HeightAt(middle.x, middle.z), middle.z}, terrain->worldSize * 0.55f);
     } else {
         m_camera.FocusOn(glm::vec3(w.GetWorldMatrix(Selected())[3]));
     }

@@ -27,18 +27,20 @@ constexpr InsertableClass kClasses[] = {
     {ClassType::Script, "Script", "Luau code"},
     {ClassType::ModuleScript, "ModuleScript", "Reusable Luau module loaded via require()"},
     {ClassType::Folder, "Folder", "Keeps things together"},
+    {ClassType::Terrain, "Terrain", "Ground to sculpt and paint, with a lake"},
     {ClassType::VfxSystem, "VfxSystem", "Particles and effects"},
     {ClassType::Sound, "Sound", "Music or a 3D sound"},
     {ClassType::ScreenGui, "ScreenGui", "Buttons, bars and text on the screen"},
 };
 
-constexpr const char* kTabs[] = {"Home", "Model", "View", "Test", "Collaborate", "Theme"};
-enum Tab { kHome, kModel, kView, kTest, kCollaborate, kTheme };
+constexpr const char* kTabs[] = {"Home", "Model", "Terrain", "View", "Test", "Collaborate", "Theme"};
+enum Tab { kHome, kModel, kTerrain, kView, kTest, kCollaborate, kTheme };
 
 ImU32 Color(ImVec4 c) { return ImGui::GetColorU32(IconColorOnTheme(c)); }
 const ImVec4 kGreen(0.30f, 0.82f, 0.45f, 1.0f), kRed(0.95f, 0.38f, 0.38f, 1.0f), kGold(1.0f, 0.80f, 0.32f, 1.0f);
 
-// A card with a caption at the bottom
+} // namespace
+
 void BeginCard() {
     ImDrawList* draw = ImGui::GetWindowDrawList();
     draw->ChannelsSplit(2);
@@ -64,6 +66,8 @@ void EndCard(const char* caption) {
     draw->ChannelsMerge();
     ImGui::SameLine(0.0f, 16.0f * s);
 }
+
+namespace {
 
 // "Move snap": Off, 0.1, ...
 template <size_t N>
@@ -201,7 +205,10 @@ void StudioApp::DrawRibbon() {
     for (int i = 0; i < static_cast<int>(std::size(kTabs)); ++i) {
         if (i == kTheme && !kShowThemeMenus) continue;
         const ImVec2 at = ImGui::GetCursorScreenPos(), size(ImGui::CalcTextSize(kTabs[i]).x + 22.0f * s, ImGui::GetFrameHeight());
-        if (ImGui::InvisibleButton(kTabs[i], size)) m_ribbonTab = i;
+        if (ImGui::InvisibleButton(kTabs[i], size)) {
+            m_ribbonTab = i;
+            if (i != kTerrain) SetTerrainTool(TerrainTool::None);
+        }
         const float hover = Animate(ImGui::GetItemID(), ImGui::IsItemHovered()), on = Animate(ImGui::GetItemID() + 1, m_ribbonTab == i);
         draw->AddText(ImVec2(at.x + 11.0f * s, at.y + (size.y - ImGui::GetFontSize()) * 0.5f),
                       ImGui::GetColorU32(Mix(ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled), ImGui::GetStyleColorVec4(ImGuiCol_Text), std::max(hover * 0.7f, on))), kTabs[i]);
@@ -301,6 +308,7 @@ void StudioApp::DrawRibbon() {
             two("Turn 90\xC2\xB0", Icon::Turn, Action::RotateSelection, "Tilt 90\xC2\xB0", Icon::Tilt, Action::TiltSelection);
             EndCard("Arrange");
             break;
+        case kTerrain: DrawTerrainTab(); break;
         case kView:
             BeginCard();
             if (RibbonButton("Lighting", Icon::Palette, "Lighting Studio", m_showLighting)) m_showLighting = !m_showLighting;

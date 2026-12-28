@@ -6,6 +6,8 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "engine/terrain/TerrainData.hpp"
+
 namespace velvet {
 
 namespace {
@@ -147,6 +149,24 @@ OrientedBox PlaceOnSurface(const OrientedBox& box, const glm::vec3& grabbed, con
             result.center += t * (SnapTo(edge, snap) - edge);
         }
     }
+    return result;
+}
+
+std::optional<SurfaceHit> RaycastScene(World& world, const Ray& ray, const std::vector<BuildObstacle>& obstacles) {
+    auto best = RaycastObstacles(ray, obstacles);
+    const TerrainSurface ground = GetTerrainSurface(world);
+    if (!ground) return best;
+    if (const auto hit = ground.Raycast(ray.origin, ray.direction, best ? best->distance : 4000.0f))
+        best = SurfaceHit{FindTerrain(world), hit->position, hit->normal, OrientedBox{{0, 0, 0}, {1, 0, 0, 0}, {0, 0, 0}}, hit->distance};
+    return best;
+}
+
+OrientedBox PlaceInScene(World& world, const OrientedBox& box, const glm::vec3& grabbed, const SurfaceHit& hit, float snap) {
+    if (!world.IsValid(hit.entity) || !world.Registry().all_of<TerrainComponent>(hit.entity)) return PlaceOnSurface(box, grabbed, hit, snap);
+    SurfaceHit level = hit;
+    level.normal = {0.0f, 1.0f, 0.0f};
+    OrientedBox result = PlaceOnSurface(box, grabbed, level, snap);
+    result.center.y = GetTerrainSurface(world).HeightAt(result.center.x, result.center.z) + result.Extent({0.0f, 1.0f, 0.0f});
     return result;
 }
 

@@ -275,6 +275,8 @@ add_library(VelvetEngineCore STATIC
     engine/render/SceneRenderer.cpp
     engine/terrain/TerrainData.hpp
     engine/terrain/TerrainData.cpp
+    engine/terrain/TerrainTextures.hpp
+    engine/terrain/TerrainTextures.cpp
     engine/terrain/TerrainRenderer.hpp
     engine/terrain/TerrainRenderer.cpp
     engine/scene/SceneSerializer.hpp
@@ -354,6 +356,8 @@ add_executable(StudioVelvet
     editor/building/TerrainBrush.cpp
     editor/building/TerrainGenerator.hpp
     editor/building/TerrainGenerator.cpp
+    editor/building/TerrainRing.hpp
+    editor/building/TerrainRing.cpp
     editor/building/UndoRedoStack.hpp
     editor/building/UndoRedoStack.cpp
     editor/ui/AnimatedBackground.hpp

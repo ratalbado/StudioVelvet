@@ -221,4 +221,30 @@ void GenerateTerrain(TerrainComponent& terrain, const TerrainRecipe& recipe, flo
     terrain.grid = std::move(grid);
 }
 
+void MakeClearing(TerrainComponent& terrain, const glm::vec3& position, const glm::vec2& min, const glm::vec2& max, float top) {
+    TerrainGrid& grid = EditTerrainGrid(terrain);
+    const TerrainSurface surface(terrain, position);
+    const int res = grid.Resolution();
+    const float soft = std::max(28.0f * surface.size / 512.0f, 12.0f);
+    const auto sample = [&](float v, float corner) { return std::clamp(static_cast<int>((v - corner) / surface.cell), 0, res - 1); };
+    const TerrainRect rect = TerrainRect{sample(min.x - soft, surface.corner.x), sample(min.y - soft, surface.corner.z),
+                                         static_cast<int>((max.x - min.x + 2.0f * soft) / surface.cell) + 2, static_cast<int>((max.y - min.y + 2.0f * soft) / surface.cell) + 2}.Clamped(res);
+    const TerrainGrid::Splat ground = grid.Weights(sample((min.x + max.x) * 0.5f, surface.corner.x), sample((min.y + max.y) * 0.5f, surface.corner.z))[1] > 127 ? TerrainGrid::Splat{0, 255, 0, 0} : TerrainGrid::Splat{255, 0, 0, 0};
+    for (int z = rect.z; z < rect.z + rect.h; ++z) {
+        for (int x = rect.x; x < rect.x + rect.w; ++x) {
+            const glm::vec2 p(surface.corner.x + static_cast<float>(x) * surface.cell, surface.corner.z + static_cast<float>(z) * surface.cell);
+            const float away = glm::length(glm::max(glm::max(min - p, p - max), glm::vec2(0.0f)));
+            const glm::vec2 inside = glm::min(p - min, max - p);
+            const float level = top - (std::min(inside.x, inside.y) < surface.cell ? 0.05f : 0.6f); // Lower under the Part, so the two never flicker
+            const float blend = Smooth(soft, 0.0f, away);
+            const size_t i = grid.Index(x, z);
+            const float y = Mix(surface.SampleY(x, z), level, blend);
+            grid.EditHeights()[i] = static_cast<uint16_t>(std::clamp((y - surface.corner.y) / surface.heightStep, 0.0f, 65535.0f) + 0.5f);
+            if (blend > 0.5f) grid.EditSplats()[i] = ground;
+        }
+    }
+    grid.Touch(rect, true, true);
+    terrain.waterLevel = std::min(terrain.waterLevel, top - 1.2f);
+}
+
 } // namespace velvet

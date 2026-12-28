@@ -5,6 +5,8 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include "engine/scene/SceneSerializer.hpp"
+
 namespace velvet {
 
 glm::vec3 EditorCamera::GetForward() const {
@@ -30,7 +32,7 @@ glm::mat4 EditorCamera::GetViewMatrix() const {
 }
 
 glm::mat4 EditorCamera::GetProjectionMatrix(float aspect) const {
-    return glm::perspective(glm::radians(fovDeg), std::max(aspect, 0.01f), 0.1f, 400.0f);
+    return glm::perspective(glm::radians(fovDeg), std::max(aspect, 0.01f), kNearPlane, kFarPlane);
 }
 
 void EditorCamera::Look(float deltaX, float deltaY) {

@@ -50,6 +50,11 @@ std::optional<SurfaceHit> RaycastObstacles(const Ray& ray, const std::vector<Bui
 // mouse holds it) stays under the mouse. Turns it to lie flat if the surface is tilted. `snap` 0 = off.
 OrientedBox PlaceOnSurface(const OrientedBox& box, const glm::vec3& grabbed, const SurfaceHit& hit, float snap);
 
+// The same with the Terrain, which has no box. Parts stay upright on it and rest at the height
+// of the ground under their center.
+std::optional<SurfaceHit> RaycastScene(World& world, const Ray& ray, const std::vector<BuildObstacle>& obstacles);
+OrientedBox PlaceInScene(World& world, const OrientedBox& box, const glm::vec3& grabbed, const SurfaceHit& hit, float snap);
+
 // How far to move `a` so it only touches `b`. False if they do not overlap.
 bool GetOverlap(const OrientedBox& a, const OrientedBox& b, glm::vec3& push);
 bool OverlapsAny(const std::vector<OrientedBox>& boxes, const std::vector<BuildObstacle>& obstacles);

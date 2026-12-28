@@ -334,7 +334,7 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
     }
 
     // --- Transform ---
-    if (reg.any_of<LightComponent, PartComponent, MeshPartComponent, VfxSystemComponent, SoundComponent>(entity) && reg.all_of<TransformComponent>(entity) &&
+    if (reg.any_of<LightComponent, PartComponent, MeshPartComponent, VfxSystemComponent, SoundComponent, TerrainComponent>(entity) && reg.all_of<TransformComponent>(entity) &&
         BeginPropertyGroup("Transform", {"Position", "Rotation", "Size"}))
     {
         auto vector = [](float speed, float low = 0.0f, float high = 0.0f) {
@@ -351,7 +351,7 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
             for (int i = 0; i < 3; ++i) m_angles[i] = std::round(m_angles[i] * 1000.0f) / 1000.0f + 0.0f; // No -0.00
         }
         m_angleRotation = rotation;
-        if (BeginPropertyRow("Rotation")) {
+        if (!reg.all_of<TerrainComponent>(entity) && BeginPropertyRow("Rotation")) { // A Terrain always lies flat
             const glm::vec3 before = m_angles;
             bool changed = ImGui::DragFloat3("##v", glm::value_ptr(m_angles), 0.5f, 0.0f, 0.0f, "%.2f");
             if (changed) m_editName = "Change Rotation";
@@ -377,6 +377,22 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
                 w.MarkTransformDirty(e);
                 if (m_isPlaying && reg.all_of<PhysicsBodyComponent>(e)) m_physics.SyncEntityTransform(w, e, sized);
             });
+        }
+        EndPropertyGroup();
+    }
+
+    // --- Terrain ---
+    if (reg.all_of<TerrainComponent>(entity) && BeginPropertyGroup("Terrain", {"WorldSize", "MaxHeight", "WaterEnabled", "WaterLevel", "Detail"})) {
+        const auto& terrain = reg.get<TerrainComponent>(entity);
+        PropertyRow("WorldSize", &TerrainComponent::worldSize, number(1.0f, kMinTerrainSize, kMaxTerrainSize));
+        PropertyRow("MaxHeight", &TerrainComponent::maxHeight, number(0.5f, kMinTerrainHeight, kMaxTerrainHeight));
+        PropertyRow("WaterEnabled", &TerrainComponent::waterEnabled, [](bool& v) { return ImGui::Checkbox("##v", &v); });
+        const float bottom = w.GetWorldMatrix(entity)[3].y;
+        PropertyRow("WaterLevel", &TerrainComponent::waterLevel, slider(bottom, bottom + terrain.maxHeight));
+        if (BeginPropertyRow("Detail")) {
+            const int side = terrain.grid ? terrain.grid->Resolution() : 0;
+            ImGui::TextDisabled("%d x %d, %.2f apart", side, side, terrain.worldSize / static_cast<float>(std::max(side - 1, 1)));
+            EndPropertyRow(false, "Detail");
         }
         EndPropertyGroup();
     }

@@ -18,6 +18,8 @@ LightingConfig BlendLighting(const LightingConfig& from, const LightingConfig& t
 LightingConfig BuiltinLighting(int index);
 inline constexpr const char* kPresetNames[]{"FrutigerAero","Aqua","Anime","Cyber","Sunset","Noir","Studio","Natural"};
 
+inline constexpr float kNearPlane = 0.1f, kFarPlane = 1500.0f; // Of the camera, in Studio and in games
+
 // Where the game looks from. Stored in the scene file so an exported game opens on
 // the same view the Studio camera had when the scene was saved.
 struct SceneCamera {

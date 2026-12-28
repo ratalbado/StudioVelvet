@@ -180,7 +180,7 @@ int main() {
 
         // 3D scene at renderScale -> bloom & tone mapping -> window -> full-resolution HUD
         const float time = static_cast<float>(now);
-        const glm::mat4 proj = glm::perspective(glm::radians(camera.fovDeg), static_cast<float>(fbW) / static_cast<float>(fbH), 0.1f, 400.0f);
+        const glm::mat4 proj = glm::perspective(glm::radians(camera.fovDeg), static_cast<float>(fbW) / static_cast<float>(fbH), velvet::kNearPlane, velvet::kFarPlane);
         renderer.SetGraphicsSettings(settings);
         sceneFbo.Resize(fbW, fbH, settings.renderScale);
         sceneFbo.Bind();
