@@ -118,6 +118,17 @@ public:
         AddReferences(source, m_project, "");
 
         const std::string text = ToLower(source);
+        for (const std::string& asset : m_projectAssets) { // VfxService:SpawnPreset("Name") needs neither folder nor extension
+            const std::string low = ToLower(asset);
+            if (!low.ends_with(".vfx.json")) continue;
+            const size_t from = low.find_last_of('/') + 1;
+            const std::string name = low.substr(from, low.size() - 9 - from);
+            for (size_t pos = text.find(name); pos != std::string::npos; pos = text.find(name, pos + 1)) {
+                const char before = pos > 0 ? text[pos - 1] : ' ', after = pos + name.size() < text.size() ? text[pos + name.size()] : ' ';
+                const auto quote = [](char c) { return c == '"' || c == '\'' || c == '`' || c == '[' || c == ']'; };
+                if ((quote(before) || before == '/') && quote(after)) { AddProjectFile(asset); break; }
+            }
+        }
         for (const std::string folder : {"assets", "scripts"}) {
             for (size_t pos = text.find(folder); pos != std::string::npos; pos = text.find(folder, pos + 1)) {
                 const size_t end = std::min(text.find_first_of("\"'`]%{\r\n", pos), text.size());

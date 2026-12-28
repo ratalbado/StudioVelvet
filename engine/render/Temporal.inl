@@ -3,6 +3,8 @@
 // Every frame looks through slightly different spots of each pixel. This adds them up over time,
 // which gives clean edges and turns the noise of cheap effects into smooth results. The old
 // picture is moved along with the camera and limited to colors that are around the pixel now.
+// Alpha says how much of a pixel is steady. Particles lower it: they move on their own, and adding
+// them up would make them fade and smear.
 const char* const kTemporalFrag = R"GLSL(#version 330 core
 in vec2 vUV;
 out vec4 FragColor;
@@ -35,20 +37,22 @@ vec3 Before(vec2 uv, vec2 size) {
 }
 void main() {
     vec2 size = vec2(textureSize(uNow, 0)), px = 1.0 / size;
-    vec3 raw = textureLod(uNow, vUV, 0.0).rgb;
-    if (uKeep <= 0.0) { FragColor = vec4(raw, 1.0); return; }
+    vec4 raw = textureLod(uNow, vUV, 0.0);
+    if (uKeep <= 0.0) { FragColor = raw; return; }
 
     // Edges move with whatever is in front
     float z = textureLod(uDepth, vUV, 0.0).r;
     for (int i = 0; i < 4; ++i) z = min(z, textureLod(uDepth, vUV + (vec2(i & 1, i >> 1) * 2.0 - 1.0) * px, 0.0).r);
     vec4 was = uReproject * vec4(vUV * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
     vec2 at = was.xy / was.w * 0.5 + 0.5 + uJitter;
-    if (was.w <= 0.0 || any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0)))) { FragColor = vec4(raw, 1.0); return; }
+    if (was.w <= 0.0 || any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0)))) { FragColor = raw; return; }
 
     vec3 sum = vec3(0.0), sum2 = vec3(0.0), now = vec3(0.0);
-    float weights = 0.0;
+    float weights = 0.0, steady = min(raw.a, textureLod(uBefore, at, 0.0).a);
     for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
-        vec3 c = Pack(textureLod(uNow, vUV + vec2(x, y) * px, 0.0).rgb);
+        vec4 tap = textureLod(uNow, vUV + vec2(x, y) * px, 0.0);
+        steady = min(steady, tap.a);
+        vec3 c = Pack(tap.rgb);
         sum += c;
         sum2 += c * c;
         vec2 d = vec2(x, y) - uJitter * size; // Samples close to the middle of the pixel count most
@@ -65,7 +69,8 @@ void main() {
     float far = max(over.x, max(over.y, over.z));
     if (far > 1.0) old = mean + off / far;
     float fresh = mix(0.06, 0.12, clamp(moved * 0.5, 0.0, 1.0));
-    FragColor = vec4(Unpack(mix(old, now, fresh)), 1.0);
+    fresh = mix(0.75, fresh, clamp(steady * 4.0 - 3.0, 0.0, 1.0));
+    FragColor = vec4(Unpack(mix(old, now, fresh)), raw.a);
 }
 )GLSL";
 

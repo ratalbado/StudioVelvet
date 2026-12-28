@@ -178,12 +178,13 @@ public:
         , m_filterType(filter ? filter->filterType : SpatialFilterType::Exclude)
         , m_respectCanCollide(filter ? filter->respectCanCollide : defaultRespectCanCollide) {
         if (filter && !filter->instances.empty()) {
-            m_entities.reserve(filter->instances.size() * 2);
+            auto& entities = m_entities.emplace();
+            entities.reserve(filter->instances.size() * 2);
             for (entt::entity root : filter->instances) {
                 if (!world.IsValid(root)) continue;
-                m_entities.insert(root);
+                entities.insert(root);
                 for (entt::entity d : world.GetDescendants(root)) {
-                    m_entities.insert(d);
+                    entities.insert(d);
                 }
             }
         }
@@ -196,7 +197,7 @@ public:
         if (m_partsOnly && m_world.Registry().all_of<TerrainComponent>(e)) return false;
         if (!m_hasFilter) return true;
 
-        const bool inSet = m_entities.contains(e);
+        const bool inSet = m_entities && m_entities->contains(e);
         if (m_filterType == SpatialFilterType::Exclude) {
             return !inSet;
         }
@@ -209,7 +210,7 @@ private:
     bool                              m_hasFilter;
     SpatialFilterType                 m_filterType;
     bool                              m_respectCanCollide;
-    std::unordered_set<entt::entity>  m_entities;
+    std::optional<std::unordered_set<entt::entity>> m_entities; // Even an empty set allocates, and particles cast many rays
 };
 
 class QueuedContactListener final : public JPH::ContactListener {

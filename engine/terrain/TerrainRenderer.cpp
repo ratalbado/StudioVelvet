@@ -183,7 +183,8 @@ void main() {
     s.roughness = dot(w, vec4(grass.rough, 0.82, 0.78, 0.55));
     s.specular = dot(w, vec4(0.35, 0.55, 0.75, 0.8));
     s.ao = 0.45 + 0.55 * cavity;
-    s.through = w.x * 0.55 * grass.open * pow(clamp(dot(normalize(vWorld - uCamPos), uSunDir) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+    // Less and less where the hill turns away from the sun, or its shadow would begin with a hard edge
+    s.through = w.x * 0.55 * grass.open * pow(clamp(dot(normalize(vWorld - uCamPos), uSunDir) * 0.5 + 0.5, 0.0, 1.0), 3.0) * smoothstep(0.0, 0.35, dot(N, uSunDir));
     ApplyShoreline(s, vWorld);
 
     // Single ice crystals that flash as the eye moves past

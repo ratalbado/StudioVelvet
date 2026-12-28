@@ -211,6 +211,10 @@ bool CreateProject(Project& project, const fs::path& folder, const std::string& 
             PopulatePhysicsScene(world, camera);
             break;
     }
+    for (const VfxBuiltinPreset& preset : VfxBuiltinPresets()) { // To change and learn from
+        const std::string id = preset.name;
+        if (id != "AnimeSlash" && id != "ImpactExplosion") WriteFileAtomic(root / ("assets/vfx/" + id + ".vfx.json"), SerializeVfxSystemToJson(preset.create()));
+    }
     WriteFileAtomic(root / ".gitignore", ".autosave/\nexports/\n");
     WriteFileAtomic(root / "AI_CONTEXT.md", kAiContextMarkdown);
     if (!WriteFileAtomic(root / PathFromUtf8(project.config.startupScene), SerializeScene(world, camera))) {

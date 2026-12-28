@@ -869,24 +869,19 @@ void World::UpdateTransforms() {
 
 glm::mat4 World::GetWorldMatrix(entt::entity entity) {
     if (!IsValid(entity)) return glm::mat4(1.0f);
-    std::vector<entt::entity> chain;
-    for (entt::entity curr = entity; curr != entt::null && IsValid(curr);
-         curr = m_registry.get<HierarchyComponent>(curr).parent) {
-        chain.push_back(curr);
-    }
-    bool anyDirty = false;
-    glm::mat4 parentWorld(1.0f);
-    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-        entt::entity e = *it;
+    // From the top down, without heap memory because particles ask every frame. True = the matrix changed.
+    const auto refresh = [this](auto&& self, entt::entity e) -> bool {
+        const entt::entity parent = m_registry.get<HierarchyComponent>(e).parent;
+        const bool hasParent = parent != entt::null && IsValid(parent);
+        const bool parentChanged = hasParent && self(self, parent);
+        if (!parentChanged && !m_registry.all_of<DirtyTransformTag>(e)) return false;
         auto& tr = m_registry.get<TransformComponent>(e);
-        if (anyDirty || m_registry.all_of<DirtyTransformTag>(e)) {
-            anyDirty = true;
-            glm::mat4 local = glm::translate(glm::mat4(1.0f), tr.position) * glm::mat4_cast(tr.rotation);
-            tr.worldMatrix = parentWorld * local;
-            m_registry.remove<DirtyTransformTag>(e);
-        }
-        parentWorld = tr.worldMatrix;
-    }
+        const glm::mat4 local = glm::translate(glm::mat4(1.0f), tr.position) * glm::mat4_cast(tr.rotation);
+        tr.worldMatrix = hasParent ? m_registry.get<TransformComponent>(parent).worldMatrix * local : local;
+        m_registry.remove<DirtyTransformTag>(e);
+        return true;
+    };
+    refresh(refresh, entity);
     return m_registry.get<TransformComponent>(entity).worldMatrix;
 }
 

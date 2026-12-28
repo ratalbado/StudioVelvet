@@ -27,6 +27,7 @@ const char* kCompositeFragSrc=R"GLSL(#version 330 core
 in vec2 vUV;
 out vec4 FragColor;
 uniform sampler2D uHdrTex,uBloomTex,rays,depthMap,uEye;
+uniform bool forSmoothing;
 uniform float uAdapt; // How far the exposure follows the light, 0 to 1
 uniform int uBloomEnabled,op;
 uniform float glintThreshold,glintPower;
@@ -122,7 +123,7 @@ void main(){
     // Below what 8 bits can show: keeps smooth skies free of bands
     float grain=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5;
     c=clamp(c+grain/255.,0.,1.);
-    FragColor=vec4(c,luma(c)); // The edge smoothing after this reads the brightness from alpha
+    FragColor=vec4(c,forSmoothing?luma(c):1.); // The edge smoothing after this reads the brightness from alpha
 }
 )GLSL";
 

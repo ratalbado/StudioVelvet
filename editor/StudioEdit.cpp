@@ -163,7 +163,7 @@ void StudioApp::HandleShortcuts() {
         if (m_isPlaying && action != Action::Play && action != Action::Stop && action != Action::ReloadUi) continue;
         if (action == Action::Save && m_scriptEditorFocused && m_activeFile >= 0) continue; // Saves the file, see the Script Editor
         if (!m_keys.IsPressed(action, typing)) continue;
-        RunAction(action);
+        if (!m_vfxStudio.TakeShortcut(action)) RunAction(action);
         return; // One per frame
     }
 }

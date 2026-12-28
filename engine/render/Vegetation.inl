@@ -62,7 +62,7 @@ void main() {
     p += across * side * width * 0.5;
     vec3 along = normalize(vec3(lean.x, 0.0, lean.y) * 2.0 * t + up * (1.0 - 0.5 * reach * t)), face = normalize(cross(across, along));
     if (dot(face, uCamPos - p) < 0.0) face = -face;
-    vec3 normal = normalize(mix(face, normalize(vec3(-iGround.x, 1.0, -iGround.y)), 0.62) + across * side * 0.30); // Rounded, and soft like the lawn as a whole
+    vec3 ground = normalize(vec3(-iGround.x, 1.0, -iGround.y)), normal = normalize(mix(face, ground, 0.62) + across * side * 0.30); // Rounded, and soft like the lawn as a whole
 
     vec4 wide = textureLod(uDetail, root.xz * 0.013, 0.0), mid = textureLod(uDetail, root.xz * 0.11, 0.0);
     float tone = (wide.r - 0.5) * 0.7 + (mid.g - 0.5) * 0.6 + (q.y - 0.5) * 0.35;
@@ -73,6 +73,7 @@ void main() {
     s.specular = 0.55 * smoothstep(0.2, 0.8, t);
     vec3 V = normalize(uCamPos - p);
     s.through = (0.06 + 0.52 * t) * (0.25 + 0.75 * pow(clamp(dot(-V, uSunDir) * 0.5 + 0.5, 0.0, 1.0), 2.0)) + (0.15 + 0.45 * t) * max(dot(-face, uSunDir), 0.0);
+    s.through *= smoothstep(0.0, 0.35, dot(ground, uSunDir)); // As on the lawn further away, see TerrainRenderer.cpp
     PlantLight(s, p, vStill, vSunny);
     vAlbedo = vec4(s.albedo, s.ao);
     vWorldPos = p;

@@ -44,6 +44,7 @@ The C++ LightingConfig alias shares the ECS component. The fields in engine/ecs/
 
 - **Sky & Sun** controls the sun, atmospheric scattering and drifting cumulus. ClockTime and SunAzimuth recompute SunDirection. Set SunDirection directly for a custom vector. KelvinEnabled multiplies the chosen SunColor by a temperature tint. SunSize changes the visible disc. SunAngularRadius controls directional shadow softness. Use a project-relative equirectangular SkyboxTexture to replace the procedural sky. EnvironmentRotation rotates the sky and its reflections together.
 - **Surface & Shadows** controls ambient bounce, sky reflections, contact occlusion, directional shadow filtering, rim and specular response. ShadingBlend runs from smooth at 0 to cel shading at 1. At ShadingBlend 0 the soft light comes from the real sky, clouds and sunset included. Reflections show the live sky, clouds and sun. On Medium and High, smooth surfaces and water also mirror what is on the screen near them.
+- **ColorBleeding** lets light bounce between surfaces near each other on High. **RoundedEdges** softens the sharp edges of Parts. **AutoExposure** adapts to dark and bright places like an eye.
 - **Fog & God Rays** supports None, Linear, Exp, Exp2 and Height. HeightFogEnabled can add a separate layer. Shafts sample scene depth toward the projected sun at reduced resolution.
 - **Color Grading & FX** includes Vibrant, Neutral, ACES Filmic, AgX, Reinhard and None. The three color wheels adjust shadows, midtones and highlights. White is neutral. Bloom, sparkles, lens flare and chromatic aberration have independent switches.
 - Insert a PointLight, SpotLight, AreaLight or EmissiveLight from Explorer. Use Brightness, Color, Range and Falloff per light. SpotAngle and InnerAngle are full cone angles in degrees. Spots and rectangular area lights point along local negative Z. Width and Height set the rectangle. Width also controls the effective size of an emissive source. An emissive material glows independently of a local light.
@@ -54,12 +55,12 @@ Choose **Material** in **Properties → Surface**, or set `part.Material = "Wood
 
 | Kind | Materials |
 | --- | --- |
-| Matte | Grass, Dirt, Concrete, Fabric, Wood, Sand, Brick, Rock, Slate, Snow, Foliage |
-| Satin | Plastic, SmoothPlastic, BrushedMetal, Metal, Marble |
+| Matte | Grass, Dirt, Concrete, Cobblestone, Asphalt, Fabric, Wood, WoodPlanks, Sand, Brick, Rock, Slate, Snow, Foliage |
+| Satin | Plastic, SmoothPlastic, BrushedMetal, Metal, DiamondPlate, CorrodedMetal, Marble, Granite |
 | Glossy | GlossyAero, Glass, SoapBubble, Chrome, Ice, Water |
 | Glowing | Neon |
 
-Matte surfaces have no plastic sheen. Metals reflect in their own color, everything else reflects neutrally and most at grazing angles. Grain, blades of grass, bricks and scratches are generated, so no textures are needed. MacroVariation sets how strong they are and NormalStrength how deep. Older scenes and scripts that use SurfaceType, Glossiness, Smoothness, Reflectivity or FresnelStrength keep working.
+Matte surfaces have no plastic sheen. Metals reflect in their own color, everything else reflects neutrally and most at grazing angles. Every material is a texture with real relief, made on the graphics card the first time a scene shows it, so there is nothing to download. On Medium and High, Grass (on Parts and on Terrain) grows single blades and Foliage single leaves that move in the wind. GrassHeight in Lighting sets how long the blades are, 0 turns them off. Blades leave out spots where other Parts stand. MacroVariation sets how strong they are and NormalStrength how deep. Older scenes and scripts that use SurfaceType, Glossiness, Smoothness, Reflectivity or FresnelStrength keep working.
 
 A Part with its own shader files can write `#include "velvet"` below `#version 330 core` to use the same light, shadows, reflections and fog. engine/render/ShaderLib.hpp lists the functions.
 
@@ -69,16 +70,16 @@ A Part with its own shader files can write `#include "velvet"` below `#version 3
 
 ## Performance and limits
 
-Water and bubbles reuse scene color and depth, copying only at active optical pass boundaries. Screen-space refraction can only sample visible geometry. Layers of transparent surfaces cannot all refract one another. The caustic projection uses a 512 × 512 seamless wave texture and approximates sunlight focused through shallow water. Clouds lie on a high, gently curved sheet and drift straight overhead with WindDirection and CloudSpeed. CloudCoverage, CloudDensity, CloudSoftness, CloudScale and CloudAltitude shape them, CloudShadowStrength darkens their undersides and CloudSilverLining lights their edges against the sun.
+Water and bubbles reuse scene color and depth, copying only at active optical pass boundaries. Screen-space refraction can only sample visible geometry. Layers of transparent surfaces cannot all refract one another. The caustic projection uses a 512 × 512 seamless wave texture and approximates sunlight focused through shallow water. Clouds fill a layer in the sky and are really three-dimensional: the sun lights them, they shade each other and, with CloudGroundShadows, the land. They drift with WindDirection and CloudSpeed. CloudCoverage, CloudDensity, CloudSoftness, CloudScale and CloudAltitude shape them, CloudShadowStrength darkens their undersides and CloudSilverLining lights their edges against the sun.
 
 The renderer considers up to 16 enabled local lights with positive brightness and range. Local shadows use intersections with up to 12 oriented opaque bounding boxes. Mesh silhouettes are approximate. The sun has two shadow maps, a sharp one up to 35 m and one up to ShadowDistance.
 
-| Quality | Resolution | Sun shadows | Contact shadows | Nearby reflections | God rays, bloom |
-| --- | --- | --- | --- | --- | --- |
-| Potato | 50% | off | off | off | off |
-| Low | 70% | one map | off | off | off |
-| Medium | 85% | two maps | on | on | on |
-| High | 100% | two maps, softer with distance | on | on, finer | on |
+| Quality | Resolution | Sun shadows | Contact shadows | Nearby reflections | God rays, bloom | Grass and leaves | Smooth edges |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Potato | 50% | off | off | off | off | flat | off |
+| Low | 70% | one map | off | off | off | flat | FXAA |
+| Medium | 85% | two maps | on | on | on | real, 20 m | over several frames |
+| High | 100% | two maps, softer with distance | on, with bounced light | on, finer | on | real, 32 m | over several frames |
 
 Equal objects are drawn together, and nothing outside the view is drawn at all. Press **F3** in Studio for FPS, frame time, draw calls and the other numbers.
 

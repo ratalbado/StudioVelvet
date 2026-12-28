@@ -1,6 +1,7 @@
 // Run from a build directory on a machine with OpenGL 3.3.
 #include "engine/ecs/AeroShowcase.hpp"
 #include "engine/render/Framebuffer.hpp"
+#include <vector>
 #include "engine/render/SceneRenderer.hpp"
 #include "engine/scene/SceneSerializer.hpp"
 #include "engine/script/LuaEngine.hpp"
@@ -103,6 +104,15 @@ int main(){
                     renderer.Render(world,v,drawn,cam.position,{},!game,1.f);
                     fb.CopyDepthForSoftParticles();
                     fb.ResolvePostProcess(l,g,drawn*v,1.f,game,640,360);
+                    if(!game){ // Studio draws the picture over its own window, which must not shine through
+                        std::vector<unsigned char> image(640*360*4);
+                        glActiveTexture(GL_TEXTURE0);
+                        glBindTexture(GL_TEXTURE_2D,fb.GetColorTexture());
+                        glGetTexImage(GL_TEXTURE_2D,0,GL_RGBA,GL_UNSIGNED_BYTE,image.data());
+                        size_t open=0;
+                        for(size_t n=3;n<image.size();n+=4) open+=image[n]!=255;
+                        CHECK(open==0);
+                    }
                     CHECK(glGetError()==GL_NO_ERROR);
                 }
             }

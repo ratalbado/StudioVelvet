@@ -1,333 +1,323 @@
 #include "engine/vfx/VfxSerializer.hpp"
 
 #include <algorithm>
-#include <cctype>
-#include <cstdlib>
-#include <fstream>
-#include <iomanip>
-#include <map>
-#include <sstream>
+#include <charconv>
+#include <type_traits>
 
 #include "engine/core/Json.hpp"
 #include "engine/core/Log.hpp"
+#include "engine/core/Paths.hpp"
 #include "engine/project/Project.hpp"
 
 namespace velvet {
 
 namespace {
 
-// Shared zero-dependency JSON DOM (engine/core/Json.hpp)
-using JVal = JsonValue;
+// Version 1 wrote every field and had one fixed module per force. Version 2 writes what differs
+// from the defaults, so a missing field always means the default.
+constexpr int kVersion = 2;
 
-std::string EscapeJson(const std::string& s) { return JsonEscape(s); }
+// Each struct lists its fields once. Reading and writing both walk this list, so they cannot differ.
+template <class F> void Fields(F&& f, const VfxAnchor*) {
+#define M(name) f(#name, &VfxAnchor::name)
+    M(kind); M(offset); M(instance); M(bone);
+#undef M
+}
+template <class F> void Fields(F&& f, const VfxSubEmitter*) {
+#define M(name) f(#name, &VfxSubEmitter::name)
+    M(trigger); M(target); M(count); M(chance); M(interval); M(inheritVelocity);
+#undef M
+}
+template <class F> void Fields(F&& f, const VfxForce*) {
+#define M(name) f(#name, &VfxForce::name)
+    M(type); M(enabled); M(strength); M(vector); M(localAxis); M(syncWind); M(frequency); M(octaves); M(scrollSpeed); M(radius); M(pull); M(lift);
+    M(killRadius); M(anchor); M(collision); M(bounce); M(friction); M(killOnHit); M(alignToNormal); M(strengthParam); M(positionParam);
+#undef M
+}
+template <class F> void Fields(F&& f, const VfxEmitterConfig*) {
+#define M(name) f(#name, &VfxEmitterConfig::name)
+    M(name); M(enabled); M(rendererType); M(blendMode); M(maxParticles);
+    M(spawnRate); M(spawnPerMeter); M(bursts); M(startDelay); M(emitTime); M(origin);
+    M(shape); M(shapeRadius); M(shapeInnerRadius); M(shapeBoxExtents); M(coneAngleDeg); M(shapeShell); M(shapeNormalDir); M(shapeMeshPath); M(shapeBone);
+    M(path); M(pathRadius); M(pathAngle); M(pathTime); M(pathRise); M(pathTilt); M(strands);
+    M(lifetimeMin); M(lifetimeMax); M(speedMin); M(speedMax); M(sizeMin); M(sizeMax); M(rotationMin); M(rotationMax); M(angVelMin); M(angVelMax);
+    M(baseDirection); M(dirSpreadDeg); M(inheritVelocity); M(localSpace); M(alignToNormal);
+    M(facing); M(velocityAligned); M(stretchFactor); M(flipbookRows); M(flipbookCols); M(flipbookFps); M(flipbookBlend); M(softFadeDistance); M(proceduralShape);
+    M(meshPath);
+    M(ribbonUseCustomAxis); M(ribbonCustomAxis); M(ribbonWidth); M(ribbonMaxPoints); M(ribbonMinSegmentDist); M(ribbonUvTile); M(ribbonTaper);
+    M(ringInnerRatio); M(ringHeight);
+    M(beamStart); M(beamEnd); M(beamContinuous); M(beamSegments); M(beamNoise); M(beamNoiseFrequency); M(beamJagged); M(beamFlicker); M(beamArc);
+    M(beamBranches); M(beamBranchLength);
+    M(texturePath); M(noiseTexPath); M(distortionTexPath); M(rampTexPath); M(customFragPath);
+    M(polarUv); M(uvTile); M(uvScroll); M(noiseScale); M(noiseScroll); M(distortionStrength); M(emissiveBoost);
+    M(dissolveEnabled); M(dissolveEdgeWidth); M(dissolveEdgeColor); M(depthWrite); M(sortParticles);
+    M(litParticles); M(litStyle); M(roughness); M(metallic); M(iridescence);
+    M(sizeOverLife); M(colorOverLife); M(dissolveOverLife); M(properties); M(forces); M(subEmitters);
+    M(colorParamName); M(emissiveParamName); M(burstScaleParamName); M(rateParamName); M(sizeParamName);
+#undef M
+}
+template <class F> void Fields(F&& f, const VfxSystemComponent*) {
+#define M(name) f(#name, &VfxSystemComponent::name)
+    M(attachBone); M(localOffset); M(playing); M(looping); M(autoDestroy); M(duration); M(prewarm); M(seed);
+    M(lodNear); M(lodFar); M(lodMinRate); M(hasTarget); M(target); M(emitters);
+#undef M
+}
 
-void WriteVec2(std::ostringstream& os, const glm::vec2& v) {
-    os << "[" << v.x << ", " << v.y << "]";
-}
-void WriteVec3(std::ostringstream& os, const glm::vec3& v) {
-    os << "[" << v.x << ", " << v.y << ", " << v.z << "]";
-}
-void WriteVec4(std::ostringstream& os, const glm::vec4& v) {
-    os << "[" << v.x << ", " << v.y << ", " << v.z << ", " << v.w << "]";
-}
+template <class T> concept HasFields = requires(const T* t) { Fields([](const char*, auto) {}, t); };
+
+// ---------------------------------------------------------------- writing ---
+
+class Writer {
+public:
+    std::string text;
+
+    template <class T> void Value(const T& v, int indent) {
+        if constexpr (std::is_same_v<T, bool>) text += v ? "true" : "false";
+        else if constexpr (std::is_enum_v<T>) text += std::to_string(static_cast<int>(v));
+        else if constexpr (std::is_same_v<T, uint64_t>) text += '"' + std::to_string(v) + '"'; // Too big for a JSON number
+        else if constexpr (std::is_integral_v<T>) text += std::to_string(v);
+        else if constexpr (std::is_same_v<T, float>) text += JsonNumber(v);
+        else if constexpr (std::is_same_v<T, std::string>) text += JsonEscape(v);
+        else if constexpr (std::is_same_v<T, glm::vec2>) Numbers({v.x, v.y});
+        else if constexpr (std::is_same_v<T, glm::vec3>) Numbers({v.x, v.y, v.z});
+        else if constexpr (std::is_same_v<T, glm::vec4>) Numbers({v.x, v.y, v.z, v.w});
+        else if constexpr (HasFields<T>) Object(v, T{}, indent);
+        else if constexpr (std::is_same_v<T, VfxValue>) { // 1, [0.5, 2] or {"curve": [...]}
+            if (v.mode == VfxValueMode::Constant) Value(v.a, indent);
+            else if (v.mode == VfxValueMode::Random) Numbers({v.a, v.b});
+            else { text += "{\"curve\": "; Value(v.curve, indent); text += '}'; }
+        } else if constexpr (std::is_same_v<T, VfxCurveKey>) {
+            if (v.mode == VfxKeyMode::Free) Numbers({v.t, v.value, static_cast<float>(v.mode), v.in, v.out});
+            else if (v.mode != VfxKeyMode::Linear) Numbers({v.t, v.value, static_cast<float>(v.mode)});
+            else Numbers({v.t, v.value});
+        } else if constexpr (std::is_same_v<T, VfxColorStop>) {
+            text += '[' + JsonNumber(v.t) + ", ";
+            Value(v.rgba, indent);
+            text += ']';
+        } else if constexpr (std::is_same_v<T, VfxBurst>) {
+            text += '[' + JsonNumber(v.time) + ", " + std::to_string(v.count) + ", " + std::to_string(v.cycles) + ", " + JsonNumber(v.interval) + ']';
+        } else if constexpr (std::is_same_v<T, VfxProperties>) {
+            text += '{';
+            bool first = true;
+            for (size_t i = 0; i < kVfxPropertyCount; ++i) {
+                const VfxPropertyInfo& info = GetVfxPropertyInfo(static_cast<VfxProperty>(i));
+                if (v.values[i] == VfxValue(info.standard)) continue;
+                text += (first ? "\"" : ", \"") + std::string(info.name) + "\": ";
+                Value(v.values[i], indent);
+                first = false;
+            }
+            text += '}';
+        } else { // std::vector
+            text += '[';
+            for (size_t i = 0; i < v.size(); ++i) {
+                if (i > 0) text += ", ";
+                Value(v[i], indent);
+            }
+            text += ']';
+        }
+    }
+
+    // Only what differs from `standard`
+    template <class T> void Object(const T& v, const T& standard, int indent, bool root = false) {
+        const std::string line = '\n' + std::string(static_cast<size_t>(indent) + 2, ' ');
+        bool first = true;
+        text += '{';
+        if (root) { text += line + "\"version\": " + std::to_string(kVersion); first = false; }
+        Fields([&](const char* key, auto member) {
+            const bool always = std::string_view(key) == "name" || std::string_view(key) == "type";
+            if (!always && v.*member == standard.*member) return;
+            text += (first ? "" : ",") + line + '"' + key + "\": ";
+            Value(v.*member, indent + 2);
+            first = false;
+        }, &v);
+        text += (first ? "" : line.substr(0, line.size() - 2)) + "}";
+    }
+
+private:
+    void Numbers(std::initializer_list<float> values) {
+        text += '[';
+        for (const float& v : values) text += (&v == values.begin() ? "" : ", ") + JsonNumber(v);
+        text += ']';
+    }
+};
+
+// ---------------------------------------------------------------- reading ---
+
+struct Reader {
+    int version = kVersion;
+
+    template <class T> void Value(const JsonValue& j, T& v) const {
+        if constexpr (std::is_same_v<T, bool>) v = j.AsBool(v);
+        else if constexpr (std::is_enum_v<T>) v = static_cast<T>(std::clamp(j.AsInt(0), 0, Highest(v)));
+        else if constexpr (std::is_same_v<T, uint64_t>) { const std::string s = j.AsStr("0"); v = 0; std::from_chars(s.data(), s.data() + s.size(), v); }
+        else if constexpr (std::is_same_v<T, uint32_t>) v = static_cast<uint32_t>(std::clamp(j.AsDouble(0.0), 0.0, 4294967295.0));
+        else if constexpr (std::is_same_v<T, int>) v = j.AsInt(v);
+        else if constexpr (std::is_same_v<T, float>) v = j.AsFloat(v);
+        else if constexpr (std::is_same_v<T, std::string>) v = j.AsStr(v);
+        else if constexpr (std::is_same_v<T, glm::vec2>) v = j.AsVec2(v);
+        else if constexpr (std::is_same_v<T, glm::vec3>) v = j.AsVec3(v);
+        else if constexpr (std::is_same_v<T, glm::vec4>) v = j.AsVec4(v);
+        else if constexpr (HasFields<T>) Object(j, v);
+        else if constexpr (std::is_same_v<T, VfxValue>) {
+            if (j.kind == JsonValue::Kind::Number) v = VfxValue(j.AsFloat(0.0f));
+            else if (j.kind == JsonValue::Kind::Array && j.arr.size() >= 2) v = VfxValue::Between(j.arr[0].AsFloat(0.0f), j.arr[1].AsFloat(0.0f));
+            else if (const JsonValue* curve = j.Get("curve")) { v = VfxValue::Over({}); Value(*curve, v.curve); }
+        } else if constexpr (std::is_same_v<T, VfxCurveKey>) {
+            v = {At(j, 0, 0.0f), At(j, 1, 1.0f), static_cast<VfxKeyMode>(std::clamp(static_cast<int>(At(j, 2, 0.0f)), 0, 3)), At(j, 3, 0.0f), At(j, 4, 0.0f)};
+        } else if constexpr (std::is_same_v<T, VfxColorStop>) {
+            v.t = At(j, 0, 0.0f);
+            if (j.arr.size() >= 2) v.rgba = j.arr[1].AsVec4(v.rgba);
+        } else if constexpr (std::is_same_v<T, VfxBurst>) {
+            v = {At(j, 0, 0.0f), static_cast<int>(At(j, 1, 10.0f)), static_cast<int>(At(j, 2, 1.0f)), At(j, 3, 1.0f)};
+        } else if constexpr (std::is_same_v<T, VfxProperties>) {
+            v = {};
+            for (size_t i = 0; i < kVfxPropertyCount; ++i)
+                if (const JsonValue* p = j.Get(GetVfxPropertyInfo(static_cast<VfxProperty>(i)).name)) Value(*p, v.values[i]);
+        } else { // std::vector
+            if (j.kind != JsonValue::Kind::Array || (version < 2 && j.arr.empty())) return;
+            v.clear();
+            v.reserve(j.arr.size());
+            for (const JsonValue& item : j.arr) {
+                using Item = typename T::value_type;
+                if (item.kind != (HasFields<Item> ? JsonValue::Kind::Object : JsonValue::Kind::Array)) continue;
+                if constexpr (std::is_same_v<Item, VfxEmitterConfig>) if (v.size() >= 64) break;
+                Value(item, v.emplace_back());
+            }
+            if constexpr (std::is_same_v<T, VfxCurve> || std::is_same_v<T, std::vector<VfxColorStop>>)
+                std::stable_sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.t < b.t; });
+        }
+    }
+
+    template <class T> void Object(const JsonValue& j, T& v) const {
+        Fields([&](const char* key, auto member) { if (const JsonValue* value = j.Get(key)) Value(*value, v.*member); }, &v);
+        if constexpr (std::is_same_v<T, VfxEmitterConfig>) {
+            if (version < 2) OldModules(j, v);
+            v.maxParticles = std::clamp(v.maxParticles, 1, kVfxMaxLayerParticles);
+            v.flipbookRows = std::clamp(v.flipbookRows, 1, 64);
+            v.flipbookCols = std::clamp(v.flipbookCols, 1, 64);
+            v.ribbonMaxPoints = std::clamp(v.ribbonMaxPoints, 4, 512);
+            v.strands = std::clamp(v.strands, 1, 16);
+            v.beamSegments = std::clamp(v.beamSegments, 2, 128);
+            v.beamBranches = std::clamp(v.beamBranches, 0, 16);
+        }
+    }
+
+private:
+    static float At(const JsonValue& j, size_t i, float fallback) { return i < j.arr.size() ? j.arr[i].AsFloat(fallback) : fallback; }
+    static int Highest(VfxRendererType) { return 4; }
+    static int Highest(VfxBlendMode) { return 5; }
+    static int Highest(VfxSpawnShape) { return 8; }
+    static int Highest(VfxSubEmitterTrigger) { return 4; }
+    static int Highest(VfxFacing) { return 1; }
+    static int Highest(VfxPath) { return 2; }
+    static int Highest(VfxLitStyle) { return 3; }
+    static int Highest(VfxAnchorKind) { return 3; }
+    static int Highest(VfxForceType) { return 7; }
+    static int Highest(VfxCollisionMode) { return 2; }
+
+    // Version 1: one switch and a few numbers for every kind of force
+    static void OldModules(const JsonValue& j, VfxEmitterConfig& e) {
+        e.shapeNormalDir = e.shape == VfxSpawnShape::Sphere;
+        const auto on = [&](const char* key) { const JsonValue* v = j.Get(key); return v && v->AsBool(false); };
+        const auto number = [&](const char* key, float fallback) { const JsonValue* v = j.Get(key); return v ? v->AsFloat(fallback) : fallback; };
+        const auto vector = [&](const char* key, const glm::vec3& fallback) { const JsonValue* v = j.Get(key); return v ? v->AsVec3(fallback) : fallback; };
+        const auto name = [&](const char* key) { const JsonValue* v = j.Get(key); return v ? v->AsStr("") : std::string(); };
+        if (on("useGravity")) e.AddForce(VfxForceType::Gravity).vector = vector("gravity", {0.0f, -19.62f, 0.0f});
+        if (on("useCurlNoise")) {
+            VfxForce& f = e.AddForce(VfxForceType::CurlNoise);
+            f.strength = number("curlStrength", 3.0f);
+            f.frequency = number("curlFrequency", 0.9f);
+            f.scrollSpeed = number("curlScrollSpeed", 0.8f);
+        }
+        if (const std::string param = name("attractorParamName"); on("useAttractor") || !param.empty()) {
+            VfxForce& f = e.AddForce(VfxForceType::Attractor);
+            f.enabled = on("useAttractor");
+            f.anchor = {VfxAnchorKind::Point, vector("attractorPos", {0.0f, 2.0f, 0.0f}), 0, {}};
+            f.strength = number("attractorStrength", 12.0f);
+            f.radius = number("attractorRadius", 12.0f);
+            f.positionParam = param;
+        }
+        if (on("useVortex")) {
+            VfxForce& f = e.AddForce(VfxForceType::Vortex);
+            f.vector = vector("vortexAxis", {0.0f, 1.0f, 0.0f});
+            f.strength = number("vortexStrength", 8.0f);
+            f.pull = number("vortexPull", 2.0f);
+            f.strengthParam = name("vortexParamName");
+        }
+        if (on("useDrag")) e.AddForce(VfxForceType::Drag).strength = number("drag", 1.5f);
+        if (on("usePhysicsCollision")) {
+            VfxForce& f = e.AddForce(VfxForceType::Collision);
+            f.bounce = number("bounce", 0.55f);
+            f.friction = number("friction", 0.25f);
+            f.killOnHit = on("killOnHit");
+        }
+        const int trigger = std::clamp(static_cast<int>(number("subEmitterTrigger", 0.0f)), 0, 3);
+        if (const std::string target = name("subEmitterTarget"); trigger != 0 && !target.empty())
+            e.subEmitters.push_back({static_cast<VfxSubEmitterTrigger>(trigger), target, static_cast<int>(number("subEmitterCount", 10.0f))});
+    }
+};
 
 } // namespace
 
 std::string SerializeVfxSystemToJson(const VfxSystemComponent& sys) {
-    std::ostringstream os;
-    os << std::fixed << std::setprecision(4);
-    os << "{\n";
-    os << "  \"attachBone\": " << EscapeJson(sys.attachBone) << ",\n";
-    os << "  \"localOffset\": "; WriteVec3(os, sys.localOffset); os << ",\n";
-    os << "  \"playing\": " << (sys.playing ? "true" : "false") << ",\n";
-    os << "  \"looping\": " << (sys.looping ? "true" : "false") << ",\n";
-    os << "  \"autoDestroy\": " << (sys.autoDestroy ? "true" : "false") << ",\n";
-    os << "  \"duration\": " << sys.duration << ",\n";
-    os << "  \"emitters\": [\n";
+    Writer w;
+    w.Object(sys, VfxSystemComponent{}, 0, true);
+    return w.text + '\n';
+}
 
-    for (size_t i = 0; i < sys.emitters.size(); ++i) {
-        const auto& e = sys.emitters[i];
-        os << "    {\n";
-        os << "      \"name\": " << EscapeJson(e.name) << ",\n";
-        os << "      \"enabled\": " << (e.enabled ? "true" : "false") << ",\n";
-        os << "      \"rendererType\": " << static_cast<int>(e.rendererType) << ",\n";
-        os << "      \"blendMode\": " << static_cast<int>(e.blendMode) << ",\n";
-        os << "      \"maxParticles\": " << e.maxParticles << ",\n";
-        os << "      \"spawnRate\": " << e.spawnRate << ",\n";
-        os << "      \"shape\": " << static_cast<int>(e.shape) << ",\n";
-        os << "      \"shapeRadius\": " << e.shapeRadius << ",\n";
-        os << "      \"shapeInnerRadius\": " << e.shapeInnerRadius << ",\n";
-        os << "      \"shapeBoxExtents\": "; WriteVec3(os, e.shapeBoxExtents); os << ",\n";
-        os << "      \"coneAngleDeg\": " << e.coneAngleDeg << ",\n";
-        os << "      \"shapeMeshPath\": " << EscapeJson(e.shapeMeshPath) << ",\n";
-        os << "      \"lifetimeMin\": " << e.lifetimeMin << ",\n";
-        os << "      \"lifetimeMax\": " << e.lifetimeMax << ",\n";
-        os << "      \"speedMin\": " << e.speedMin << ",\n";
-        os << "      \"speedMax\": " << e.speedMax << ",\n";
-        os << "      \"sizeMin\": " << e.sizeMin << ",\n";
-        os << "      \"sizeMax\": " << e.sizeMax << ",\n";
-        os << "      \"rotationMin\": "; WriteVec3(os, e.rotationMin); os << ",\n";
-        os << "      \"rotationMax\": "; WriteVec3(os, e.rotationMax); os << ",\n";
-        os << "      \"angVelMin\": "; WriteVec3(os, e.angVelMin); os << ",\n";
-        os << "      \"angVelMax\": "; WriteVec3(os, e.angVelMax); os << ",\n";
-        os << "      \"baseDirection\": "; WriteVec3(os, e.baseDirection); os << ",\n";
-        os << "      \"dirSpreadDeg\": " << e.dirSpreadDeg << ",\n";
-        os << "      \"velocityAligned\": " << (e.velocityAligned ? "true" : "false") << ",\n";
-        os << "      \"stretchFactor\": " << e.stretchFactor << ",\n";
-        os << "      \"flipbookRows\": " << e.flipbookRows << ",\n";
-        os << "      \"flipbookCols\": " << e.flipbookCols << ",\n";
-        os << "      \"flipbookFps\": " << e.flipbookFps << ",\n";
-        os << "      \"uvScroll\": "; WriteVec2(os, e.uvScroll); os << ",\n";
-        os << "      \"softFadeDistance\": " << e.softFadeDistance << ",\n";
-        os << "      \"proceduralShape\": " << e.proceduralShape << ",\n";
-        os << "      \"meshPath\": " << EscapeJson(e.meshPath) << ",\n";
-        os << "      \"ribbonUseCustomAxis\": " << (e.ribbonUseCustomAxis ? "true" : "false") << ",\n";
-        os << "      \"ribbonCustomAxis\": "; WriteVec3(os, e.ribbonCustomAxis); os << ",\n";
-        os << "      \"ribbonWidth\": " << e.ribbonWidth << ",\n";
-        os << "      \"ribbonMaxPoints\": " << e.ribbonMaxPoints << ",\n";
-        os << "      \"ribbonMinSegmentDist\": " << e.ribbonMinSegmentDist << ",\n";
-        os << "      \"ribbonUvTile\": " << e.ribbonUvTile << ",\n";
-        os << "      \"ringInnerRatio\": " << e.ringInnerRatio << ",\n";
-        os << "      \"texturePath\": " << EscapeJson(e.texturePath) << ",\n";
-        os << "      \"customFragPath\": " << EscapeJson(e.customFragPath) << ",\n";
-        os << "      \"emissiveBoost\": " << e.emissiveBoost << ",\n";
-        os << "      \"dissolveEnabled\": " << (e.dissolveEnabled ? "true" : "false") << ",\n";
-        os << "      \"dissolveEdgeWidth\": " << e.dissolveEdgeWidth << ",\n";
-        os << "      \"dissolveEdgeColor\": "; WriteVec3(os, e.dissolveEdgeColor); os << ",\n";
-        os << "      \"useGravity\": " << (e.useGravity ? "true" : "false") << ",\n";
-        os << "      \"gravity\": "; WriteVec3(os, e.gravity); os << ",\n";
-        os << "      \"useDrag\": " << (e.useDrag ? "true" : "false") << ",\n";
-        os << "      \"drag\": " << e.drag << ",\n";
-        os << "      \"useCurlNoise\": " << (e.useCurlNoise ? "true" : "false") << ",\n";
-        os << "      \"curlStrength\": " << e.curlStrength << ",\n";
-        os << "      \"curlFrequency\": " << e.curlFrequency << ",\n";
-        os << "      \"curlScrollSpeed\": " << e.curlScrollSpeed << ",\n";
-        os << "      \"useAttractor\": " << (e.useAttractor ? "true" : "false") << ",\n";
-        os << "      \"attractorPos\": "; WriteVec3(os, e.attractorPos); os << ",\n";
-        os << "      \"attractorStrength\": " << e.attractorStrength << ",\n";
-        os << "      \"attractorRadius\": " << e.attractorRadius << ",\n";
-        os << "      \"attractorParamName\": " << EscapeJson(e.attractorParamName) << ",\n";
-        os << "      \"useVortex\": " << (e.useVortex ? "true" : "false") << ",\n";
-        os << "      \"vortexAxis\": "; WriteVec3(os, e.vortexAxis); os << ",\n";
-        os << "      \"vortexStrength\": " << e.vortexStrength << ",\n";
-        os << "      \"vortexPull\": " << e.vortexPull << ",\n";
-        os << "      \"vortexParamName\": " << EscapeJson(e.vortexParamName) << ",\n";
-        os << "      \"usePhysicsCollision\": " << (e.usePhysicsCollision ? "true" : "false") << ",\n";
-        os << "      \"bounce\": " << e.bounce << ",\n";
-        os << "      \"friction\": " << e.friction << ",\n";
-        os << "      \"killOnHit\": " << (e.killOnHit ? "true" : "false") << ",\n";
-        os << "      \"subEmitterTrigger\": " << static_cast<int>(e.subEmitterTrigger) << ",\n";
-        os << "      \"subEmitterTarget\": " << EscapeJson(e.subEmitterTarget) << ",\n";
-        os << "      \"subEmitterCount\": " << e.subEmitterCount << ",\n";
-        os << "      \"colorParamName\": " << EscapeJson(e.colorParamName) << ",\n";
-        os << "      \"emissiveParamName\": " << EscapeJson(e.emissiveParamName) << ",\n";
-        os << "      \"burstScaleParamName\": " << EscapeJson(e.burstScaleParamName) << ",\n";
-
-        os << "      \"bursts\": [";
-        for (size_t b = 0; b < e.bursts.size(); ++b) {
-            if (b > 0) os << ", ";
-            os << "[" << e.bursts[b].time << ", " << e.bursts[b].count << ", "
-               << e.bursts[b].cycles << ", " << e.bursts[b].interval << "]";
-        }
-        os << "],\n";
-
-        auto writeCurve = [&](const char* key, const std::vector<VfxCurveKey>& keys, bool comma) {
-            os << "      \"" << key << "\": [";
-            for (size_t k = 0; k < keys.size(); ++k) {
-                if (k > 0) os << ", ";
-                os << "[" << keys[k].t << ", " << keys[k].value << "]";
-            }
-            os << "]" << (comma ? ",\n" : "\n");
-        };
-        writeCurve("sizeOverLife", e.sizeOverLife, true);
-        writeCurve("dissolveOverLife", e.dissolveOverLife, true);
-
-        os << "      \"colorOverLife\": [";
-        for (size_t c = 0; c < e.colorOverLife.size(); ++c) {
-            if (c > 0) os << ", ";
-            os << "[" << e.colorOverLife[c].t << ", ";
-            WriteVec4(os, e.colorOverLife[c].rgba);
-            os << "]";
-        }
-        os << "]\n";
-
-        os << "    }" << (i + 1 < sys.emitters.size() ? ",\n" : "\n");
-    }
-
-    os << "  ]\n}\n";
-    return os.str();
+std::string SerializeVfxEmitterToJson(const VfxEmitterConfig& emitter) {
+    VfxSystemComponent one;
+    one.emitters.push_back(emitter);
+    return SerializeVfxSystemToJson(one);
 }
 
 bool DeserializeVfxSystemFromJson(const std::string& jsonText, VfxSystemComponent& outSys) {
-    JVal root;
+    JsonValue root;
     JsonParser parser(jsonText);
     return parser.Parse(root) && DeserializeVfxSystem(root, outSys);
 }
 
 bool DeserializeVfxSystem(const JsonValue& root, VfxSystemComponent& outSys) {
-    if (root.kind != JVal::Kind::Object) return false;
-
+    if (root.kind != JsonValue::Kind::Object) return false;
+    Reader reader;
+    const JsonValue* version = root.Get("version");
+    reader.version = version ? version->AsInt(1) : 1;
     VfxSystemComponent sys;
-    if (auto* v = root.Get("attachBone"))  sys.attachBone  = v->AsStr("");
-    if (auto* v = root.Get("localOffset")) sys.localOffset = v->AsVec3({0,0,0});
-    if (auto* v = root.Get("playing"))     sys.playing     = v->AsBool(true);
-    if (auto* v = root.Get("looping"))     sys.looping     = v->AsBool(true);
-    if (auto* v = root.Get("autoDestroy")) sys.autoDestroy = v->AsBool(false);
-    if (auto* v = root.Get("duration"))    sys.duration    = v->AsFloat(3.0f);
-
-    if (auto* arr = root.Get("emitters"); arr && arr->kind == JVal::Kind::Array) {
-        for (const auto& j : arr->arr) {
-            if (j.kind != JVal::Kind::Object) continue;
-            VfxEmitterConfig e;
-            auto g = [&](const char* k) -> const JVal* { return j.Get(k); };
-            if (auto* v = g("name")) e.name = v->AsStr(e.name);
-            if (auto* v = g("enabled")) e.enabled = v->AsBool(e.enabled);
-            if (auto* v = g("rendererType")) e.rendererType = static_cast<VfxRendererType>(std::clamp(v->AsInt(0), 0, 3));
-            if (auto* v = g("blendMode")) e.blendMode = static_cast<VfxBlendMode>(std::clamp(v->AsInt(0), 0, 2));
-            if (auto* v = g("maxParticles")) e.maxParticles = std::clamp(v->AsInt(512), 16, 4096);
-            if (auto* v = g("spawnRate")) e.spawnRate = v->AsFloat(e.spawnRate);
-            if (auto* v = g("shape")) e.shape = static_cast<VfxSpawnShape>(std::clamp(v->AsInt(0), 0, 5));
-            if (auto* v = g("shapeRadius")) e.shapeRadius = v->AsFloat(e.shapeRadius);
-            if (auto* v = g("shapeInnerRadius")) e.shapeInnerRadius = v->AsFloat(e.shapeInnerRadius);
-            if (auto* v = g("shapeBoxExtents")) e.shapeBoxExtents = v->AsVec3(e.shapeBoxExtents);
-            if (auto* v = g("coneAngleDeg")) e.coneAngleDeg = v->AsFloat(e.coneAngleDeg);
-            if (auto* v = g("shapeMeshPath")) e.shapeMeshPath = v->AsStr("");
-            if (auto* v = g("lifetimeMin")) e.lifetimeMin = v->AsFloat(e.lifetimeMin);
-            if (auto* v = g("lifetimeMax")) e.lifetimeMax = v->AsFloat(e.lifetimeMax);
-            if (auto* v = g("speedMin")) e.speedMin = v->AsFloat(e.speedMin);
-            if (auto* v = g("speedMax")) e.speedMax = v->AsFloat(e.speedMax);
-            if (auto* v = g("sizeMin")) e.sizeMin = v->AsFloat(e.sizeMin);
-            if (auto* v = g("sizeMax")) e.sizeMax = v->AsFloat(e.sizeMax);
-            if (auto* v = g("rotationMin")) e.rotationMin = v->AsVec3(e.rotationMin);
-            if (auto* v = g("rotationMax")) e.rotationMax = v->AsVec3(e.rotationMax);
-            if (auto* v = g("angVelMin")) e.angVelMin = v->AsVec3(e.angVelMin);
-            if (auto* v = g("angVelMax")) e.angVelMax = v->AsVec3(e.angVelMax);
-            if (auto* v = g("baseDirection")) e.baseDirection = v->AsVec3(e.baseDirection);
-            if (auto* v = g("dirSpreadDeg")) e.dirSpreadDeg = v->AsFloat(e.dirSpreadDeg);
-            if (auto* v = g("velocityAligned")) e.velocityAligned = v->AsBool(e.velocityAligned);
-            if (auto* v = g("stretchFactor")) e.stretchFactor = v->AsFloat(e.stretchFactor);
-            if (auto* v = g("flipbookRows")) e.flipbookRows = std::max(1, v->AsInt(1));
-            if (auto* v = g("flipbookCols")) e.flipbookCols = std::max(1, v->AsInt(1));
-            if (auto* v = g("flipbookFps")) e.flipbookFps = v->AsFloat(e.flipbookFps);
-            if (auto* v = g("uvScroll")) e.uvScroll = v->AsVec2(e.uvScroll);
-            if (auto* v = g("softFadeDistance")) e.softFadeDistance = v->AsFloat(e.softFadeDistance);
-            if (auto* v = g("proceduralShape")) e.proceduralShape = v->AsInt(e.proceduralShape);
-            if (auto* v = g("meshPath")) e.meshPath = v->AsStr(e.meshPath);
-            if (auto* v = g("ribbonUseCustomAxis")) e.ribbonUseCustomAxis = v->AsBool(e.ribbonUseCustomAxis);
-            if (auto* v = g("ribbonCustomAxis")) e.ribbonCustomAxis = v->AsVec3(e.ribbonCustomAxis);
-            if (auto* v = g("ribbonWidth")) e.ribbonWidth = v->AsFloat(e.ribbonWidth);
-            if (auto* v = g("ribbonMaxPoints")) e.ribbonMaxPoints = std::clamp(v->AsInt(48), 4, 256);
-            if (auto* v = g("ribbonMinSegmentDist")) e.ribbonMinSegmentDist = v->AsFloat(e.ribbonMinSegmentDist);
-            if (auto* v = g("ribbonUvTile")) e.ribbonUvTile = v->AsFloat(e.ribbonUvTile);
-            if (auto* v = g("ringInnerRatio")) e.ringInnerRatio = v->AsFloat(e.ringInnerRatio);
-            if (auto* v = g("texturePath")) e.texturePath = v->AsStr("");
-            if (auto* v = g("customFragPath")) e.customFragPath = v->AsStr("");
-            if (auto* v = g("emissiveBoost")) e.emissiveBoost = v->AsFloat(e.emissiveBoost);
-            if (auto* v = g("dissolveEnabled")) e.dissolveEnabled = v->AsBool(e.dissolveEnabled);
-            if (auto* v = g("dissolveEdgeWidth")) e.dissolveEdgeWidth = v->AsFloat(e.dissolveEdgeWidth);
-            if (auto* v = g("dissolveEdgeColor")) e.dissolveEdgeColor = v->AsVec3(e.dissolveEdgeColor);
-            if (auto* v = g("useGravity")) e.useGravity = v->AsBool(e.useGravity);
-            if (auto* v = g("gravity")) e.gravity = v->AsVec3(e.gravity);
-            if (auto* v = g("useDrag")) e.useDrag = v->AsBool(e.useDrag);
-            if (auto* v = g("drag")) e.drag = v->AsFloat(e.drag);
-            if (auto* v = g("useCurlNoise")) e.useCurlNoise = v->AsBool(e.useCurlNoise);
-            if (auto* v = g("curlStrength")) e.curlStrength = v->AsFloat(e.curlStrength);
-            if (auto* v = g("curlFrequency")) e.curlFrequency = v->AsFloat(e.curlFrequency);
-            if (auto* v = g("curlScrollSpeed")) e.curlScrollSpeed = v->AsFloat(e.curlScrollSpeed);
-            if (auto* v = g("useAttractor")) e.useAttractor = v->AsBool(e.useAttractor);
-            if (auto* v = g("attractorPos")) e.attractorPos = v->AsVec3(e.attractorPos);
-            if (auto* v = g("attractorStrength")) e.attractorStrength = v->AsFloat(e.attractorStrength);
-            if (auto* v = g("attractorRadius")) e.attractorRadius = v->AsFloat(e.attractorRadius);
-            if (auto* v = g("attractorParamName")) e.attractorParamName = v->AsStr("");
-            if (auto* v = g("useVortex")) e.useVortex = v->AsBool(e.useVortex);
-            if (auto* v = g("vortexAxis")) e.vortexAxis = v->AsVec3(e.vortexAxis);
-            if (auto* v = g("vortexStrength")) e.vortexStrength = v->AsFloat(e.vortexStrength);
-            if (auto* v = g("vortexPull")) e.vortexPull = v->AsFloat(e.vortexPull);
-            if (auto* v = g("vortexParamName")) e.vortexParamName = v->AsStr("");
-            if (auto* v = g("usePhysicsCollision")) e.usePhysicsCollision = v->AsBool(e.usePhysicsCollision);
-            if (auto* v = g("bounce")) e.bounce = v->AsFloat(e.bounce);
-            if (auto* v = g("friction")) e.friction = v->AsFloat(e.friction);
-            if (auto* v = g("killOnHit")) e.killOnHit = v->AsBool(e.killOnHit);
-            if (auto* v = g("subEmitterTrigger")) e.subEmitterTrigger = static_cast<VfxSubEmitterTrigger>(std::clamp(v->AsInt(0), 0, 3));
-            if (auto* v = g("subEmitterTarget")) e.subEmitterTarget = v->AsStr("");
-            if (auto* v = g("subEmitterCount")) e.subEmitterCount = v->AsInt(e.subEmitterCount);
-            if (auto* v = g("colorParamName")) e.colorParamName = v->AsStr("");
-            if (auto* v = g("emissiveParamName")) e.emissiveParamName = v->AsStr("");
-            if (auto* v = g("burstScaleParamName")) e.burstScaleParamName = v->AsStr("");
-
-            if (auto* bs = g("bursts"); bs && bs->kind == JVal::Kind::Array) {
-                e.bursts.clear();
-                for (const auto& b : bs->arr) {
-                    if (b.kind == JVal::Kind::Array && b.arr.size() >= 4) {
-                        e.bursts.push_back({b.arr[0].AsFloat(0), b.arr[1].AsInt(10), b.arr[2].AsInt(1), b.arr[3].AsFloat(1)});
-                    }
-                }
-            }
-            auto readCurve = [&](const char* k, std::vector<VfxCurveKey>& dst) {
-                if (auto* cs = g(k); cs && cs->kind == JVal::Kind::Array && !cs->arr.empty()) {
-                    dst.clear();
-                    for (const auto& kv : cs->arr) {
-                        if (kv.kind == JVal::Kind::Array && kv.arr.size() >= 2) {
-                            dst.push_back({kv.arr[0].AsFloat(0), kv.arr[1].AsFloat(1)});
-                        }
-                    }
-                }
-            };
-            readCurve("sizeOverLife", e.sizeOverLife);
-            readCurve("dissolveOverLife", e.dissolveOverLife);
-
-            if (auto* gs = g("colorOverLife"); gs && gs->kind == JVal::Kind::Array && !gs->arr.empty()) {
-                e.colorOverLife.clear();
-                for (const auto& st : gs->arr) {
-                    if (st.kind == JVal::Kind::Array && st.arr.size() >= 2) {
-                        e.colorOverLife.push_back({st.arr[0].AsFloat(0), st.arr[1].AsVec4({1,1,1,1})});
-                    }
-                }
-            }
-
-            sys.emitters.push_back(std::move(e));
-        }
-    }
-
+    reader.Object(root, sys);
     outSys = std::move(sys);
     return true;
 }
 
 bool SaveVfxPresetFile(const std::string& path, const VfxSystemComponent& sys) {
-    std::ofstream out(path, std::ios::binary);
-    if (!out) {
+    VfxSystemComponent preset = sys;
+    preset.playing = true;
+    preset.hasTarget = false; // Belongs to this one Instance
+    preset.target = VfxSystemComponent{}.target;
+    if (!WriteFileAtomic(PathFromUtf8(path), SerializeVfxSystemToJson(preset))) {
         Logger::Error("Failed to save VFX preset: " + path);
         return false;
     }
-    out << SerializeVfxSystemToJson(sys);
     Logger::Info("Saved VFX preset: " + path);
-    return out.good();
+    return true;
 }
 
 bool LoadVfxPresetFile(const std::string& path, VfxSystemComponent& outSys) {
-    if (path == "__preset_anime_slash__" || path == "AnimeSlash") {
-        outSys = CreateAnimeSlashExplosionPreset();
-        return true;
-    }
-    if (path == "__preset_impact_explosion__" || path == "ImpactExplosion") {
-        outSys = CreateImpactExplosionPreset();
-        return true;
-    }
-
+    const VfxBuiltinPreset* builtin = FindVfxBuiltinPreset(path);
     const std::string resolved = ResolveAssetPath(path, AssetKind::VfxPreset);
-    std::ifstream in(resolved, std::ios::binary);
-    if (!in) {
+    if (builtin && resolved == path) {
+        outSys = builtin->create();
+        return true;
+    }
+    std::string text;
+    if (!ReadFile(PathFromUtf8(resolved), text)) {
         Logger::Error("Could not open VFX preset: " + path);
         return false;
     }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    if (!DeserializeVfxSystemFromJson(ss.str(), outSys)) {
+    if (!DeserializeVfxSystemFromJson(text, outSys)) {
         Logger::Error("Invalid VFX preset JSON: " + resolved);
         return false;
     }
     outSys.presetPath = resolved;
-    Logger::Info("Loaded VFX preset: " + resolved);
     return true;
 }
 

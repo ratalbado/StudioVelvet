@@ -96,6 +96,7 @@ struct SkinnedMeshAsset {
 
 struct AnimatorRuntime {
     std::string boundMeshPath;
+    std::shared_ptr<SkinnedMeshAsset> asset;
     ozz::animation::SamplingJob::Context ctxA;
     ozz::animation::SamplingJob::Context ctxB;
     ozz::vector<ozz::math::SoaTransform> localsA;
@@ -146,12 +147,8 @@ struct WorldEntityKeyHash {
     }
 };
 
-std::string StripBoneIndexSuffix(std::string_view name) {
-    size_t hashPos = name.rfind('#');
-    if (hashPos != std::string_view::npos) {
-        return std::string(name.substr(0, hashPos));
-    }
-    return std::string(name);
+std::string_view StripBoneIndexSuffix(std::string_view name) {
+    return name.substr(0, name.rfind('#'));
 }
 
 glm::mat4 OzzToGlm(const ozz::math::Float4x4& m) {
@@ -881,6 +878,8 @@ struct AnimationManager::Impl {
         return asset;
     }
 
+    const AnimatorRuntime* Posed(const World& world, entt::entity e) const;
+
     AnimatorRuntime& GetOrCreateRuntime(const World& world, entt::entity e) {
         WorldEntityKey key{&world, e};
         auto& ptr = runtimes[key];
@@ -998,26 +997,37 @@ bool AnimationManager::GetBoneWorldMatrix(World& world, entt::entity e, std::str
     const auto* mp = world.Registry().try_get<MeshPartComponent>(e);
     const auto* tr = world.Registry().try_get<TransformComponent>(e);
     if (!mp || !tr) return false;
+    return GetPosedBone(world, e, FindPosedBone(world, e, boneName), outWorld);
+}
 
-    auto asset = m_impl->GetOrLoad(mp->meshPath);
-    if (!asset || !asset->skeleton) return false;
+const AnimatorRuntime* AnimationManager::Impl::Posed(const World& world, entt::entity e) const {
+    const auto it = runtimes.find(WorldEntityKey{&world, e});
+    if (it == runtimes.end() || !it->second->asset || !it->second->asset->skeleton || it->second->modelMatrices.empty()) return nullptr;
+    return it->second.get();
+}
 
-    auto it = m_impl->runtimes.find(WorldEntityKey{&world, e});
-    if (it == m_impl->runtimes.end() || it->second->modelMatrices.empty()) return false;
+int AnimationManager::GetPosedBoneCount(const World& world, entt::entity e) const {
+    const AnimatorRuntime* rt = m_impl->Posed(world, e);
+    return rt ? rt->asset->skeleton->num_joints() : 0;
+}
 
-    auto names = asset->skeleton->joint_names();
-    int foundIdx = -1;
-    for (int i = 0; i < asset->skeleton->num_joints(); ++i) {
-        std::string_view jn = names[i];
-        if (jn == boneName || StripBoneIndexSuffix(jn) == boneName) {
-            foundIdx = i;
-            break;
-        }
+int AnimationManager::FindPosedBone(const World& world, entt::entity e, std::string_view boneName) const {
+    const AnimatorRuntime* rt = m_impl->Posed(world, e);
+    if (!rt) return -1;
+    const auto names = rt->asset->skeleton->joint_names();
+    for (int i = 0; i < rt->asset->skeleton->num_joints(); ++i) {
+        const std::string_view name = names[i];
+        if (name == boneName || StripBoneIndexSuffix(name) == boneName) return i;
     }
-    if (foundIdx < 0 || foundIdx >= static_cast<int>(it->second->modelMatrices.size())) return false;
+    return -1;
+}
 
-    glm::mat4 entityModel = world.GetWorldMatrix(e) * glm::scale(glm::mat4(1.0f), tr->size);
-    outWorld = entityModel * OzzToGlm(it->second->modelMatrices[foundIdx]);
+bool AnimationManager::GetPosedBone(World& world, entt::entity e, int bone, glm::mat4& outWorld, int* parent) {
+    const AnimatorRuntime* rt = m_impl->Posed(world, e);
+    const auto* tr = rt && world.IsValid(e) ? world.Registry().try_get<TransformComponent>(e) : nullptr;
+    if (!tr || bone < 0 || bone >= static_cast<int>(rt->modelMatrices.size())) return false;
+    outWorld = world.GetWorldMatrix(e) * glm::scale(glm::mat4(1.0f), tr->size) * OzzToGlm(rt->modelMatrices[bone]);
+    if (parent) *parent = rt->asset->skeleton->joint_parents()[bone];
     return true;
 }
 
@@ -1032,7 +1042,7 @@ std::vector<std::string> AnimationManager::GetBoneNames(const World& world, entt
     auto names = asset->skeleton->joint_names();
     out.reserve(asset->skeleton->num_joints());
     for (int i = 0; i < asset->skeleton->num_joints(); ++i) {
-        out.push_back(StripBoneIndexSuffix(names[i]));
+        out.emplace_back(StripBoneIndexSuffix(names[i]));
     }
     return out;
 }
@@ -1064,6 +1074,7 @@ void AnimationManager::Update(World& world, float dt) {
 
         auto& rt = m_impl->GetOrCreateRuntime(world, e);
         rt.EnsureBuffers(*asset);
+        if (rt.asset != asset) rt.asset = asset;
 
         const OzzClip* curClip  = FindClip(*asset, anim.currentClip);
         const OzzClip* prevClip = (!anim.prevClip.empty()) ? FindClip(*asset, anim.prevClip) : nullptr;

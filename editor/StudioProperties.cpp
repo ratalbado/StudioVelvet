@@ -80,13 +80,11 @@ bool StudioApp::DrawAssetPicker(std::string& value, AssetKind kind, bool allowBu
             }
         }
         if (allowBuiltIns && kind == AssetKind::VfxPreset) {
-            if (ImGui::Selectable("Built-in AnimeSlash", value == "AnimeSlash" || value == "__preset_anime_slash__")) {
-                value = "AnimeSlash";
-                changed = true;
-            }
-            if (ImGui::Selectable("Built-in ImpactExplosion", value == "ImpactExplosion" || value == "__preset_impact_explosion__")) {
-                value = "ImpactExplosion";
-                changed = true;
+            const VfxBuiltinPreset* current = FindVfxBuiltinPreset(value);
+            for (const VfxBuiltinPreset& preset : VfxBuiltinPresets()) {
+                if (!pickerFilter.empty() && !ContainsText(preset.title, pickerFilter) && !ContainsText(preset.name, pickerFilter)) continue;
+                if (ImGui::Selectable((std::string("Built-in ") + preset.name).c_str(), current == &preset)) { value = preset.name; changed = true; }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", preset.title);
             }
         }
 
@@ -638,22 +636,21 @@ void StudioApp::DrawVfxInspector(World& w, entt::entity entity, VfxSystemCompone
                 m_editName = "Change VFX Preset";
             }
         }
-        if (m_propertyFilter.empty() && !vfx.presetPath.empty() && !IsBuiltInAsset(vfx.presetPath) &&
-            vfx.presetPath != "AnimeSlash" && vfx.presetPath != "ImpactExplosion" && BeginPropertyRow("")) {
-            if (ImGui::Button("Save Preset")) SaveVfxPresetFile(vfx.presetPath, vfx);
+        if (m_propertyFilter.empty() && BeginPropertyRow("")) {
+            if (ImGui::Button("Open VFX Studio")) m_vfxStudio.Open(w.GetUuid(entity));
             EndPropertyRow(false, "");
         }
         EndPropertyGroup();
     }
 
-    if (vfx.emitters.empty() || !BeginPropertyGroup("Emitters", {"Glow", "SpawnRate", "Curl Noise", "Collisions"})) return;
+    if (vfx.emitters.empty() || !BeginPropertyGroup("Emitters", {"Glow", "SpawnRate"})) return;
     for (int i = 0; i < static_cast<int>(vfx.emitters.size()); ++i) {
         VfxEmitterConfig& e = vfx.emitters[static_cast<size_t>(i)];
         ImGui::PushID(i);
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
-        if (ImGui::Selectable(e.name.c_str(), i == m_selectedEmitterIdx, ImGuiSelectableFlags_AllowOverlap)) m_selectedEmitterIdx = i;
+        if (ImGui::Selectable(e.name.empty() ? "(no name)" : e.name.c_str(), i == m_selectedEmitterIdx, ImGuiSelectableFlags_AllowOverlap)) m_selectedEmitterIdx = i;
         ImGui::TableNextColumn();
         if (EditBool(e.enabled)) m_editName = "Change emitter";
         ImGui::PopID();
@@ -669,8 +666,7 @@ void StudioApp::DrawVfxInspector(World& w, entt::entity entity, VfxSystemCompone
     ImGui::PushID(m_selectedEmitterIdx + 1000);
     row("Glow", e.emissiveBoost, standard.emissiveBoost, [](float& v) { return ImGui::DragFloat("##v", &v, 0.1f, 0.1f, 12.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp); });
     row("SpawnRate", e.spawnRate, standard.spawnRate, [](float& v) { return ImGui::DragFloat("##v", &v, 1.0f, 0.0f, 500.0f, "%.0f", ImGuiSliderFlags_AlwaysClamp); });
-    row("Curl Noise", e.useCurlNoise, standard.useCurlNoise, EditBool);
-    row("Collisions", e.usePhysicsCollision, standard.usePhysicsCollision, EditBool);
+
     ImGui::PopID();
     EndPropertyGroup();
 }

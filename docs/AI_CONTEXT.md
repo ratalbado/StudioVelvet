@@ -43,7 +43,8 @@ All gameplay scripts run natively in a single local runtime (`StudioVelvet` Play
 - **ReplicatedStorage** & **ServerStorage**:
   - Standard container services for `ModuleScript`s, prefab templates to `:Clone()`, and VFX presets. Scripts inside them do NOT auto-run.
 - **Lighting**:
-  - `SunDirection`, `SunColor`, `ShadowColor`, `AmbientColor`, `CelSteps` (2–4), `CelSmoothness`, `RimColor`, `RimStrength`, `OutlineEnabled`, `OutlineThickness`, `OutlineColor`, `ShadowsEnabled`, `FogEnabled`, `FogStart`, `FogEnd`, `FogColor`, `BloomEnabled`, `BloomThreshold`, `BloomIntensity`
+  - `SunDirection`, `SunColor`, `ShadowColor`, `AmbientColor`, `CelSteps` (2–4), `CelSmoothness`, `RimColor`, `RimStrength`, `OutlineEnabled`, `OutlineThickness`, `OutlineColor`, `ShadowsEnabled`, `FogEnabled`, `FogStart`, `FogEnd`, `FogColor`, `BloomEnabled`, `BloomThreshold`, `BloomIntensity`, `ClockTime`, `SunIntensity`, `Exposure`, `AutoExposure` (0..1, adapts like an eye), `CloudCoverage`, `CloudGroundShadows` (0..1), `ColorBleeding` (light bouncing between surfaces), `RoundedEdges` (0..1), `GrassHeight` (meters, 0 = no blades), `WindDirection`
+  - `LightingPresets.Apply("Natural", seconds?)` (realistic) or `"FrutigerAero"`, `"Aqua"`, `"Anime"`, `"Cyber"`, `"Sunset"`, `"Noir"`, `"Studio"`
 - **SoundService**:
   - `MasterVolume`, `BGMVolume`, `SFXVolume`, `VoiceVolume`
   - `SoundService:PlayOneShot(nameOrSoundOrPath, volume?, pitch?, positionOrCFrame?)` (accepts a `Sound` child name like `"ParryClang"`, a bare audio filename like `"anime_slash"`, a `Sound` Instance, or a relative path — no folder paths or extensions required!)
@@ -54,7 +55,7 @@ All gameplay scripts run natively in a single local runtime (`StudioVelvet` Play
 - Methods: `:Clone()` (deep-clone with `Parent = nil`), `:Destroy()`, `:WaitForChild(name, timeout?)`, `:FindFirstChild(name, recursive?)`, `:FindFirstChildOfClass(cls)`, `:FindFirstChildWhichIsA(cls, recursive?)`, `:FindFirstAncestor*`, `:GetChildren()`, `:GetDescendants()`, `:ClearAllChildren()`, `:GetFullName()`, `:IsA(cls)`, `:IsDescendantOf(ancestor)`
 - Attributes: `:GetAttribute(k)`, `:SetAttribute(k, v)`, `:GetAttributes()` (bool, number, string, Vector2, Vector3, Color3, CFrame; `nil` deletes)
 - Events: `.ChildAdded`, `.ChildRemoved`, `.Destroying`, `.AttributeChanged`, `:GetPropertyChangedSignal(propName)`, `:GetAttributeChangedSignal(attrName)`, `.Touched` (on Parts/MeshParts)
-- Part/MeshPart Properties: `Name`, `ClassName`, `Parent`, `Position`, `CFrame`, `Rotation`/`Orientation`, `Size`, `Color`, `Transparency` (0..1), `Shape` (`Enum.PartType.*`), `Anchored`, `CanCollide`, `Friction`, `Restitution`, `AssemblyLinearVelocity`/`Velocity`, `AssemblyAngularVelocity`, `Locked`
+- Part/MeshPart Properties: `Name`, `ClassName`, `Parent`, `Position`, `CFrame`, `Rotation`/`Orientation`, `Size`, `Color`, `Transparency` (0..1), `Material` (e.g. `"Brick"` or `Enum.Material.Brick`: `Plastic`, `SmoothPlastic`, `Wood`, `WoodPlanks`, `Brick`, `Cobblestone`, `Concrete`, `Granite`, `Marble`, `Slate`, `Rock`, `Asphalt`, `Grass`, `Dirt`, `Sand`, `Snow`, `Foliage`, `Fabric`, `Metal`, `BrushedMetal`, `DiamondPlate`, `CorrodedMetal`, `Chrome`, `Glass`, `Ice`, `Water`, `Neon`, `GlossyAero`, `SoapBubble`; Grass grows blades and Foliage leaves), `Shape` (`Enum.PartType.*`), `Anchored`, `CanCollide`, `Friction`, `Restitution`, `AssemblyLinearVelocity`/`Velocity`, `AssemblyAngularVelocity`, `Locked`
 - Sound Properties & Methods: `AudioPath`, `Volume`, `Pitch`, `Looped`, `Playing`, `PlayOnStart`, `Spatial3D`, `MinDistance`, `MaxDistance`, `Group` (`"BGM"`/`"SFX"`/`"Voice"`), `:Play()`, `:Stop()`, `:Pause()`, `:IsPlaying()`
 
 ## Datatypes & Enums
@@ -67,9 +68,12 @@ All gameplay scripts run natively in a single local runtime (`StudioVelvet` Play
 
 ## StudioVelvet Extra Superpowers
 - **Physics Impulse**: `part:ApplyImpulse(Vector3)` (Jolt Physics impulse on unanchored `Part`/`MeshPart`; mass scales with volume ~1000/stud^3)
-- **VfxService (GPU Particle/Ribbon/Mesh VFX)**:
-  - `local vfx = VfxService:SpawnPreset("ImpactExplosion" | "AnimeSlash" | "bare_preset_name", cframeOrPos)` (bare names auto-resolve inside `assets/vfx/`)
-  - `vfx:Burst(count, emitterName?)`, `vfx:SetParam(name, number | Vector3 | Color3)`, `vfx:Play()`, `vfx:Stop()`, `vfx:Clear()`
+- **VfxService (Particles, Ribbons, Beams, Mesh VFX)**:
+  - `local vfx = VfxService:SpawnPreset(name, cframeOrPos)` plays once and removes itself. `name` is a file in `assets/vfx/` (with or without folder and extension) or a built-in: `"SoapBubbles"`, `"AquaSparkles"`, `"UnderwaterBubbles"`, `"AnimeFireball"`, `"ChainLightning"`, `"SwordSlash"`, `"HealingAura"`, `"HeatHazePortal"`, `"AnimeSlash"`, `"ImpactExplosion"`
+  - `vfx:Play()`, `vfx:Stop()` (living particles fade out), `vfx:Clear()`, `vfx:Burst(count, layerName?)`, `vfx:SetLayerEnabled(layerName, bool)`
+  - `vfx:SetParam(name, number | Vector3 | Color3)` drives the parameter names set in the VFX Studio, e.g. `"Color"` of ChainLightning, `"Tint"` of HealingAura, `"SlashColor"` of SwordSlash. Custom .frag files get them as `uParam_<name>`
+  - `vfx:SetTarget(instance | Vector3 | nil)` is where beams end and what attractors on "Target" pull to; an Instance is followed while it moves
+  - `Instance.new("VfxSystem", part)` with `.PresetPath`, `.Looping`, `.Playing`, `.AttachBone` for effects that stay
 - **Skeletal Animation (Ozz on MeshPart)**:
   - `meshPart:PlayAnimation(clipName, fadeSec?, speed?, looped?)`, `meshPart:StopAnimation(fadeSec?)`, `meshPart:GetAnimations()`, `meshPart:SetAnimationSpeed(speed)`
 - **RmlUi HUD (`ScreenGui` under `StarterGui`)**:

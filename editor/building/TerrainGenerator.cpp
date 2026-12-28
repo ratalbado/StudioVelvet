@@ -79,6 +79,7 @@ struct Plan {
     float snowLine = 1e9f;    // World Y
     float sandBelow = -1e9f;  // World Y of the highest beach
     bool desert = false;
+    bool gentle = false;      // Grass everywhere, also on the slopes
 };
 
 // World Y of the ground at (x, z), in world units from the middle. `s` is 1 for a 512 wide world.
@@ -147,12 +148,12 @@ float GroundY(TerrainPreset preset, float x, float z, float s, float size, uint3
 Plan PlanFor(TerrainPreset preset, float tall) {
     Plan p;
     switch (preset) {
-        case TerrainPreset::FrutigerHills:  p.water = true; p.waterLevel = 0.0f; p.sandBelow = 0.75f; break;
+        case TerrainPreset::FrutigerHills:  p.gentle = true; p.water = true; p.waterLevel = 0.0f; p.sandBelow = 0.75f; break;
         case TerrainPreset::SnowyMountains: p.maxHeight = 220.0f; p.snowLine = 46.0f * std::max(tall, 0.6f); break;
         case TerrainPreset::Canyon:         p.maxHeight = 140.0f; p.water = true; p.waterLevel = -1.5f; p.sandBelow = 1.4f; break;
         case TerrainPreset::TropicalIsland: p.water = true; p.waterLevel = 0.0f; p.sandBelow = 2.3f; break;
         case TerrainPreset::Dunes:          p.desert = true; break;
-        case TerrainPreset::Meadow:         break;
+        case TerrainPreset::Meadow:         p.gentle = true; break;
     }
     return p;
 }
@@ -204,8 +205,8 @@ void GenerateTerrain(TerrainComponent& terrain, const TerrainRecipe& recipe, flo
             const float patch = Fbm(wx / 23.0f, wz / 23.0f, recipe.seed + 77, 4);
 
             float sand = plan.desert ? 1.0f - 0.55f * Smooth(0.35f, 0.7f, patch) * Smooth(0.35f, 0.1f, slope) : 1.0f - Smooth(plan.sandBelow - 0.5f, plan.sandBelow + 0.9f, y + 0.9f * patch);
-            float rock = Smooth(0.62f, 1.0f, slope + 0.22f * patch);
-            if (plan.desert) rock = 0.0f;
+            float rock = Smooth(0.84f, 1.16f, slope + 0.22f * patch); // Soil and grass hold on up to 40 degrees
+            if (plan.desert || plan.gentle) rock = 0.0f;
             const float snow = Smooth(plan.snowLine - 7.0f, plan.snowLine + 9.0f, y + 13.0f * patch) * (1.0f - Smooth(1.25f, 2.1f, slope));
             sand *= 1.0f - rock;
             // Snow lies on top of everything, sand and rock replace grass

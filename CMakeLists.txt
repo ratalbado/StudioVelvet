@@ -251,6 +251,15 @@ add_library(VelvetEngineCore STATIC
     engine/vfx/VfxSerializer.cpp
     engine/vfx/VfxSystem.hpp
     engine/vfx/VfxSystem.cpp
+    engine/vfx/VfxTypes.cpp
+    engine/vfx/VfxPresets.cpp
+    engine/vfx/VfxMeshes.cpp
+    engine/vfx/VfxMeshes.hpp
+    engine/vfx/VfxSim.cpp
+    engine/vfx/VfxSim.hpp
+    engine/vfx/VfxRender.cpp
+    engine/vfx/VfxRender.hpp
+    engine/vfx/VfxShaders.inl
     engine/audio/AudioEngine.hpp
     engine/audio/AudioEngine.cpp
     engine/ui/UiSystem.hpp
@@ -365,6 +374,8 @@ add_executable(StudioVelvet
     editor/building/UndoRedoStack.cpp
     editor/ui/AnimatedBackground.hpp
     editor/ui/AnimatedBackground.cpp
+    editor/ui/CurveEditor.hpp
+    editor/ui/CurveEditor.cpp
     editor/ui/CodeColors.hpp
     editor/ui/CodeColors.cpp
     editor/ui/ThemeManager.hpp
@@ -373,6 +384,9 @@ add_executable(StudioVelvet
     editor/ui/Widgets.cpp
     editor/EditorCamera.hpp
     editor/EditorCamera.cpp
+    editor/VfxStudioPanel.hpp
+    editor/VfxStudioPanel.cpp
+    editor/VfxStudioInspector.cpp
     editor/GameExporter.hpp
     editor/GameExporter.cpp
     editor/collab/AssetSync.hpp

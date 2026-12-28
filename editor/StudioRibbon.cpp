@@ -313,6 +313,8 @@ void StudioApp::DrawRibbon() {
             BeginCard();
             if (RibbonButton("Lighting", Icon::Palette, "Lighting Studio", m_showLighting)) m_showLighting = !m_showLighting;
             ImGui::SameLine();
+            if (RibbonButton("VFX Studio", Icon::Vfx, "Edit particles and effects", m_vfxStudio.IsOpen())) { if (m_vfxStudio.IsOpen()) m_vfxStudio.Close(); else m_vfxStudio.Open(0); }
+            ImGui::SameLine();
             big("Zoom to", Icon::Focus, Action::FocusSelection);
             if (RibbonButton("Colliders", Icon::Colliders, "Show the physics shapes", m_showColliders)) m_showColliders = !m_showColliders;
             ImGui::SameLine();

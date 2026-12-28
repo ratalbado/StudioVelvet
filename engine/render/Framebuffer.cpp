@@ -484,6 +484,7 @@ void Framebuffer::ResolvePostProcess(
     m_composite.Set("uEye", 4);
     m_composite.Set("uAdapt", adapts ? l.autoExposure : 0.0f);
     m_composite.Set("uHdrTex", 0);
+    m_composite.Set("forSmoothing", smooth ? 1 : 0);
     m_composite.Set("uBloomTex", 1);
     m_composite.Set("uBloomEnabled", bloomEnabled ? 1 : 0);
     m_composite.Set("uBloomIntensity", bloomIntensity);
