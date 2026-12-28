@@ -144,7 +144,8 @@ bool TweenService::ResolveField(entt::registry& reg, entt::entity target, const 
     }
     if (const auto* c = reg.try_get<PartComponent>(target)) {
         constexpr uint8_t owner = 3;
-        if (std::strcmp(name, "Smoothness") == 0) name = "Glossiness";
+        if (std::strcmp(name, "Smoothness") == 0 || std::strcmp(name, "Glossiness") == 0) { name = "Roughness"; out.isInverted = true; }
+        else if (std::strcmp(name, "Reflectance") == 0 || std::strcmp(name, "Reflectivity") == 0) name = "Clearcoat";
 #include "engine/ecs/Surface.inc"
     }
 #undef FIELD

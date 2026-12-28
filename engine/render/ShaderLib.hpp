@@ -26,10 +26,11 @@
 //   vec3  Reflection(vec3 dir, float roughness)        blurred sky + clouds + ground
 //   struct SurfaceData { vec3 albedo; float roughness; vec3 normal; float metallic; float clearcoat;
 //                        float clearcoatRoughness; float ior; float iridescence; vec3 emissive;
-//                        float specular; float ao; float caustics; }
+//                        float specular; float ao; float caustics; float through; }
 //   SurfaceData NewSurface(vec3 linearAlbedo, vec3 normal)   matte plastic, nothing special
 //   void  MicroDetail(inout SurfaceData s, vec3 worldPos, float scale, float bump, float roughness)
 //   vec3  ShadeSurface(SurfaceData s, vec3 worldPos)   finished linear HDR color without fog
+//   void  ShadeParts(SurfaceData s, vec3 worldPos, out vec3 body, out vec3 shine)  the same in two halves
 //   vec3  ApplyAtmosphere(vec3 color, vec3 worldPos)   fog, height fog and underwater haze
 //   void  ApplyShoreline(inout SurfaceData s, vec3 worldPos)  wet, dark, shiny near Terrain water
 // All colors are linear light. The scene target is RGBA16F; do not tone map or gamma-encode.
@@ -38,7 +39,7 @@ namespace velvet::shaderlib {
 // Texture units 0-7 belong to the pass being drawn. 8 and up are shared.
 enum TextureUnit : int {
     kShadowMap = 8, kEnvironment = 9, kCloudNoise = 10, kDetailNoise = 11,
-    kWaterNoise = 12, kPanorama = 13, kAmbientOcclusion = 14
+    kWaterNoise = 12, kPanorama = 13, kAmbientOcclusion = 14, kShadowDepth = 15
 };
 enum BlockBinding : unsigned { kCameraBlock = 0, kLightingBlock = 1, kLightsBlock = 2 };
 
@@ -53,6 +54,7 @@ struct CameraData {
     glm::mat4 viewProj, view, projection, invViewProj;
     glm::vec3 position; float time;
     glm::vec2 resolution; float nearPlane, farPlane;
+    glm::mat4 lastViewProj; // Of the last copied picture, for reflections of what was in it
 };
 
 // What LightingBlock.inc needs besides the LightingComponent

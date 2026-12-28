@@ -270,6 +270,14 @@ add_library(VelvetEngineCore STATIC
     engine/render/Shader.cpp
     engine/render/ShaderLib.hpp
     engine/render/ShaderLib.cpp
+    engine/render/AmbientOcclusion.hpp
+    engine/render/AmbientOcclusion.cpp
+    engine/render/NoiseTextures.hpp
+    engine/render/NoiseTextures.cpp
+    engine/render/SkyEnvironment.hpp
+    engine/render/SkyEnvironment.cpp
+    engine/ecs/Materials.hpp
+    engine/ecs/Materials.cpp
     engine/render/Framebuffer.hpp
     engine/render/Framebuffer.cpp
     engine/render/SceneRenderer.hpp

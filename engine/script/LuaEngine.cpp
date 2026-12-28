@@ -1,4 +1,5 @@
 #include "engine/script/LuaEngine.hpp"
+#include "engine/ecs/Materials.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -1342,7 +1343,10 @@ int TweenService_Create(lua_State* L) {
         else if (std::strcmp(prop, "Volume") == 0)            makeFloat(TweenPropKind::Volume);
         else if (std::strcmp(prop, "Pitch") == 0)             makeFloat(TweenPropKind::Pitch);
         else if (TweenService::ResolveField(world->Registry(), target, prop, trk)) {
-            if (trk.kind == TweenPropKind::FieldNumber) trk.fGoal = static_cast<float>(luaL_checknumber(L, -1));
+            if (trk.kind == TweenPropKind::FieldNumber) {
+                const float goal = static_cast<float>(luaL_checknumber(L, -1));
+                trk.fGoal = trk.isInverted ? 1.0f - goal : goal;
+            }
             else trk.v3Goal = trk.isDirection ? CheckVector3(L, -1) : CheckColor3(L, -1);
             tracks.push_back(std::move(trk));
         }
@@ -2508,12 +2512,28 @@ int Workspace_Raycast(lua_State* L) {
     return 1;
 }
 
+// Other names for the same thing: Roblox's, and those of versions before materials
+const char* PartFieldAlias(const char* key) {
+    if (!strcmp(key,"Reflectance") || !strcmp(key,"Reflectivity")) return "Clearcoat";
+    if (!strcmp(key,"FresnelStrength")) return "SpecularStrength";
+    return key;
+}
+
 template<class T> void PushField(lua_State* L,const T& x,const char* name) {
     if constexpr(std::is_same_v<T,glm::vec3>) {
         if (IsDirectionField(name)) PushVector3(L,x); else PushColor3(L,x);
     } else if constexpr(std::is_same_v<T,std::string>) lua_pushstring(L,x.c_str());
     else if constexpr(std::is_same_v<T,bool>) lua_pushboolean(L,x);
     else lua_pushnumber(L,x);
+}
+// The last version's names of lighting settings, so its scripts keep running
+const char* LightingFieldAlias(const char* key) {
+    if (!strcmp(key,"SilverLining")) return "CloudSilverLining";
+    if (!strcmp(key,"AOEnabled"))    return "SSAOEnabled";
+    if (!strcmp(key,"AOStrength"))   return "SSAOIntensity";
+    if (!strcmp(key,"AORadius"))     return "SSAORadius";
+    if (!strcmp(key,"AOColor"))      return "SSAOColor";
+    return key;
 }
 template<class T> void SetFieldValue(lua_State* L,T& x,const char* name,double lo,double hi) {
     if constexpr(std::is_same_v<T,glm::vec3>) {
@@ -2718,6 +2738,7 @@ int Instance_Index(lua_State* L) {
     }
 
     if (auto* obj = reg.try_get<LightingComponent>(self)) {
+        key = LightingFieldAlias(key);
 #define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { PushField(L,obj->m,#N); return 1; }
 #include "engine/ecs/Lighting.inc"
 #undef FIELD
@@ -2727,8 +2748,11 @@ int Instance_Index(lua_State* L) {
 #include "engine/ecs/Light.inc"
 #undef FIELD
     }
-    if (!strcmp(key,"Smoothness")) key="Glossiness";
     if (auto* obj = reg.try_get<PartComponent>(self)) {
+        if (!strcmp(key,"Material"))    { PushEnumItem(L, EnumGroup::Material, FindMaterial(obj->material).value); return 1; }
+        if (!strcmp(key,"SurfaceType")) { lua_pushstring(L, obj->material.c_str()); return 1; }
+        if (!strcmp(key,"Smoothness") || !strcmp(key,"Glossiness")) { lua_pushnumber(L, 1.0 - obj->roughness); return 1; }
+        key = PartFieldAlias(key);
 #define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { PushField(L,obj->m,#N); return 1; }
 #include "engine/ecs/Surface.inc"
 #undef FIELD
@@ -2860,6 +2884,7 @@ int Instance_NewIndex(lua_State* L) {
     }
 
     if (auto* obj = reg.try_get<LightingComponent>(self)) {
+        key = LightingFieldAlias(key);
 #define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { SetFieldValue(L,obj->m,#N,l,h); if (!std::strcmp(key,"ClockTime") || !std::strcmp(key,"SunAzimuth")) obj->UpdateSun(); eng->NotifyPropertyChanged(self, #N); return 0; }
 #include "engine/ecs/Lighting.inc"
 #undef FIELD
@@ -2869,8 +2894,23 @@ int Instance_NewIndex(lua_State* L) {
 #include "engine/ecs/Light.inc"
 #undef FIELD
     }
-    if (!strcmp(key,"Smoothness")) key="Glossiness";
     if (auto* obj = reg.try_get<PartComponent>(self)) {
+        if (!strcmp(key,"Material") || !strcmp(key,"SurfaceType")) {
+            int value = 0;
+            const MaterialInfo* material = nullptr;
+            if (TryGetEnumItem(L, 3, EnumGroup::Material, value)) material = FindMaterial(value);
+            else if (lua_type(L, 3) == LUA_TSTRING && IsMaterialName(lua_tostring(L, 3))) material = &FindMaterial(lua_tostring(L, 3));
+            if (!material) luaL_error(L, "Material must be an Enum.Material, such as Enum.Material.Wood");
+            ApplyMaterial(*obj, *material);
+            eng->NotifyPropertyChanged(self, "Material");
+            return 0;
+        }
+        if (!strcmp(key,"Smoothness") || !strcmp(key,"Glossiness")) {
+            obj->roughness = 1.0f - std::clamp(static_cast<float>(luaL_checknumber(L, 3)), 0.0f, 1.0f);
+            eng->NotifyPropertyChanged(self, "Roughness");
+            return 0;
+        }
+        key = PartFieldAlias(key);
 #define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { SetFieldValue(L,obj->m,#N,l,h); eng->NotifyPropertyChanged(self, #N); return 0; }
 #include "engine/ecs/Surface.inc"
 #undef FIELD

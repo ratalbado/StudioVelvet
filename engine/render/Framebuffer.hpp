@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "engine/ecs/Components.hpp"
 #include "engine/core/GraphicsSettings.hpp"
+#include "engine/render/Shader.hpp"
 
 #include <glad/gl.h>
 #include <glm/glm.hpp>
@@ -73,12 +74,11 @@ private:
     GLuint m_displayFbo = 0;
     GLuint m_displayTex = 0;
 
-    GLuint m_rayFbo=0,m_rayTex=0,m_rayProg=0;
+    GLuint m_rayFbo = 0, m_rayTex = 0;
     GLuint m_quadVao = 0;
-    GLuint m_brightDownProg = 0;
-    GLuint m_kawaseDownProg = 0;
-    GLuint m_kawaseUpProg   = 0;
-    GLuint m_compositeProg  = 0;
+    Shader m_brightDown, m_blurDown, m_blurUp, m_rays, m_composite, m_smooth;
+    GLuint m_smoothFbo = 0, m_smoothTex = 0; // The finished picture before its edges are smoothed
+    int m_smoothW = 0, m_smoothH = 0;
 
     int m_width = 0;
     int m_height = 0;

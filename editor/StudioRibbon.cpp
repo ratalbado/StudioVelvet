@@ -307,6 +307,8 @@ void StudioApp::DrawRibbon() {
             ImGui::SameLine();
             big("Zoom to", Icon::Focus, Action::FocusSelection);
             if (RibbonButton("Colliders", Icon::Colliders, "Show the physics shapes", m_showColliders)) m_showColliders = !m_showColliders;
+            ImGui::SameLine();
+            if (RibbonButton("Performance", Icon::Focus, tip(Action::Performance), m_showPerformance)) RunAction(Action::Performance);
             EndCard("3D view");
             BeginCard();
             if (RibbonButton("Reset Layout", Icon::Layout, "Put all panels back where they belong")) m_dockLayoutBuilt = false;

@@ -422,7 +422,9 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
 #include "engine/ecs/Surface.inc"
 #undef FIELD
     })){
-#define FIELD(T,m,N,g,lo,hi,d) PropertyRow(#N,&PartComponent::m,[](T& v){return DrawValue(#N,v,lo,hi);});
+        // Choosing a material sets all the values under it, for every selected Part
+#define FIELD(T,m,N,g,lo,hi,d) if (PropertyRow(#N,&PartComponent::m,[](T& v){return DrawValue(#N,v,lo,hi);}) && !std::strcmp(#N,"Material")) \
+        each([&](entt::entity e) { if (auto* p = reg.try_get<PartComponent>(e)) ApplyMaterial(*p, FindMaterial(p->material)); });
 #include "engine/ecs/Surface.inc"
 #undef FIELD
         EndPropertyGroup();

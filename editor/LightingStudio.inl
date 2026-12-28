@@ -21,7 +21,7 @@ template<typename T> bool DrawValue(const char* name,T& v,double low,double high
             };
             if(!strcmp(name,"ToneMapping")) options({"Vibrant","Neutral","ACES Filmic","AgX","Reinhard","None"});
             else if(!strcmp(name,"FogMode")) options({"None","Linear","Exp","Exp2","Height"});
-            else options({"Standard","GlassBubble","GlossyWater","Grass","Foliage","Sand"});
+            else for (const MaterialInfo& m : Materials()) options({m.name});
             ImGui::EndCombo();
         }
         return changed;
