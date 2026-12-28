@@ -20,6 +20,7 @@
 #include "editor/GameExporter.hpp"
 #include "editor/ProjectTemplates.hpp"
 #include "editor/UserFiles.hpp"
+#include "editor/VfxStudioPanel.hpp"
 #include "editor/collab/CollabSession.hpp"
 #include "editor/ui/AnimatedBackground.hpp"
 #include "editor/ui/ThemeManager.hpp"
@@ -50,6 +51,7 @@ public:
     void Shutdown();
 
 private:
+    friend class VfxStudioPanel;
     World& ActiveWorld() { return m_isPlaying ? m_playWorld : m_editWorld; }
 
     void EnterPlayMode();
@@ -124,6 +126,7 @@ private:
     bool m_showLighting=false;
     std::string m_presetPath="Aero.lighting.json", m_presetStatus;
     void DrawLightingStudio();
+    VfxStudioPanel m_vfxStudio;
     void DrawPropertyRows(World& w, entt::entity entity);
     void DrawVfxInspector(World& w, entt::entity entity, VfxSystemComponent& vfx);
     bool DrawAssetPicker(std::string& value, AssetKind kind, bool allowBuiltIns = false);

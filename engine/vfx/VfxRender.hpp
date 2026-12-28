@@ -2,6 +2,7 @@
 
 // Draws what VfxSim simulates: one glDrawElementsInstanced per layer.
 
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <unordered_map>
@@ -41,13 +42,13 @@ private:
     struct Instance { glm::vec4 posAge, velSeed, rotFrame, color, scaleDissolve; };
     struct StripVertex { glm::vec3 pos; glm::vec2 uv; glm::vec4 color; glm::vec3 ageDissolveSeed, side; };
     struct Mesh { GLuint vao = 0, vbo = 0, ebo = 0; GLsizei indices = 0; };
-    struct Custom { Shader shaders[2]; bool tried[2]{}; std::filesystem::file_time_type modified{}; };
+    struct Custom { Shader shaders[2]; bool tried[2]{}; std::filesystem::path file; std::filesystem::file_time_type modified{}; };
 
     const Shader* Program(const VfxEmitterConfig& e, bool strip);
     const Shader& BuiltIn(bool strip, bool lit);
     GLuint Texture(const std::string& path, bool color);
     const Mesh& GetMesh(const std::string& path, const Simulator& sim, AnimationManager* anim);
-    void WatchCustomShaders(float seconds);
+    void WatchCustomShaders(); // Files that changed on disk
     void BindFallbacks(const View& v);
     void CopyScene(const View& v);
 
@@ -71,7 +72,7 @@ private:
     bool m_sceneDirty = true;
     GLuint m_instanceVbo = 0, m_stripVao = 0, m_stripVbo = 0, m_stripEbo = 0;
     int m_stripQuads = 0;
-    float m_nextWatch = 0.0f;
+    std::chrono::steady_clock::time_point m_nextWatch{};
 
     std::vector<Instance> m_instances, m_sorted;
     std::vector<std::pair<float, int>> m_order;

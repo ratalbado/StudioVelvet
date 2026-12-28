@@ -178,6 +178,7 @@ void StudioApp::BuildDefaultDockLayout(ImGuiID dockspaceId) {
     ImGuiID dockBottomRight = ImGui::DockBuilderSplitNode(dockBottom, ImGuiDir_Right, 0.50f, nullptr, &dockBottom);
 
     ImGui::DockBuilderDockWindow("3D Viewport", dockMain);
+    ImGui::DockBuilderDockWindow("VFX Studio", dockMain);
     ImGui::DockBuilderDockWindow("Explorer", dockRight);
     ImGui::DockBuilderDockWindow("Properties", dockRightBottom);
     ImGui::DockBuilderDockWindow("Asset Browser", dockBottom);
@@ -255,6 +256,7 @@ void StudioApp::Run() {
             // A click or key press in a panel with fields starts one undo step
             const bool pressed = ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsKeyPressed(ImGuiKey_Enter, false) ||
                                  ImGui::IsKeyPressed(ImGuiKey_Space, false) || ImGui::IsKeyPressed(ImGuiKey_Tab, false);
+            if (pressed) m_vfxStudio.BeforeEdit(*this);
             if (pressed && !m_wasEditingItem && (std::exchange(m_fieldsHovered, false) || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) || io.NavActive)) BeginPropertyEdit();
             m_fieldsHovered = false;
 
@@ -272,6 +274,7 @@ void StudioApp::Run() {
             DrawExplorerPanel();
             DrawPropertiesPanel();
             if(m_showLighting) DrawLightingStudio();
+            m_vfxStudio.Draw(*this, dt);
             DrawScriptEditorPanel();
             DrawAssetBrowserPanel();
             DrawOutputConsolePanel();
@@ -319,6 +322,7 @@ void StudioApp::Shutdown() {
     if (m_settingsChanged) SaveSettings();
     m_backgrounds.Shutdown();
     m_audio.Shutdown();
+    m_vfxStudio.Shutdown(*this);
     m_vfx.Shutdown();
     m_anim.Shutdown();
     m_viewportFbo.Destroy();

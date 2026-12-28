@@ -361,6 +361,8 @@ add_executable(StudioVelvet
     editor/building/UndoRedoStack.cpp
     editor/ui/AnimatedBackground.hpp
     editor/ui/AnimatedBackground.cpp
+    editor/ui/CurveEditor.hpp
+    editor/ui/CurveEditor.cpp
     editor/ui/CodeColors.hpp
     editor/ui/CodeColors.cpp
     editor/ui/ThemeManager.hpp
@@ -369,6 +371,9 @@ add_executable(StudioVelvet
     editor/ui/Widgets.cpp
     editor/EditorCamera.hpp
     editor/EditorCamera.cpp
+    editor/VfxStudioPanel.hpp
+    editor/VfxStudioPanel.cpp
+    editor/VfxStudioInspector.cpp
     editor/GameExporter.hpp
     editor/GameExporter.cpp
     editor/collab/AssetSync.hpp

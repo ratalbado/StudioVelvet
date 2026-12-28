@@ -31,6 +31,8 @@ std::string FragmentSource(bool lit) {
     std::string text = "#version 330 core\n" + shaderlib::Blocks();
     // Every layer picks its own amount of cel shading, so the scene's setting gets another name
     text += "float SceneShadingBlend() { return uShadingBlend; }\nfloat gCel = 0.0;\n#define uShadingBlend gCel\n";
+    // The contact shadows on the screen belong to what is behind the particles
+    text += "vec4 VfxScreenInfo() { return vec4(0.0, uScreenInfo.yz, 0.0); }\n#define uScreenInfo VfxScreenInfo()\n";
     text += lit ? "#define VFX_LIT 1\n" : "#define VFX_LIT 0\n";
     return text + shaderlib::Surface() + kVfxFrag + kVfxFragMain;
 }
@@ -194,7 +196,7 @@ void Renderer::ForgetAsset(const std::string& path) {
         it = m_meshes.erase(it);
     }
     if (path.empty()) m_custom.clear();
-    else m_custom.erase(path);
+    else if (const auto it = m_custom.find(path); it != m_custom.end()) it->second.tried[0] = it->second.tried[1] = false;
 }
 
 const Shader& Renderer::BuiltIn(bool strip, bool lit) {
@@ -217,7 +219,7 @@ const Shader* Renderer::Program(const VfxEmitterConfig& e, bool strip) {
         Shader& p = custom.shaders[strip];
         if (!custom.tried[strip]) {
             custom.tried[strip] = true;
-            const std::filesystem::path file = PathFromUtf8(e.customFragPath);
+            const std::filesystem::path& file = custom.file = PathFromUtf8(e.customFragPath);
             std::error_code ec;
             custom.modified = std::filesystem::last_write_time(file, ec);
             std::string text;
@@ -230,12 +232,13 @@ const Shader* Renderer::Program(const VfxEmitterConfig& e, bool strip) {
     return p ? &p : nullptr;
 }
 
-void Renderer::WatchCustomShaders(float seconds) {
-    if (m_custom.empty() || (seconds < m_nextWatch && seconds > m_nextWatch - 2.0f)) return;
-    m_nextWatch = seconds + 1.0f;
-    for (auto& [path, custom] : m_custom) {
+void Renderer::WatchCustomShaders() {
+    const auto now = std::chrono::steady_clock::now();
+    if (m_custom.empty() || now < m_nextWatch) return;
+    m_nextWatch = now + std::chrono::seconds(1);
+    for (auto& [key, custom] : m_custom) {
         std::error_code ec;
-        const auto modified = std::filesystem::last_write_time(PathFromUtf8(path), ec);
+        const auto modified = std::filesystem::last_write_time(custom.file, ec);
         if (!ec && modified != custom.modified) custom.tried[0] = custom.tried[1] = false;
     }
 }
@@ -689,7 +692,7 @@ void Renderer::Prepare(const VfxSystemComponent& c) {
 }
 
 void Renderer::Draw(const View& v, std::vector<Item>& items, const Simulator& sim, AnimationManager* anim) {
-    WatchCustomShaders(v.seconds);
+    WatchCustomShaders();
     const Frustum frustum = Frustum::FromMatrix(v.projection * v.view);
     m_items.clear();
     for (const Item& item : items) {
@@ -709,6 +712,7 @@ void Renderer::Draw(const View& v, std::vector<Item>& items, const Simulator& si
                                  {static_cast<float>(v.width), static_cast<float>(v.height)}, 0.0f, 0.0f};
     camera.nearPlane = v.projection[3][2] / (v.projection[2][2] - 1.0f);
     camera.farPlane = v.projection[3][2] / (v.projection[2][2] + 1.0f);
+    camera.lastViewProj = camera.viewProj;
     shaderlib::UploadCamera(camera);
 
     glEnable(GL_BLEND);

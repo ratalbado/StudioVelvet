@@ -247,7 +247,7 @@ VfxSystemComponent AnimeFireball() {
     Size(ball, 1.5f, 1.5f);
     Spin(ball, 200);
     ball.emissiveBoost = 5.0f;
-    ball.colorOverLife = {{0, {1, 0.72f, 0.28f, 1}}, {1, {1, 0.55f, 0.15f, 1}}};
+    ball.colorOverLife = {{0, {1, 0.80f, 0.26f, 1}}, {1, {1, 0.68f, 0.14f, 1}}};
     ball.sizeOverLife = {{0, 0.3f}, {0.15f, 1}, {1, 1.1f}};
     ball.AddForce(Force::Collision).killOnHit = true;
     ball.subEmitters = {
@@ -265,7 +265,7 @@ VfxSystemComponent AnimeFireball() {
     Size(trail, 0.6f, 1.15f);
     Spin(trail, 160);
     trail.emissiveBoost = 2.6f;
-    trail.colorOverLife = {{0, {1, 0.72f, 0.25f, 0.85f}}, {0.45f, {1, 0.34f, 0.08f, 0.7f}}, {1, {0.55f, 0.08f, 0.10f, 0}}};
+    trail.colorOverLife = {{0, {1, 0.78f, 0.22f, 0.85f}}, {0.45f, {1, 0.50f, 0.06f, 0.7f}}, {1, {0.60f, 0.14f, 0.05f, 0}}};
     trail.sizeOverLife = {{0, 1}, {1, 0.35f}};
     trail.AddForce(Force::Gravity).vector = {0, 2.5f, 0};
 
@@ -319,7 +319,7 @@ VfxSystemComponent AnimeFireball() {
     Size(fire, 1.3f, 2.7f);
     Spin(fire, 120);
     fire.emissiveBoost = 2.6f;
-    fire.colorOverLife = {{0, {1, 0.85f, 0.45f, 1}}, {0.35f, {1, 0.45f, 0.10f, 0.9f}}, {0.75f, {0.85f, 0.14f, 0.06f, 0.6f}}, {1, {0.3f, 0.04f, 0.06f, 0}}};
+    fire.colorOverLife = {{0, {1, 0.90f, 0.42f, 1}}, {0.35f, {1, 0.62f, 0.10f, 0.9f}}, {0.75f, {0.90f, 0.30f, 0.04f, 0.6f}}, {1, {0.35f, 0.07f, 0.03f, 0}}};
     fire.sizeOverLife = {{0, 0.35f, kSmooth}, {0.3f, 1, kSmooth}, {1, 0.75f, kSmooth}};
     fire.AddForce(Force::Drag).strength = 4.5f;
     fire.AddForce(Force::Gravity).vector = {0, 3.0f, 0};
@@ -334,7 +334,7 @@ VfxSystemComponent AnimeFireball() {
     wave.emissiveBoost = 3.0f;
     wave.uvScroll = {0.1f, -1.2f};
     wave.sizeOverLife = {{0, 0.1f, VfxKeyMode::Free, 0, 3.4f}, {1, 1, VfxKeyMode::Free, 0.2f, 0}};
-    wave.colorOverLife = {{0, {1, 0.92f, 0.7f, 1}}, {0.4f, {1, 0.55f, 0.18f, 0.8f}}, {1, {0.8f, 0.15f, 0.1f, 0}}};
+    wave.colorOverLife = {{0, {1, 0.92f, 0.6f, 1}}, {0.4f, {1, 0.65f, 0.16f, 0.8f}}, {1, {0.8f, 0.25f, 0.06f, 0}}};
     Dissolve(wave, {{0, 0}, {0.5f, 0.15f}, {1, 0.9f}}, {1, 0.75f, 0.35f});
 
     VfxEmitterConfig& debris = Add(s, "Debris", VfxRendererType::Mesh, VfxBlendMode::Alpha);

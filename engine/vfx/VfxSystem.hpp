@@ -85,6 +85,7 @@ public:
     int GetTotalActiveParticles(const World& world, entt::entity e) const;
     int GetLayerParticles(const World& world, entt::entity e, int layer) const; // Trail points for ribbons
     float GetTime(const World& world, entt::entity e) const; // Seconds into the current loop
+    bool GetBounds(const World& world, entt::entity e, glm::vec3& low, glm::vec3& high) const; // Of what is alive. False = nothing
 
 private:
     struct Impl;

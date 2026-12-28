@@ -284,6 +284,14 @@ int VfxManager::GetLayerParticles(const World& world, entt::entity e, int layer)
     return n;
 }
 
+bool VfxManager::GetBounds(const World& world, entt::entity e, glm::vec3& low, glm::vec3& high) const {
+    const vfx::System* s = m_impl->Find(world, e);
+    if (!s || !s->hasBounds) return false;
+    low = s->low;
+    high = s->high;
+    return true;
+}
+
 float VfxManager::GetTime(const World& world, entt::entity e) const {
     const vfx::System* s = m_impl->Find(world, e);
     return s ? s->time : 0.0f;

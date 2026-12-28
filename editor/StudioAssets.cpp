@@ -126,6 +126,7 @@ void StudioApp::OnAssetChanged(const std::string& path) {
     switch (GetFileType(path)) {
         case FileType::Model:  m_anim.ReloadMesh(path); m_vfx.ReloadAsset(path); break;
         case FileType::Image:  m_vfx.ReloadAsset(path); m_ui.ReloadAll(ActiveWorld()); break;
+        case FileType::VfxPreset: m_vfx.ReloadAsset(path); break;
         case FileType::Ui:     m_ui.ReloadAll(ActiveWorld()); break;
         case FileType::Shader: m_renderer.ReloadShaders(); m_vfx.ReloadShaders(); break;
         default: break;
@@ -146,7 +147,7 @@ void StudioApp::OnAssetChanged(const std::string& path) {
 void StudioApp::MakeAssetPathsRelative(World& world, entt::entity entity) {
     if (!world.IsValid(entity) || !m_project.IsOpen()) return;
     ForEachAssetPath(world, entity, [&](std::string& path, AssetKind kind) {
-        if (path.empty() || IsBuiltInAsset(path) || path == "AnimeSlash" || path == "ImpactExplosion") return;
+        if (path.empty() || IsBuiltInAsset(path) || (kind == AssetKind::VfxPreset && FindVfxBuiltinPreset(path))) return;
         if (path.size() > 2 && path.front() == '"' && path.back() == '"') path = path.substr(1, path.size() - 2); // "Copy as path"
         const fs::path typed = PathFromUtf8(path);
         if (!typed.is_absolute() && m_project.ResolvePath(path)) {

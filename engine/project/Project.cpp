@@ -259,8 +259,7 @@ std::string StripAssetExtension(const std::string& filename) {
 std::string AssetDisplayName(const std::string& path) {
     if (path.empty()) return "None";
     if (path == "__procedural_hero__") return "Built-in Hero";
-    if (path == "__preset_anime_slash__" || path == "AnimeSlash") return "Built-in AnimeSlash";
-    if (path == "__preset_impact_explosion__" || path == "ImpactExplosion") return "Built-in ImpactExplosion";
+    if (const VfxBuiltinPreset* preset = FindVfxBuiltinPreset(path)) return std::string("Built-in ") + preset->name;
     const std::string file = PathToUtf8(PathFromUtf8(path).filename());
     return StripAssetExtension(file);
 }
@@ -359,6 +358,9 @@ void ForEachAssetPath(World& world, entt::entity e, const AssetPathVisitor& visi
         visit(c->presetPath, AssetKind::VfxPreset);
         for (auto& emitter : c->emitters) {
             visit(emitter.texturePath, AssetKind::Texture);
+            visit(emitter.noiseTexPath, AssetKind::Texture);
+            visit(emitter.distortionTexPath, AssetKind::Texture);
+            visit(emitter.rampTexPath, AssetKind::Texture);
             visit(emitter.meshPath, AssetKind::Model);
             visit(emitter.shapeMeshPath, AssetKind::Model);
             visit(emitter.customFragPath, AssetKind::Shader);
