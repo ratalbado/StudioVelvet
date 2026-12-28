@@ -2355,6 +2355,28 @@ int Instance_VfxSetParam(lua_State* L) {
     return 0;
 }
 
+int Instance_VfxSetTarget(lua_State* L) {
+    const entt::entity self = CheckInstance(L, 1);
+    LuaEngine* eng = GetEngine(L);
+    glm::vec3 position; glm::mat4 cf; entt::entity target = entt::null;
+    if (!eng->GetVfx() || !eng->GetWorld()->IsValid(self)) return 0;
+    if (TryGetVector3(L, 2, position)) eng->GetVfx()->SetTarget(*eng->GetWorld(), self, position);
+    else if (TryGetCFrame(L, 2, cf)) eng->GetVfx()->SetTarget(*eng->GetWorld(), self, glm::vec3(cf[3]));
+    else if (lua_isnoneornil(L, 2) || TryGetInstance(L, 2, target)) eng->GetVfx()->SetTarget(*eng->GetWorld(), self, target);
+    else luaL_error(L, "SetTarget expects Instance, Vector3, CFrame, or nil");
+    return 0;
+}
+
+int Instance_VfxSetLayerEnabled(lua_State* L) {
+    const entt::entity self = CheckInstance(L, 1);
+    const char* name = luaL_checkstring(L, 2);
+    luaL_checktype(L, 3, LUA_TBOOLEAN);
+    LuaEngine* eng = GetEngine(L);
+    if (eng->GetVfx() && eng->GetWorld()->IsValid(self) && !eng->GetVfx()->SetLayerEnabled(*eng->GetWorld(), self, name, lua_toboolean(L, 3) != 0))
+        luaL_error(L, "VfxSystem has no layer named \"%s\"", name);
+    return 0;
+}
+
 // ScreenGui RmlUi DOM methods
 int ScreenGui_SetText(lua_State* L) {
     const entt::entity self = CheckInstance(L, 1);
@@ -2622,6 +2644,8 @@ int Instance_Index(lua_State* L) {
     if (std::strcmp(key, "Clear") == 0)             { lua_pushcfunction(L, Instance_VfxClear, "VfxSystem.Clear"); return 1; }
     if (std::strcmp(key, "Burst") == 0)             { lua_pushcfunction(L, Instance_VfxBurst, "VfxSystem.Burst"); return 1; }
     if (std::strcmp(key, "SetParam") == 0)          { lua_pushcfunction(L, Instance_VfxSetParam, "VfxSystem.SetParam"); return 1; }
+    if (std::strcmp(key, "SetTarget") == 0)         { lua_pushcfunction(L, Instance_VfxSetTarget, "VfxSystem.SetTarget"); return 1; }
+    if (std::strcmp(key, "SetLayerEnabled") == 0)   { lua_pushcfunction(L, Instance_VfxSetLayerEnabled, "VfxSystem.SetLayerEnabled"); return 1; }
     if (std::strcmp(key, "SetText") == 0)           { lua_pushcfunction(L, ScreenGui_SetText, "ScreenGui.SetText"); return 1; }
     if (std::strcmp(key, "SetProperty") == 0)       { lua_pushcfunction(L, ScreenGui_SetProperty, "ScreenGui.SetProperty"); return 1; }
     if (std::strcmp(key, "SetClass") == 0)          { lua_pushcfunction(L, ScreenGui_SetClass, "ScreenGui.SetClass"); return 1; }

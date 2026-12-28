@@ -251,6 +251,15 @@ add_library(VelvetEngineCore STATIC
     engine/vfx/VfxSerializer.cpp
     engine/vfx/VfxSystem.hpp
     engine/vfx/VfxSystem.cpp
+    engine/vfx/VfxTypes.cpp
+    engine/vfx/VfxPresets.cpp
+    engine/vfx/VfxMeshes.cpp
+    engine/vfx/VfxMeshes.hpp
+    engine/vfx/VfxSim.cpp
+    engine/vfx/VfxSim.hpp
+    engine/vfx/VfxRender.cpp
+    engine/vfx/VfxRender.hpp
+    engine/vfx/VfxShaders.inl
     engine/audio/AudioEngine.hpp
     engine/audio/AudioEngine.cpp
     engine/ui/UiSystem.hpp

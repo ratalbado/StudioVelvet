@@ -63,9 +63,12 @@ All gameplay scripts run natively in a single local runtime (`StudioVelvet` Play
 
 ## StudioVelvet Extra Superpowers
 - **Physics Impulse**: `part:ApplyImpulse(Vector3)` (Jolt Physics impulse on unanchored `Part`/`MeshPart`; mass scales with volume ~1000/stud^3)
-- **VfxService (GPU Particle/Ribbon/Mesh VFX)**:
-  - `local vfx = VfxService:SpawnPreset("ImpactExplosion" | "AnimeSlash" | "bare_preset_name", cframeOrPos)` (bare names auto-resolve inside `assets/vfx/`)
-  - `vfx:Burst(count, emitterName?)`, `vfx:SetParam(name, number | Vector3 | Color3)`, `vfx:Play()`, `vfx:Stop()`, `vfx:Clear()`
+- **VfxService (Particles, Ribbons, Beams, Mesh VFX)**:
+  - `local vfx = VfxService:SpawnPreset(name, cframeOrPos)` plays once and removes itself. `name` is a file in `assets/vfx/` (with or without folder and extension) or a built-in: `"SoapBubbles"`, `"AquaSparkles"`, `"UnderwaterBubbles"`, `"AnimeFireball"`, `"ChainLightning"`, `"SwordSlash"`, `"HealingAura"`, `"HeatHazePortal"`, `"AnimeSlash"`, `"ImpactExplosion"`
+  - `vfx:Play()`, `vfx:Stop()` (living particles fade out), `vfx:Clear()`, `vfx:Burst(count, layerName?)`, `vfx:SetLayerEnabled(layerName, bool)`
+  - `vfx:SetParam(name, number | Vector3 | Color3)` drives the parameter names set in the VFX Studio, e.g. `"Color"` of ChainLightning, `"Tint"` of HealingAura, `"SlashColor"` of SwordSlash. Custom .frag files get them as `uParam_<name>`
+  - `vfx:SetTarget(instance | Vector3 | nil)` is where beams end and what attractors on "Target" pull to; an Instance is followed while it moves
+  - `Instance.new("VfxSystem", part)` with `.PresetPath`, `.Looping`, `.Playing`, `.AttachBone` for effects that stay
 - **Skeletal Animation (Ozz on MeshPart)**:
   - `meshPart:PlayAnimation(clipName, fadeSec?, speed?, looped?)`, `meshPart:StopAnimation(fadeSec?)`, `meshPart:GetAnimations()`, `meshPart:SetAnimationSpeed(speed)`
 - **RmlUi HUD (`ScreenGui` under `StarterGui`)**:

@@ -43,6 +43,10 @@ public:
     // Phase 4C Bone/Socket attachment & .glb VFX mesh particle helpers
     bool GetBoneWorldMatrix(World& world, entt::entity e, std::string_view boneName, glm::mat4& outWorld);
     std::vector<std::string> GetBoneNames(const World& world, entt::entity e);
+    // By index, without heap memory. Bones exist once Update has posed the skeleton, `parent` is -1 for a root.
+    int GetPosedBoneCount(const World& world, entt::entity e) const;
+    int FindPosedBone(const World& world, entt::entity e, std::string_view boneName) const; // -1 if there is none
+    bool GetPosedBone(World& world, entt::entity e, int bone, glm::mat4& outWorld, int* parent = nullptr);
     bool GetStaticMeshTriangles(
         const std::string& path,
         std::vector<glm::vec3>& outPositions,
