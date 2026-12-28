@@ -30,7 +30,8 @@ enum class Icon {
     Select, Move, Scale, Rotate, Collisions, Snap, World, Local,
     Undo, Redo, Cut, Copy, Paste, Duplicate, Delete, Group, Ungroup, Rename,
     Play, Stop, Pause, Save, Open, Export, Plus, Close, Search, Settings, Palette, Picture, Keyboard, People, Link, Leave,
-    Focus, Refresh, Reset, Layout, Colliders, Lock, Tilt, Turn, Code, File, Check, More
+    Focus, Refresh, Reset, Layout, Colliders, Lock, Tilt, Turn, Code, File, Check, More,
+    Terrain, TerrainRaise, TerrainSmooth, TerrainFlatten, TerrainErode, TerrainTerrace, Paint, Water
 };
 
 Icon IconFor(ClassType type);

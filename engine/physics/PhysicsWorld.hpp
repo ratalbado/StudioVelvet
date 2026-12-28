@@ -91,6 +91,7 @@ public:
     ) const;
 
     // Fast Jolt broadphase/narrowphase shape overlap queries (Roblox GetPartBoundsInBox / GetPartBoundsInRadius)
+    // Only Parts: never returns the Terrain.
     std::vector<entt::entity> GetPartBoundsInBox(
         const World& world,
         const glm::mat4& cframe,
@@ -104,6 +105,10 @@ public:
         float radius,
         const SpatialFilter* filter = nullptr
     ) const;
+
+    // Height of the Terrain collider itself, as falling Parts feel it. Jolt compresses heights a
+    // little; Raycast corrects for that and returns points exactly on the drawn surface.
+    std::optional<float> TerrainColliderHeight(float x, float z) const;
 
     void SetGravity(const glm::vec3& gravity);
     glm::vec3 GetGravity() const;

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <map>
 #include <sstream>
 
@@ -11,6 +12,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 #include "engine/core/Uuid.hpp"
+#include "engine/terrain/TerrainData.hpp"
 #include "engine/vfx/VfxSerializer.hpp"
 
 namespace velvet {
@@ -88,28 +90,41 @@ private:
     InstanceProperties& m_out;
 };
 
-void WriteChildren(std::ostringstream& os, const World& world, entt::entity parent, int depth);
+// Heights and paint are megabytes of text, so scene text only holds a hash that shows if they changed
+struct TerrainOutput {
+    bool embed = false;
+    std::string scenePath; // Set while saving a file
+};
 
-void WriteEntity(std::ostringstream& os, const World& world, entt::entity e, int depth) {
+void WriteChildren(std::ostringstream& os, const World& world, entt::entity parent, int depth, const TerrainOutput& terrain);
+
+void WriteEntity(std::ostringstream& os, const World& world, entt::entity e, int depth, const TerrainOutput& terrain) {
     ObjectWriter obj(os);
     obj.Field("class", std::string(ClassTypeToString(world.Registry().get<InstanceComponent>(e).classType)));
     obj.Field("uuid", UuidToString(world.GetUuid(e)));
     for (const auto& [key, json] : SerializeInstanceProperties(world, e)) obj.Key(key) << json;
+    if (const auto* c = world.Registry().try_get<TerrainComponent>(e); c && c->grid) {
+        if (terrain.embed) obj.Field("terrainGrid", EncodeTerrainText(*c->grid));
+        else {
+            if (!terrain.scenePath.empty()) obj.Field("terrainFile", TerrainFilePath(world, e, terrain.scenePath));
+            obj.Field("terrainContent", UuidToString(c->grid->ContentHash()));
+        }
+    }
     if (!world.GetChildren(e).empty()) {
         obj.Key("children");
-        WriteChildren(os, world, e, depth);
+        WriteChildren(os, world, e, depth, terrain);
     }
     obj.End();
 }
 
-void WriteChildren(std::ostringstream& os, const World& world, entt::entity parent, int depth) {
+void WriteChildren(std::ostringstream& os, const World& world, entt::entity parent, int depth, const TerrainOutput& terrain) {
     const std::string indent(static_cast<size_t>(depth) * 2, ' ');
     bool first = true;
     os << "[";
     for (entt::entity child : world.GetChildren(parent)) {
         if (world.IsProtectedService(child)) continue; // Services are written separately
         os << (first ? "\n" : ",\n") << indent << "  ";
-        WriteEntity(os, world, child, depth + 1);
+        WriteEntity(os, world, child, depth + 1, terrain);
         first = false;
     }
     if (!first) os << "\n" << indent;
@@ -158,6 +173,17 @@ void LoadEntity(const JsonValue& j, World& world, entt::entity parent) {
         if (const auto value = UuidFromString(uuid->AsStr(""))) world.SetUuid(e, *value);
     }
     for (const auto& [key, value] : j.obj) ApplyInstanceProperty(world, e, key, value);
+    if (auto* c = world.Registry().try_get<TerrainComponent>(e); c && !j.Get("terrainGrid")) {
+        if (const JsonValue* file = j.Get("terrainFile")) {
+            const std::string path = file->AsStr("");
+            std::error_code ec;
+            std::string error = "not a path inside the project";
+            TerrainGridPtr grid;
+            if (const auto full = ResolveInside(std::filesystem::current_path(ec), path)) grid = LoadTerrainFile(PathToUtf8(*full), error);
+            if (grid) c->grid = grid;
+            else Logger::Error("Could not load the terrain " + path + ": " + error + ". It is flat for now.");
+        }
+    }
     if (const JsonValue* part = j.Get("part"); part && !part->Get("locked")) {
         // Saved before "locked" existed: dragging in the 3D view must not carry the ground along
         world.Registry().get<PartComponent>(e).locked = world.Registry().get<InstanceComponent>(e).name == "Baseplate";
@@ -184,7 +210,8 @@ glm::vec3 SceneCamera::GetForward() const {
 std::optional<ClassType> InstanceClassFromString(const std::string& name) {
     // Local lights use the same transform and hierarchy as other spatial instances.
     for (ClassType t : {ClassType::Folder, ClassType::Part, ClassType::MeshPart, ClassType::VfxSystem,
-                        ClassType::PointLight, ClassType::SpotLight, ClassType::AreaLight, ClassType::EmissiveLight, ClassType::Sound, ClassType::ScreenGui, ClassType::Script, ClassType::ModuleScript}) {
+                        ClassType::PointLight, ClassType::SpotLight, ClassType::AreaLight, ClassType::EmissiveLight, ClassType::Sound, ClassType::ScreenGui, ClassType::Script, ClassType::ModuleScript,
+                        ClassType::Terrain}) {
         if (name == ClassTypeToString(t)) return t;
     }
     return std::nullopt;
@@ -217,6 +244,12 @@ InstanceProperties SerializeInstanceProperties(const World& world, entt::entity 
 #define FIELD(T,m,N,g,l,h,d) o.Field(#m, c->m);
 #include "engine/ecs/Light.inc"
 #undef FIELD
+        });
+    }
+    if (const auto* c = reg.try_get<TerrainComponent>(e)) {
+        out.Object("terrain", [&](ObjectWriter& o, std::ostringstream&) {
+            o.Field("worldSize", c->worldSize).Field("maxHeight", c->maxHeight)
+                .Field("waterEnabled", c->waterEnabled).Field("waterLevel", c->waterLevel);
         });
     }
     if (const auto* c = reg.try_get<PartComponent>(e)) {
@@ -341,6 +374,17 @@ void ApplyInstanceProperty(World& world, entt::entity e, const std::string& key,
 #include "engine/ecs/Light.inc"
 #undef FIELD
     }
+    if (auto* c = reg.try_get<TerrainComponent>(e); c && key == "terrain") {
+        Read(o, "worldSize", c->worldSize);       Read(o, "maxHeight", c->maxHeight);
+        Read(o, "waterEnabled", c->waterEnabled); Read(o, "waterLevel", c->waterLevel);
+        c->worldSize = std::clamp(c->worldSize, kMinTerrainSize, kMaxTerrainSize);
+        c->maxHeight = std::clamp(c->maxHeight, kMinTerrainHeight, kMaxTerrainHeight);
+        c->waterLevel = std::clamp(c->waterLevel, -10000.0f, 10000.0f);
+    }
+    // All of the terrain or a changed rectangle of it (undo steps, Team Create, auto-save)
+    if (auto* c = reg.try_get<TerrainComponent>(e); c && key == "terrainGrid") {
+        if (o.kind != JsonValue::Kind::String || !ApplyTerrainText(*c, o.str)) Logger::Warn("Ignored terrain data that is damaged or for another resolution.");
+    }
     if (auto* c = reg.try_get<PartComponent>(e); c && key == "part") {
         const JsonValue* oldSurface = o.Get("material") ? nullptr : o.Get("surfaceType");
         if (oldSurface) { // Before materials: SurfaceType, Glossiness and Reflectivity
@@ -456,7 +500,7 @@ void ApplyInstanceProperty(World& world, entt::entity e, const std::string& key,
 bool IsInstanceProperty(const std::string& key) {
     static constexpr const char* kKeys[] = {
         "name", "position", "rotation", "size", "part", "physics", "mesh", "animator", "sound", "gui", "script", "attributes", "tags", "vfx",
-        "lighting", "soundService", "light"
+        "lighting", "soundService", "light", "terrain", "terrainGrid"
     };
     return std::any_of(std::begin(kKeys), std::end(kKeys), [&](const char* k) { return key == k; });
 }
@@ -470,7 +514,17 @@ void SceneCamera::LookAlong(const glm::vec3& direction) {
     if (std::abs(d.x) + std::abs(d.z) > 1e-6f) yawDeg = glm::degrees(std::atan2(d.z, d.x));
 }
 
-std::string SerializeScene(const World& world, const SceneCamera& camera) {
+std::string TerrainFilePath(const World& world, entt::entity terrain, const std::string& scenePath) {
+    std::filesystem::path path = PathFromUtf8(scenePath).lexically_normal();
+    std::string name = PathToUtf8(path.is_absolute() ? path.filename() : path);
+    if (name.starts_with("scenes/")) name.erase(0, 7);
+    if (name.ends_with(".scene.json")) name.resize(name.size() - 11);
+    // One that waits outside the Workspace must not overwrite the ground
+    if (terrain != FindTerrain(world)) name += "-" + UuidToString(world.GetUuid(terrain));
+    return "assets/terrain/" + name + ".terrain";
+}
+
+static std::string SceneText(const World& world, const SceneCamera& camera, const TerrainOutput& terrain) {
     std::ostringstream os;
     os << "{\n  \"format\": \"velvet-scene\",\n  \"version\": 1,\n  \"camera\": ";
     ObjectWriter(os).Field("position", camera.position).Field("yaw", camera.yawDeg)
@@ -489,12 +543,16 @@ std::string SerializeScene(const World& world, const SceneCamera& camera) {
     bool first = true;
     for (const auto& [name, entity] : containers) {
         os << (first ? "\n" : ",\n") << "    \"" << name << "\": { \"children\": ";
-        WriteChildren(os, world, entity, 2);
+        WriteChildren(os, world, entity, 2, terrain);
         os << " }";
         first = false;
     }
     os << "\n  }\n}\n";
     return os.str();
+}
+
+std::string SerializeScene(const World& world, const SceneCamera& camera, bool embedTerrain) {
+    return SceneText(world, camera, {embedTerrain, ""});
 }
 
 bool DeserializeScene(const std::string& json, World& world, SceneCamera& camera, std::string& error) {
@@ -536,8 +594,19 @@ bool DeserializeScene(const std::string& json, World& world, SceneCamera& camera
     return true;
 }
 
-bool SaveSceneFile(const std::string& path, const World& world, const SceneCamera& camera) {
-    if (WriteFileAtomic(PathFromUtf8(path), SerializeScene(world, camera))) return true;
+bool SaveSceneFile(const std::string& path, const World& world, const SceneCamera& camera, const std::string& root) {
+    const std::filesystem::path folder = PathFromUtf8(root);
+    // Terrain first: a scene must never point to a file that is not there
+    for (const entt::entity e : world.Registry().view<const TerrainComponent>()) {
+        const auto& c = world.Registry().get<TerrainComponent>(e);
+        const std::string file = PathToUtf8(folder / PathFromUtf8(TerrainFilePath(world, e, path)));
+        std::string error;
+        if (c.grid && !SaveTerrainFile(file, *c.grid, error)) {
+            Logger::Error("Failed to save the terrain " + file + ": " + error);
+            return false;
+        }
+    }
+    if (WriteFileAtomic(folder / PathFromUtf8(path), SceneText(world, camera, {false, path}))) return true;
     Logger::Error("Failed to save scene: " + path);
     return false;
 }

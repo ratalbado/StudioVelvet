@@ -8,6 +8,8 @@
 
 #include "engine/render/Frustum.hpp"
 #include "engine/render/Shader.hpp"
+#include "engine/terrain/TerrainData.hpp"
+#include "engine/terrain/TerrainRenderer.hpp"
 
 namespace velvet {
 
@@ -26,6 +28,13 @@ public:
         bool seen = true;           // False: only its shadow may be in view
     };
 
+    struct Hills { // The Terrain of the world
+        TerrainSurface surface; // Empty if there is none
+        const TerrainRenderer* look = nullptr;
+        float waterLevel = -1e9f;
+        glm::uvec2 ids{0};
+    };
+
     // How long the leaves of a Part are, in meters. 0 if they would be too small to see from there.
     static float LeafLength(const glm::vec3& size, float away, int quality);
 
@@ -33,7 +42,7 @@ public:
     void Shutdown();
 
     // Once per frame, with everything solid around the camera. Grass stays away from what stands on it.
-    void Prepare(const std::vector<Part>& grass, const std::vector<Part>& leaves, const std::vector<Part>& solid,
+    void Prepare(const std::vector<Part>& grass, const Hills& hills, const std::vector<Part>& leaves, const std::vector<Part>& solid,
                  const glm::vec3& camera, const Frustum& frustum, float grassHeight, const glm::vec2& wind, int quality);
 
     void Draw() const;                                 // Into the bound framebuffer, shaderlib is set up

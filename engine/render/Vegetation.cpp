@@ -85,7 +85,7 @@ float Vegetation::LeafLength(const glm::vec3& size, float away, int quality) {
     return leaf > widest * 0.22f ? 0.0f : leaf;
 }
 
-void Vegetation::Prepare(const std::vector<Part>& grass, const std::vector<Part>& leaves, const std::vector<Part>& solid,
+void Vegetation::Prepare(const std::vector<Part>& grass, const Hills& hills, const std::vector<Part>& leaves, const std::vector<Part>& solid,
                          const glm::vec3& camera, const Frustum& frustum, float grassHeight, const glm::vec2& wind, int quality) {
     for (auto& ring : m_rings) ring.clear();
     m_bushes.clear();
@@ -111,7 +111,7 @@ void Vegetation::Prepare(const std::vector<Part>& grass, const std::vector<Part>
     std::sort(m_bushes.begin(), m_bushes.end(), [&](const Bush& a, const Bush& b) { return a.leaf < b.leaf; });
 
     // ---- grass ----
-    if (grassHeight <= 0.01f || grass.empty()) return;
+    if (grassHeight <= 0.01f || (grass.empty() && !hills.surface)) return;
     const Ring* rings = Rings(quality);
     m_farthest = (quality >= 3 ? 32.0f : 20.0f) * std::clamp(0.6f + grassHeight * 2.0f, 0.7f, 1.6f);
     m_near.clear();
@@ -125,6 +125,46 @@ void Vegetation::Prepare(const std::vector<Part>& grass, const std::vector<Part>
         const int z0 = static_cast<int>(std::floor(std::max(s.min.z, camera.z - m_farthest) * 0.5f)), z1 = static_cast<int>(std::floor(std::min(s.max.z, camera.z + m_farthest) * 0.5f));
         for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) m_near[Square(x, z)].push_back(static_cast<int>(i));
     }
+    const auto spotAt = [](int i) { return (glm::vec2(i % 8, i / 8) + 0.5f) / 8.0f; };
+    // One square meter from `corner` on, `y` high there. Leaves out what is covered by other Parts.
+    const auto addPatch = [&](glm::vec2 corner, float y, glm::vec2 slope, const glm::vec4& room, uint64_t covered, const glm::vec3& color, float macro, glm::uvec2 ids) {
+        const float low = y + std::min(slope.x, 0.0f) + std::min(slope.y, 0.0f), high = y + std::max(slope.x, 0.0f) + std::max(slope.y, 0.0f);
+        const glm::vec3 min(corner.x, low, corner.y), max(corner.x + 1.0f, high + grassHeight * 1.5f, corner.y + 1.0f);
+        const float away = glm::distance(camera, glm::clamp(camera, min, max));
+        if (away > m_farthest || !frustum.BoxVisible(min - 0.2f, max + 0.2f)) return;
+        const auto near = m_near.find(Square(static_cast<int>(std::floor(corner.x * 0.5f)), static_cast<int>(std::floor(corner.y * 0.5f))));
+        if (near != m_near.end()) for (const int i : near->second) {
+            const Part& s = solid[static_cast<size_t>(i)];
+            if (s.max.y < low + 0.01f || s.min.y > high + grassHeight * 0.8f || s.max.x < min.x || s.min.x > max.x || s.max.z < min.z || s.min.z > max.z) continue;
+            const glm::mat4& local = inverse[static_cast<size_t>(i)];
+            for (int k = 0; k < 64; ++k) {
+                if (covered >> k & 1) continue;
+                const glm::vec2 at = spotAt(k);
+                for (const float up : {0.02f, grassHeight * 0.7f}) {
+                    const glm::vec3 q = glm::vec3(local * glm::vec4(corner.x + at.x, y + glm::dot(at, slope) + up, corner.y + at.y, 1.0f));
+                    if (s.shape == 0 ? glm::dot(q, q) < 0.25f : std::abs(q.x) < 0.5f && std::abs(q.y) < 0.5f && std::abs(q.z) < 0.5f) { covered |= 1ull << k; break; }
+                }
+            }
+        }
+        if (covered == ~0ull) return;
+        const uint32_t random = ((static_cast<uint32_t>(static_cast<int>(corner.x)) * 73856093u ^ static_cast<uint32_t>(static_cast<int>(corner.y)) * 19349663u) & 0x007fffffu) | 0x3f800000u; // Any bits, as a number between 1 and 2
+        float seed;
+        std::memcpy(&seed, &random, sizeof seed);
+        int ring = 0;
+        while (ring < kRings - 1 && away > m_farthest * rings[ring].end) ++ring;
+        m_rings[ring].push_back({glm::vec4(corner, y, seed), glm::vec4(slope, grassHeight, macro), room, glm::vec4(color, 1.0f),
+                                 glm::uvec2(static_cast<uint32_t>(covered), static_cast<uint32_t>(covered >> 32)), ids});
+    };
+    // Whole meters around the camera that touch this rectangle
+    const auto eachMeter = [&](glm::vec2 from, glm::vec2 to, auto&& visit) {
+        const glm::vec2 eye(camera.x, camera.z);
+        const glm::ivec2 a(glm::floor(glm::max(from, eye - m_farthest))), b(glm::floor(glm::min(to, eye + m_farthest)));
+        for (int z = a.y; z <= b.y; ++z) for (int x = a.x; x <= b.x; ++x) {
+            const glm::vec2 corner(x, z), closest = glm::clamp(eye, corner, corner + 1.0f);
+            if (glm::distance(closest, eye) <= m_farthest) visit(corner);
+        }
+    };
+
     for (const Part& p : grass) {
         if (p.shape != 1) continue;
         // The side that looks up
@@ -132,53 +172,48 @@ void Vegetation::Prepare(const std::vector<Part>& grass, const std::vector<Part>
         for (int i = 1; i < 3; ++i) if (std::abs(glm::normalize(glm::vec3(p.model[i])).y) > std::abs(glm::normalize(glm::vec3(p.model[axis])).y)) axis = i;
         const glm::vec3 side = glm::vec3(p.model[axis]) * (p.model[axis].y < 0.0f ? -0.5f : 0.5f), up = glm::normalize(side), top = glm::vec3(p.model[3]) + side;
         if (up.y < 0.6f) continue;
-        const glm::vec2 slope(-up.x / up.y, -up.z / up.y);
-        const glm::vec3 u(p.model[(axis + 1) % 3]), v(p.model[(axis + 2) % 3]);
+        const glm::vec2 slope(-up.x / up.y, -up.z / up.y), middle(top.x, top.z);
+        const glm::vec3 u(p.model[(axis + 1) % 3]), v(p.model[(axis + 2) % 3]), half = glm::abs(u) * 0.5f + glm::abs(v) * 0.5f;
         const float uu = glm::dot(u, u), vv = glm::dot(v, v);
         const bool straight = (std::abs(u.x) < 0.001f * std::sqrt(uu) || std::abs(u.z) < 0.001f * std::sqrt(uu)) && up.y > 0.9999f;
-        const glm::vec3 reach = glm::abs(u) * 0.5f + glm::abs(v) * 0.5f;
-        const int x0 = static_cast<int>(std::floor(std::max(top.x - reach.x, camera.x - m_farthest))), x1 = static_cast<int>(std::floor(std::min(top.x + reach.x, camera.x + m_farthest)));
-        const int z0 = static_cast<int>(std::floor(std::max(top.z - reach.z, camera.z - m_farthest))), z1 = static_cast<int>(std::floor(std::min(top.z + reach.z, camera.z + m_farthest)));
-        for (int z = z0; z <= z1; ++z) for (int x = x0; x <= x1; ++x) {
-            const glm::vec2 corner(static_cast<float>(x), static_cast<float>(z));
-            const auto height = [&](glm::vec2 at) { return top.y + glm::dot(at - glm::vec2(top.x, top.z), slope); };
-            const float y = height(corner), low = y + std::min(slope.x, 0.0f) + std::min(slope.y, 0.0f), high = y + std::max(slope.x, 0.0f) + std::max(slope.y, 0.0f);
-            const glm::vec3 min(corner.x, low, corner.y), max(corner.x + 1.0f, high + grassHeight * 1.5f, corner.y + 1.0f);
-            const float away = glm::distance(camera, glm::clamp(camera, min, max));
-            if (away > m_farthest || !frustum.BoxVisible(min - 0.2f, max + 0.2f)) continue;
-
+        const glm::vec2 reach(half.x, half.z);
+        eachMeter(middle - reach, middle + reach, [&](glm::vec2 corner) {
+            const float y = top.y + glm::dot(corner - middle, slope);
             uint64_t covered = 0;
-            const auto spots = [&](auto&& taken) {
-                for (int i = 0; i < 64; ++i) {
-                    const glm::vec2 at = corner + (glm::vec2(i % 8, i / 8) + 0.5f) / 8.0f;
-                    if (taken(glm::vec3(at.x, height(at), at.y))) covered |= 1ull << i;
-                }
-            };
-            glm::vec4 room(top.x - reach.x - corner.x, top.z - reach.z - corner.y, top.x + reach.x - corner.x, top.z + reach.z - corner.y);
-            if (!straight) spots([&](const glm::vec3& at) { const glm::vec3 d = at - top; return std::abs(glm::dot(d, u)) > uu * 0.5f || std::abs(glm::dot(d, v)) > vv * 0.5f; });
-            const auto near = m_near.find(Square(static_cast<int>(std::floor(corner.x * 0.5f)), static_cast<int>(std::floor(corner.y * 0.5f))));
-            if (near != m_near.end()) for (const int i : near->second) {
-                const Part& s = solid[static_cast<size_t>(i)];
-                if (s.max.y < low + 0.01f || s.min.y > high + grassHeight * 0.8f || s.max.x < min.x || s.min.x > max.x || s.max.z < min.z || s.min.z > max.z) continue;
-                const glm::mat4& local = inverse[static_cast<size_t>(i)];
-                spots([&](const glm::vec3& at) {
-                    for (const float up_ : {0.02f, grassHeight * 0.7f}) {
-                        const glm::vec3 q = glm::vec3(local * glm::vec4(at + glm::vec3(0.0f, up_, 0.0f), 1.0f));
-                        if (s.shape == 0 ? glm::dot(q, q) < 0.25f : std::abs(q.x) < 0.5f && std::abs(q.y) < 0.5f && std::abs(q.z) < 0.5f) return true;
-                    }
-                    return false;
-                });
-                if (covered == ~0ull) break;
+            if (!straight) for (int k = 0; k < 64; ++k) {
+                const glm::vec2 at = spotAt(k);
+                const glm::vec3 d = glm::vec3(corner.x + at.x, y + glm::dot(at, slope), corner.y + at.y) - top;
+                if (std::abs(glm::dot(d, u)) > uu * 0.5f || std::abs(glm::dot(d, v)) > vv * 0.5f) covered |= 1ull << k;
             }
-            if (covered == ~0ull) continue;
-            const uint32_t random = (static_cast<uint32_t>(x) * 73856093u ^ static_cast<uint32_t>(z) * 19349663u) & 0x007fffffu | 0x3f800000u; // Any bits, as a number between 1 and 2
-            float seed;
-            std::memcpy(&seed, &random, sizeof seed);
-            int ring = 0;
-            while (ring < kRings - 1 && away > m_farthest * rings[ring].end) ++ring;
-            m_rings[ring].push_back({glm::vec4(corner, y, seed), glm::vec4(slope, grassHeight, p.macro), room, glm::vec4(p.color, 1.0f),
-                                     glm::uvec2(static_cast<uint32_t>(covered), static_cast<uint32_t>(covered >> 32)), p.ids});
-        }
+            addPatch(corner, y, slope, glm::vec4(middle - reach - corner, middle + reach - corner), covered, p.color, p.macro, p.ids);
+        });
+    }
+
+    if (const TerrainSurface& s = hills.surface; s) {
+        const glm::vec2 from(s.corner.x, s.corner.z), to = from + s.size;
+        const auto lawn = [&](float x, float z) { // How much of the ground is grass
+            const glm::vec2 g = glm::clamp((glm::vec2(x, z) - from) / s.cell, glm::vec2(0.0f), glm::vec2(static_cast<float>(s.grid->Resolution() - 1) - 0.001f)), f = glm::fract(g);
+            const int gx = static_cast<int>(g.x), gz = static_cast<int>(g.y);
+            const auto w = [&](int a, int b) { return static_cast<float>(s.grid->Weights(gx + a, gz + b)[0]); };
+            return glm::mix(glm::mix(w(0, 0), w(1, 0), f.x), glm::mix(w(0, 1), w(1, 1), f.x), f.y) / 255.0f;
+        };
+        eachMeter(from, to - 0.001f, [&](glm::vec2 c) {
+            const float a = s.HeightAt(c.x, c.y), b = s.HeightAt(c.x + 1.0f, c.y), d = s.HeightAt(c.x, c.y + 1.0f), e = s.HeightAt(c.x + 1.0f, c.y + 1.0f);
+            const glm::vec2 slope((b - a + e - d) * 0.5f, (d - a + e - b) * 0.5f);
+            const float y = (a + b + d + e) * 0.25f - (slope.x + slope.y) * 0.5f, upright = 1.0f / std::sqrt(1.0f + glm::dot(slope, slope));
+            if (std::max({a, b, d, e}) < hills.waterLevel + 0.05f || upright < 0.70f) return;
+            const float corners[4] = {lawn(c.x, c.y), lawn(c.x + 1.0f, c.y), lawn(c.x, c.y + 1.0f), lawn(c.x + 1.0f, c.y + 1.0f)};
+            const float most = std::max({corners[0], corners[1], corners[2], corners[3]}), least = std::min({corners[0], corners[1], corners[2], corners[3]});
+            if (most < 0.35f) return;
+            uint64_t covered = 0;
+            if (least < 0.95f || upright < 0.80f || std::min({a, b, d, e}) < hills.waterLevel + 0.15f) for (int k = 0; k < 64; ++k) {
+                const glm::vec2 at = spotAt(k);
+                const float thick = glm::mix(glm::mix(corners[0], corners[1], at.x), glm::mix(corners[2], corners[3], at.x), at.y) * glm::smoothstep(0.70f, 0.80f, upright);
+                const float limit = 0.35f + 0.55f * static_cast<float>((k * 37 + 11) % 64) / 64.0f; // Thins out towards sand and rock
+                if (thick < limit || y + glm::dot(at, slope) < hills.waterLevel + 0.10f) covered |= 1ull << k;
+            }
+            addPatch(c, y - 0.01f, slope, glm::vec4(from - c, to - c), covered, hills.look->LawnColor(c.x + 0.5f, c.y + 0.5f), TerrainRenderer::kLawnMacro, hills.ids);
+        });
     }
     for (auto& ring : m_rings) std::sort(ring.begin(), ring.end(), [&](const Patch& a, const Patch& b) {
         const glm::vec2 eye(camera.x, camera.z), p(a.place), q(b.place);

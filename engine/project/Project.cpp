@@ -20,7 +20,7 @@ namespace {
 
 constexpr const char* kStandardFolders[] = {
     "scenes", "scripts", "assets/models", "assets/textures", "assets/audio",
-    "assets/ui", "assets/vfx", "assets/shaders", ".autosave"
+    "assets/ui", "assets/vfx", "assets/shaders", "assets/terrain", ".autosave"
 };
 
 void CreateStandardFolders(const fs::path& root) {
@@ -203,7 +203,7 @@ std::string AssetFolderForFile(const fs::path& file) {
         {".scene.json", "scenes"}, {".vfx.json", "assets/vfx"}, {".lua", "scripts"}, {".luau", "scripts"},
         {".glb", "assets/models"}, {".gltf", "assets/models"}, {".bin", "assets/models"},
         {".wav", "assets/audio"}, {".mp3", "assets/audio"}, {".flac", "assets/audio"}, {".ogg", "assets/audio"},
-        {".rml", "assets/ui"}, {".rcss", "assets/ui"},
+        {".rml", "assets/ui"}, {".rcss", "assets/ui"}, {".terrain", "assets/terrain"},
         {".vert", "assets/shaders"}, {".frag", "assets/shaders"}, {".glsl", "assets/shaders"},
         {".png", "assets/textures"}, {".jpg", "assets/textures"}, {".jpeg", "assets/textures"}, {".tga", "assets/textures"},
         {".ttf", "assets/fonts"}, {".otf", "assets/fonts"}

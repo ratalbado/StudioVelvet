@@ -910,7 +910,13 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
     const Frustum frustum = Frustum::FromMatrix(viewProj);
     m_terrain.Prepare(world, cameraPos, quality);
     GatherItems(world, view, frustum, selected, time);
-    m_vegetation.Prepare(m_grassParts, m_leafParts, m_solidParts, cameraPos, frustum, l.grassHeight, glm::vec2(l.windDirection.x, l.windDirection.z), quality);
+    Vegetation::Hills hills;
+    if (m_terrain.HasTerrain()) {
+        const entt::entity terrain = FindTerrain(world);
+        const TerrainRenderer::Water water = m_terrain.GetWater();
+        hills = {GetTerrainSurface(world), &m_terrain, water.enabled ? water.level : -1e9f, glm::uvec2(static_cast<uint32_t>(terrain) + 1u, 0u)};
+    }
+    m_vegetation.Prepare(m_grassParts, hills, m_leafParts, m_solidParts, cameraPos, frustum, l.grassHeight, glm::vec2(l.windDirection.x, l.windDirection.z), quality);
     for (const Item& item : m_items) if (item.pass == Pass::Opaque) m_materials.Get(item.pattern, quality >= 3 ? 1024 : quality >= 1 ? 512 : 256);
     glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(fbo)); // Making a texture draws somewhere else
     glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);

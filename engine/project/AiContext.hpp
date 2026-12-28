@@ -24,11 +24,15 @@ All gameplay scripts run natively in a single local runtime (`StudioVelvet` Play
   - `workspace:GetPartBoundsInBox(cframe, size, overlapParams?)` -> `{ Instance }` (Jolt Physics OBB overlap)
   - `workspace:GetPartBoundsInRadius(position, radius, overlapParams?)` -> `{ Instance }` (Jolt Physics sphere overlap)
   - `RaycastParams.new()` & `OverlapParams.new()` (`.FilterDescendantsInstances`, `.FilterType = Enum.RaycastFilterType.Exclude | Include`, `.MaxParts`, `.RespectCanCollide`, `:AddToFilter(instOrTable)`)
+- **Terrain** (`workspace.Terrain`, at most one): ground made in Studio's `Terrain` tab (sculpt, paint Grass/Sand/Rock/Snow, generate), stored in `assets/terrain/<scene>.terrain`. Unlike Roblox it is a height map: no caves, no voxels, no `FillBlock`.
+  - `workspace.Terrain:GetHeightAt(x, z)` -> world Y of the ground, `:GetNormalAt(x, z)` -> `Vector3` (outside the terrain: its nearest edge). Both are cheap, call them as often as you like instead of a downward `Raycast`.
+  - `:SetWaterLevel(y)` or `.WaterLevel` (world Y, tweenable), `.WaterEnabled`; read-only `.WorldSize` (side length, centered on `.Position`) and `.MaxHeight`
+  - `workspace:Raycast` and `.Touched` return the `Terrain` like a Part; `GetPartBoundsInBox`/`Radius` never do. The water is only a picture: to float or swim, compare a Part's `Position.Y` with `WaterLevel`.
 - **TweenService** (native C++ flat-array stepper — thousands of tweens at 60 FPS, zero GC):
   - `TweenInfo.new(time?, easingStyle?, easingDirection?, repeatCount?, reverses?, delayTime?)` (defaults: `1, Quad, Out, 0, false, 0`)
   - `local tw = TweenService:Create(instance, tweenInfo, goalTable)` -> `tw:Play()`, `tw:Pause()`, `tw:Cancel()`, `tw.PlaybackState` (`Enum.PlaybackState.*`), `tw.Completed` (`RBXScriptSignal`)
   - `TweenService:GetValue(alpha, easingStyle, easingDirection)`
-  - Tweenable properties: `Position`, `CFrame` (SLERP + lerp), `Size`, `Color`, `Transparency`, `Volume`, `Pitch`, `Lighting` properties (`SunDirection`, `SunColor`, `ShadowColor`, `AmbientColor`, `RimColor`, `RimStrength`, `OutlineThickness`, `OutlineColor`, `FogStart`, `FogEnd`, `FogColor`, `BloomThreshold`, `BloomIntensity`), and custom numeric / `Vector2` / `Vector3` / `Color3` / `CFrame` Attributes! Physics bodies auto-sync.
+  - Tweenable properties: `Position`, `CFrame` (SLERP + lerp), `Size`, `Color`, `Transparency`, `Volume`, `Pitch`, `WaterLevel` (Terrain), `Lighting` properties (`SunDirection`, `SunColor`, `ShadowColor`, `AmbientColor`, `RimColor`, `RimStrength`, `OutlineThickness`, `OutlineColor`, `FogStart`, `FogEnd`, `FogColor`, `BloomThreshold`, `BloomIntensity`), and custom numeric / `Vector2` / `Vector3` / `Color3` / `CFrame` Attributes! Physics bodies auto-sync.
 - **Debris**:
   - `Debris:AddItem(instance, lifetime?)` (default `10s`, safe no-op if already destroyed)
 - **CollectionService**:
@@ -52,7 +56,7 @@ All gameplay scripts run natively in a single local runtime (`StudioVelvet` Play
 - **StarterGui**: holds `ScreenGui` instances (see RmlUi superpowers below).
 
 ## Instances, Tree, Attributes & Events
-- `Instance.new(className, parent?)`: `"Part"`, `"MeshPart"`, `"Folder"`, `"Script"`, `"ModuleScript"`, `"VfxSystem"`, `"Sound"`, `"ScreenGui"`
+- `Instance.new(className, parent?)`: `"Part"`, `"MeshPart"`, `"Folder"`, `"Script"`, `"ModuleScript"`, `"VfxSystem"`, `"Sound"`, `"ScreenGui"`, `"Terrain"` (flat, only if there is none yet)
 - Methods: `:Clone()` (deep-clone with `Parent = nil`), `:Destroy()`, `:WaitForChild(name, timeout?)`, `:FindFirstChild(name, recursive?)`, `:FindFirstChildOfClass(cls)`, `:FindFirstChildWhichIsA(cls, recursive?)`, `:FindFirstAncestor*`, `:GetChildren()`, `:GetDescendants()`, `:ClearAllChildren()`, `:GetFullName()`, `:IsA(cls)`, `:IsDescendantOf(ancestor)`
 - Attributes: `:GetAttribute(k)`, `:SetAttribute(k, v)`, `:GetAttributes()` (bool, number, string, Vector2, Vector3, Color3, CFrame; `nil` deletes)
 - Events: `.ChildAdded`, `.ChildRemoved`, `.Destroying`, `.AttributeChanged`, `:GetPropertyChangedSignal(propName)`, `:GetAttributeChangedSignal(attrName)`, `.Touched` (on Parts/MeshParts)

@@ -19,7 +19,7 @@ LightingConfig BuiltinLighting(int i){
             v.ambientColor=Rgb(0x1a1d20); v.shadowColor=Rgb(0x2a333d); v.shadowStrength=1; v.aoColor=Rgb(0x14171a); v.aoStrength=1.3f;
             v.sunColor=Rgb(0xfff0d6); v.sunIntensity=2.7f; v.bounceIntensity=1.35f; v.waterBounce=0; v.shadingBlend=0;
             v.cloudShadowColor=Rgb(0x9aa9ba); v.cloudSoftness=.13f; v.cloudCoverage=.44f; v.sunSize=.03f; v.haloIntensity=.45f; v.haloColor=Rgb(0xffeed0);
-            v.exposure=.95f; v.contrast=1.02f; v.saturation=.98f; v.bloomIntensity=.12f; v.bloomThreshold=1.6f; v.bloomTint=Rgb(0xffffff);
+            v.exposure=1.05f; v.contrast=1.02f; v.saturation=.98f; v.bloomIntensity=.12f; v.bloomThreshold=1.6f; v.bloomTint=Rgb(0xffffff);
             v.vignetteColor=Rgb(0x000000); v.vignetteIntensity=.10f; v.rimStrength=0;
             v.autoExposure=.4f; v.cloudGroundShadows=.4f; v.roundedEdges=1; v.colorBleeding=1.2f;
             v.fogColor=Rgb(0xb9cbdb); v.fogStart=30; v.fogEnd=750; v.sunScatterColor=Rgb(0x6d6048);

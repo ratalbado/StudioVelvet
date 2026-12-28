@@ -276,6 +276,10 @@ add_library(VelvetEngineCore STATIC
     engine/render/Framebuffer.cpp
     engine/render/SceneRenderer.hpp
     engine/render/SceneRenderer.cpp
+    engine/terrain/TerrainData.hpp
+    engine/terrain/TerrainData.cpp
+    engine/terrain/TerrainTextures.hpp
+    engine/terrain/TerrainTextures.cpp
     engine/terrain/TerrainRenderer.hpp
     engine/terrain/TerrainRenderer.cpp
     engine/scene/SceneSerializer.hpp
@@ -351,6 +355,12 @@ add_executable(StudioVelvet
     editor/building/Keybinds.hpp
     editor/building/Keybinds.cpp
     editor/building/Selection.hpp
+    editor/building/TerrainBrush.hpp
+    editor/building/TerrainBrush.cpp
+    editor/building/TerrainGenerator.hpp
+    editor/building/TerrainGenerator.cpp
+    editor/building/TerrainRing.hpp
+    editor/building/TerrainRing.cpp
     editor/building/UndoRedoStack.hpp
     editor/building/UndoRedoStack.cpp
     editor/ui/AnimatedBackground.hpp
@@ -405,6 +415,7 @@ add_executable(StudioVelvet
     editor/StudioRibbon.cpp
     editor/StudioScriptEditor.cpp
     editor/StudioSettings.cpp
+    editor/StudioTerrain.cpp
     editor/StudioViewport.cpp
     editor/UserFiles.hpp
     editor/UserFiles.cpp

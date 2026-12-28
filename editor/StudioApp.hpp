@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -16,6 +17,9 @@
 #include "editor/building/BuildTools.hpp"
 #include "editor/building/Keybinds.hpp"
 #include "editor/building/Selection.hpp"
+#include "editor/building/TerrainBrush.hpp"
+#include "editor/building/TerrainGenerator.hpp"
+#include "editor/building/TerrainRing.hpp"
 #include "editor/building/UndoRedoStack.hpp"
 #include "editor/GameExporter.hpp"
 #include "editor/ProjectTemplates.hpp"
@@ -39,6 +43,8 @@
 namespace velvet {
 
 void CenterNextModal(float width);
+void BeginCard(); // A group in the ribbon, with a caption at the bottom
+void EndCard(const char* caption);
 
 class StudioApp {
 public:
@@ -69,7 +75,7 @@ private:
     struct ViewRect { ImVec2 min, size; glm::mat4 view, proj; };
     void DrawViewportPanel(float dt);
     void UpdateCameraInput(bool lockedCursor);
-    void UpdateBuildTools(const ViewRect& rect);
+    void UpdateBuildTools(const ViewRect& rect, float dt);
     void DrawSelectionBoxes(const ViewRect& rect);
     void DrawMoveRotateGizmo(const ViewRect& rect);
     void DrawFaceHandles(const ViewRect& rect);
@@ -82,6 +88,18 @@ private:
     void MoveDragged(const glm::mat4& delta);
     void UpdateSurfaceDrag(const Ray& ray);
     void UpdateFaceDrag(const Ray& ray);
+
+    // Terrain tools (StudioTerrain.cpp)
+    bool IsBrushing() const { return m_brush.tool != TerrainTool::None && !m_isPlaying; } // Instead of the building tools
+    void SetTerrainTool(TerrainTool tool, TerrainLayer layer = TerrainLayer::Grass);
+    void ResizeBrush(float factor);
+    void AimBrush(const ViewRect& rect);
+    void UpdateBrush(float dt);
+    void EndStroke(bool keep);
+    void DrawBrushRing(const glm::mat4& viewProj);
+    void GenerateLandscape(std::optional<TerrainPreset> preset); // Nothing = flat
+    void DrawTerrainTab();
+    void EndWaterDrag(bool now = false); // Otherwise when the slider is let go
     void SelectInMarquee(const ViewRect& rect, ImVec2 from, ImVec2 to);
     bool IsTransforming() const { return m_drag.kind == DragKind::Surface || m_drag.kind == DragKind::Gizmo || m_drag.kind == DragKind::Face; }
     float MoveStep() const { return ImGui::GetIO().KeyAlt ? 0.0f : m_moveSnap; }     // Alt = without snapping
@@ -359,6 +377,13 @@ private:
         glm::mat4 gizmo{1.0f}, gizmoStart{1.0f};
     };
     ViewDrag m_drag;
+    TerrainBrush m_brush;
+    TerrainStroke m_stroke;             // While the mouse button is down
+    TerrainRing m_ring;
+    std::optional<glm::vec2> m_brushAt; // World x and z under the mouse
+    TerrainRecipe m_recipe;
+    float m_newTerrainSize = 512.0f;
+    bool m_draggingWater = false;
     ImVec2 m_rightPressed{0.0f, 0.0f};
     bool m_panning = false;
     float m_viewDistance = 25.0f;       // To what is in the middle of the view, for zoom and pan

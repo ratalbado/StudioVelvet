@@ -6,12 +6,19 @@
 #include "engine/core/Json.hpp"
 #include "engine/core/Uuid.hpp"
 #include "engine/project/Project.hpp"
+#include "engine/terrain/TerrainData.hpp"
 
 namespace velvet {
 
 namespace {
 
 constexpr size_t kMaxText = 16u * 1024u * 1024u; // One property, e.g. a long script
+constexpr double kTerrainBytesPerSecond = 256.0 * 1024.0; // While a brush is moving
+
+std::shared_ptr<const TerrainGrid> GridOf(const World& world, entt::entity e) {
+    const auto* terrain = world.Registry().try_get<TerrainComponent>(e);
+    return terrain ? terrain->grid : nullptr;
+}
 
 bool IsTransformKey(const std::string& key) { return key == "position" || key == "rotation" || key == "size"; }
 
@@ -31,6 +38,7 @@ SceneOp DescribeInstance(const World& world, entt::entity e) {
     op.parent = SceneSync::ParentUuid(world, e);
     op.className = ClassTypeToString(world.Registry().get<InstanceComponent>(e).classType);
     op.properties = SerializeInstanceProperties(world, e);
+    if (const auto grid = GridOf(world, e)) op.properties.emplace_back("terrainGrid", JsonEscape(EncodeTerrainText(*grid)));
     return op;
 }
 
@@ -74,6 +82,7 @@ void SceneSync::Remember(const World& world, entt::entity entity) {
     Node node;
     node.parent = ParentUuid(world, entity);
     for (auto& [key, json] : SerializeInstanceProperties(world, entity)) node.properties[key] = std::move(json);
+    node.grid = GridOf(world, entity);
     m_nodes[world.GetUuid(entity)] = std::move(node);
 }
 
@@ -121,18 +130,27 @@ SceneOps SceneSync::TakeStructureChanges(const World& world) {
     return ops;
 }
 
-SceneOps SceneSync::TakePropertyChanges(const World& world, uint64_t uuid, bool skipTransform) {
+SceneOps SceneSync::TakePropertyChanges(const World& world, uint64_t uuid, bool dragging) {
     const entt::entity e = world.FindByUuid(uuid);
     const auto it = m_nodes.find(uuid);
     if (e == entt::null || it == m_nodes.end()) return {};
     SceneOp op;
     op.uuid = uuid;
     for (auto& [key, json] : SerializeInstanceProperties(world, e)) {
-        if (skipTransform && IsTransformKey(key)) continue;
+        if (dragging && IsTransformKey(key)) continue;
         std::string& known = it->second.properties[key];
         if (known == json) continue;
         known = json;
         op.properties.emplace_back(key, std::move(json));
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (auto grid = GridOf(world, e); grid && it->second.grid && grid->Version() != it->second.grid->Version() && (!dragging || now >= m_nextTerrain)) {
+        if (const TerrainChange change = DiffTerrain(*it->second.grid, *grid); !change.rect.Empty()) {
+            std::string text = EncodeTerrainText(*grid, change);
+            m_nextTerrain = now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(static_cast<double>(text.size()) / kTerrainBytesPerSecond));
+            op.properties.emplace_back("terrainGrid", JsonEscape(text));
+        }
+        it->second.grid = std::move(grid);
     }
     if (op.properties.empty()) return {};
     return {std::move(op)};

@@ -20,6 +20,7 @@ void* FieldAddress(entt::registry& reg, entt::entity e, const TweenPropertyTrack
     if (trk.fieldOwner == 1)      base = reinterpret_cast<char*>(reg.try_get<LightingComponent>(e));
     else if (trk.fieldOwner == 2) base = reinterpret_cast<char*>(reg.try_get<LightComponent>(e));
     else if (trk.fieldOwner == 3) base = reinterpret_cast<char*>(reg.try_get<PartComponent>(e));
+    else if (trk.fieldOwner == 4) base = reinterpret_cast<char*>(reg.try_get<TerrainComponent>(e));
     return base ? base + trk.fieldOffset : nullptr;
 }
 
@@ -149,6 +150,9 @@ bool TweenService::ResolveField(entt::registry& reg, entt::entity target, const 
 #include "engine/ecs/Surface.inc"
     }
 #undef FIELD
+    if (const auto* c = reg.try_get<TerrainComponent>(target)) {
+        if (TryField(4, *c, c->waterLevel, "WaterLevel", name, -10000.0, 10000.0, out)) return true;
+    }
     return false;
 }
 

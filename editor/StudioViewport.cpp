@@ -12,6 +12,7 @@
 
 #include "engine/render/RenderStats.hpp"
 #include "engine/core/Log.hpp"
+#include "engine/terrain/TerrainData.hpp"
 
 namespace velvet {
 
@@ -101,7 +102,7 @@ void StudioApp::UpdateCameraInput(bool lockedCursor) {
     if (m_viewportHovered && (io.MouseWheel != 0.0f || ImGui::IsMouseClicked(ImGuiMouseButton_Middle))) {
         World& w = ActiveWorld();
         const Ray center{m_camera.position, m_camera.GetForward()};
-        const auto hit = RaycastObstacles(center, CollectObstacles(w, {}, GetMeshBounds()));
+        const auto hit = RaycastScene(w, center, CollectObstacles(w, {}, GetMeshBounds()));
         m_viewDistance = std::clamp(hit ? hit->distance : 25.0f, 2.0f, 150.0f);
     }
     if (m_viewportHovered && io.MouseWheel != 0.0f) {
@@ -191,14 +192,14 @@ void StudioApp::UpdateSurfaceDrag(const Ray& ray) {
     turned.rotation = m_drag.turned * m_drag.start.rotation;
 
     std::vector<BuildObstacle> obstacles = CollectObstacles(w, m_drag.moving, GetMeshBounds());
-    auto hit = RaycastObstacles(ray, obstacles);
+    auto hit = RaycastScene(w, ray, obstacles);
     if (hit && hit->distance > 600.0f) hit.reset();
     if (!hit && ray.direction.y < -0.02f && ray.origin.y > 0.0f && ray.origin.y / -ray.direction.y < 600.0f) { // The ground, where there is no baseplate
         hit = SurfaceHit{entt::null, ray.origin - ray.direction * (ray.origin.y / ray.direction.y), {0, 1, 0}, OrientedBox{{0, 0, 0}, {1, 0, 0, 0}, {0, 0, 0}}, 0.0f};
     }
     OrientedBox box;
     if (hit) {
-        box = PlaceOnSurface(turned, m_drag.grabbed, *hit, MoveStep());
+        box = PlaceInScene(w, turned, m_drag.grabbed, *hit, MoveStep());
     } else { // The sky: keep the distance
         box = turned;
         box.center = ray.origin + ray.direction * m_drag.distance - box.rotation * m_drag.grabbed;
@@ -292,12 +293,13 @@ void StudioApp::SelectInMarquee(const ViewRect& rect, ImVec2 from, ImVec2 to) {
 // Selecting and tools
 // -----------------------------------------------------------------------------
 
-void StudioApp::UpdateBuildTools(const ViewRect& rect) {
+void StudioApp::UpdateBuildTools(const ViewRect& rect, float dt) {
     World& w = m_editWorld;
     const ImGuiIO& io = ImGui::GetIO();
     const Ray ray = RayAt(rect, ImGui::GetIO().MousePos);
 
     if (m_drag.kind == DragKind::Cancelled && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) m_drag = {};
+    if (IsBrushing()) { UpdateBrush(dt); return; }
     if (m_drag.kind != DragKind::None && m_drag.kind != DragKind::Cancelled) {
         ImGui::SetKeyOwner(ImGuiMod_Alt, ImGui::GetID("ViewDrag")); // Alt skips snapping here and must not open the menu bar
         if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) EndDrag(false);
@@ -312,7 +314,8 @@ void StudioApp::UpdateBuildTools(const ViewRect& rect) {
     // Press: remember what is under the mouse
     if (m_drag.kind == DragKind::None && m_viewportHovered && !m_isFlying && !m_panning && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         entt::entity e = PickEntity(rect);
-        if (e != entt::null && w.Registry().all_of<PartComponent>(e) && w.Registry().get<PartComponent>(e).locked) e = entt::null; // Like empty space
+        const auto* part = e != entt::null ? w.Registry().try_get<PartComponent>(e) : nullptr;
+        if ((part && part->locked) || (e != entt::null && w.Registry().all_of<TerrainComponent>(e))) e = entt::null; // Like empty space
         m_drag = {};
         m_drag.kind = DragKind::Pending;
         m_drag.from = io.MousePos;
@@ -380,6 +383,10 @@ void StudioApp::DrawSelectionBoxes(const ViewRect& rect) {
         if (++drawn > 200) break;
         if (w.IsProtectedService(e)) continue;
         if (const auto box = GetBoundingBox(w, {e}, GetMeshBounds())) DrawBoxLines(draw, viewProj, rect.min, rect.size, *box, color, 1.6f);
+        else if (const auto* terrain = w.Registry().try_get<TerrainComponent>(e)) {
+            const glm::vec3 half = glm::vec3(terrain->worldSize, terrain->maxHeight, terrain->worldSize) * 0.5f;
+            DrawBoxLines(draw, viewProj, rect.min, rect.size, {glm::vec3(w.GetWorldMatrix(e)[3]) + glm::vec3(0.0f, half.y, 0.0f), {1.0f, 0.0f, 0.0f, 0.0f}, half}, color, 1.6f);
+        }
     }
     draw->PopClipRect();
 }
@@ -585,6 +592,7 @@ void StudioApp::DrawViewportPanel(float dt) {
     const bool open = ImGui::Begin("3D Viewport", nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::PopStyleVar();
     if (!open) {
+        EndStroke(true);
         if (m_drag.kind != DragKind::None) EndDrag(true);
         m_viewportHovered = m_isFlying = m_panning = false;
         m_camera.Update(dt);
@@ -620,6 +628,8 @@ void StudioApp::DrawViewportPanel(float dt) {
     const glm::mat4 proj = m_camera.GetProjectionMatrix(aspect);
     const float nowSec = static_cast<float>(glfwGetTime());
     World& world = ActiveWorld();
+    const ViewRect rect{contentPos, m_lastViewportSize, view, proj};
+    AimBrush(rect);
 
     // Everything selected, with what is inside it
     std::vector<entt::entity> highlighted;
@@ -639,6 +649,7 @@ void StudioApp::DrawViewportPanel(float dt) {
     m_renderer.Render(world, view, drawn, m_camera.position, highlighted, true, nowSec);
     m_viewportFbo.CopyDepthForSoftParticles();
     m_vfx.Render(world, view, drawn, m_camera.position, m_viewportFbo.GetDepthCopyTexture(), m_viewportFbo.Width(), m_viewportFbo.Height(), nowSec, &m_anim);
+    DrawBrushRing(drawn * view);
     if (m_showColliders) {
         m_physics.GatherDebugBoxes(world, m_debugBoxes);
         m_renderer.RenderDebugColliders(m_debugBoxes, view, drawn);
@@ -658,10 +669,9 @@ void StudioApp::DrawViewportPanel(float dt) {
     ImGui::Image((ImTextureID)(uintptr_t)m_viewportFbo.GetColorTexture(), avail, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f));
 
     // Building only in Edit Mode, so clicks on the game's UI and combat never conflict with it
-    const ViewRect rect{contentPos, m_lastViewportSize, view, proj};
     if (!m_isPlaying) {
         DrawTeammates(proj * view, contentPos, avail);
-        UpdateBuildTools(rect);
+        UpdateBuildTools(rect, dt);
     }
     DrawViewportHints(rect);
     m_frameTimes[m_frameTimeAt] = io.DeltaTime * 1000.0f;
@@ -671,7 +681,7 @@ void StudioApp::DrawViewportPanel(float dt) {
     if (std::exchange(m_viewMenu, false)) {
         const entt::entity e = PickEntity(rect);
         const auto* part = e != entt::null ? world.Registry().try_get<PartComponent>(e) : nullptr;
-        if (e != entt::null && !(part && part->locked) && !m_selection.Contains(world.GetUuid(e))) Select(e);
+        if (e != entt::null && !(part && part->locked) && !world.Registry().all_of<TerrainComponent>(e) && !m_selection.Contains(world.GetUuid(e))) Select(e);
         ImGui::OpenPopup("ViewMenu");
     }
     if (ImGui::BeginPopup("ViewMenu")) {

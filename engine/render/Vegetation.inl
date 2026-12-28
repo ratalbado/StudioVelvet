@@ -62,7 +62,7 @@ void main() {
     p += across * side * width * 0.5;
     vec3 along = normalize(vec3(lean.x, 0.0, lean.y) * 2.0 * t + up * (1.0 - 0.5 * reach * t)), face = normalize(cross(across, along));
     if (dot(face, uCamPos - p) < 0.0) face = -face;
-    vec3 normal = normalize(mix(face, up, 0.62) + across * side * 0.30); // Rounded, and soft like the lawn as a whole
+    vec3 normal = normalize(mix(face, normalize(vec3(-iGround.x, 1.0, -iGround.y)), 0.62) + across * side * 0.30); // Rounded, and soft like the lawn as a whole
 
     vec4 wide = textureLod(uDetail, root.xz * 0.013, 0.0), mid = textureLod(uDetail, root.xz * 0.11, 0.0);
     float tone = (wide.r - 0.5) * 0.7 + (mid.g - 0.5) * 0.6 + (q.y - 0.5) * 0.35;

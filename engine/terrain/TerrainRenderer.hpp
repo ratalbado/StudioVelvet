@@ -25,6 +25,8 @@ public:
     // Uploads changed chunks and chooses the level of detail of each. `quality` is 0 (Potato) to 3 (High).
     void Prepare(World& world, const glm::vec3& cameraPos, int quality);
     bool HasTerrain() const;
+    glm::vec3 LawnColor(float x, float z) const; // Of the grass there, linear. Vegetation grows blades in it
+    static constexpr float kLawnMacro = 0.85f;   // How uneven that color is, see GrassColor in ShaderLib
     Water GetWater() const; // SceneRenderer draws the water surface itself
 
     // Depth only. No color writes needed, the caller has set the target and state.

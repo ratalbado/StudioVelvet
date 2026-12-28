@@ -7,6 +7,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "engine/core/Uuid.hpp"
+#include "engine/terrain/TerrainData.hpp"
 
 namespace velvet {
 
@@ -574,6 +575,10 @@ entt::entity World::CreateInstance(ClassType type, const std::string& name, entt
     } else if (type == ClassType::PointLight || type == ClassType::SpotLight || type == ClassType::AreaLight || type == ClassType::EmissiveLight) {
         tr.size = glm::vec3(1.f);
         m_registry.emplace<LightComponent>(e);
+    } else if (type == ClassType::Terrain) {
+        tr.size = glm::vec3(1.0f);
+        tr.position.y = -20.0f; // Room to dig below y = 0
+        m_registry.emplace<TerrainComponent>(e).grid = FlatTerrainGrid();
     } else if (type == ClassType::VfxSystem) {
         tr.size = glm::vec3(1.0f, 1.0f, 1.0f);
         m_registry.emplace<VfxSystemComponent>(e, CreateAnimeSlashExplosionPreset());
@@ -619,6 +624,7 @@ entt::entity World::CreateInstanceByClassName(std::string_view className, entt::
     if (className == "Script")       return CreateInstance(ClassType::Script, "Script", parent);
     if (className == "ModuleScript") return CreateInstance(ClassType::ModuleScript, "ModuleScript", parent);
     if (className == "Folder")       return CreateInstance(ClassType::Folder, "Folder", parent);
+    if (className == "Terrain")      return CreateInstance(ClassType::Terrain, "Terrain", parent);
     return entt::null;
 }
 
@@ -741,6 +747,7 @@ entt::entity World::CloneEntity(entt::entity source, entt::entity newParent) {
         m_registry.emplace<DirtyTransformTag>(dst);
     }
     if (auto* x = m_registry.try_get<LightComponent>(source)) m_registry.emplace<LightComponent>(dst, *x);
+    if (auto* x = m_registry.try_get<TerrainComponent>(source)) m_registry.emplace<TerrainComponent>(dst, *x);
     if (auto* part = m_registry.try_get<PartComponent>(source))        m_registry.emplace<PartComponent>(dst, *part);
     if (auto* mp   = m_registry.try_get<MeshPartComponent>(source))    m_registry.emplace<MeshPartComponent>(dst, *mp);
     if (auto* anim = m_registry.try_get<AnimatorComponent>(source))    m_registry.emplace<AnimatorComponent>(dst, *anim);
@@ -932,6 +939,7 @@ void World::CloneTo(World& dst) const {
             dst.m_registry.emplace<DirtyTransformTag>(dstEnt);
         }
         if (auto* x = m_registry.try_get<LightComponent>(srcEnt)) dst.m_registry.emplace<LightComponent>(dstEnt, *x);
+        if (auto* x = m_registry.try_get<TerrainComponent>(srcEnt)) dst.m_registry.emplace<TerrainComponent>(dstEnt, *x);
         if (const auto* part = m_registry.try_get<PartComponent>(srcEnt))        dst.m_registry.emplace<PartComponent>(dstEnt, *part);
         if (const auto* mp   = m_registry.try_get<MeshPartComponent>(srcEnt))    dst.m_registry.emplace<MeshPartComponent>(dstEnt, *mp);
         if (const auto* anim = m_registry.try_get<AnimatorComponent>(srcEnt))    dst.m_registry.emplace<AnimatorComponent>(dstEnt, *anim);

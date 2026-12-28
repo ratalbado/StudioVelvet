@@ -7,6 +7,7 @@
 
 #include <deque>
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -58,6 +59,7 @@ private:
         uint64_t parent = 0, next = 0; // `next`: the sibling after it
         std::string className;
         InstanceProperties properties;
+        std::shared_ptr<const TerrainGrid> grid; // Only while recording. Commit stores the changed rectangle instead
     };
     struct Change { uint64_t uuid = 0; State before, after; };
     struct Step {

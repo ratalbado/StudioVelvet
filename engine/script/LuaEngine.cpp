@@ -20,6 +20,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 #include "engine/scripting/EnumRegistry.hpp"
+#include "engine/terrain/TerrainData.hpp"
 #include "engine/vfx/VfxSerializer.hpp"
 
 namespace velvet {
@@ -1880,12 +1881,20 @@ int Camera_NewIndex(lua_State* L) {
 // Instance Methods
 // -----------------------------------------------------------------------------
 
+// A Workspace has one ground
+void CheckTerrainParent(lua_State* L, const World& world, entt::entity terrain, entt::entity parent) {
+    if (!world.IsDescendantOf(parent, world.GetWorkspace())) return;
+    const entt::entity existing = FindTerrain(world);
+    if (existing != entt::null && existing != terrain) luaL_error(L, "Workspace already has a Terrain");
+}
+
 int Instance_New(lua_State* L) {
     const char* className = luaL_checkstring(L, 1);
     const entt::entity parent = CheckInstance(L, 2, true);
     LuaEngine* eng = GetEngine(L);
     World* world = eng ? eng->GetWorld() : nullptr;
     if (!world) luaL_error(L, "World unavailable");
+    if (std::strcmp(className, "Terrain") == 0) CheckTerrainParent(L, *world, entt::null, parent);
 
     const entt::entity e = world->CreateInstanceByClassName(className, parent);
     if (e == entt::null) luaL_error(L, "Unable to create Instance of type '%s'", className);
@@ -2471,6 +2480,44 @@ int SoundService_PlayOneShot(lua_State* L) {
     return 0;
 }
 
+// -----------------------------------------------------------------------------
+// Terrain
+// -----------------------------------------------------------------------------
+
+TerrainSurface CheckTerrain(lua_State* L, const char* method) {
+    const entt::entity self = CheckInstance(L, 1);
+    World* world = GetEngine(L)->GetWorld();
+    const auto* terrain = world->IsValid(self) ? world->Registry().try_get<TerrainComponent>(self) : nullptr;
+    if (!terrain) luaL_error(L, "%s must be called on a Terrain", method);
+    return TerrainSurface(*terrain, glm::vec3(world->GetWorldMatrix(self)[3]));
+}
+
+int Terrain_GetHeightAt(lua_State* L) {
+    const TerrainSurface surface = CheckTerrain(L, "GetHeightAt");
+    lua_pushnumber(L, surface.HeightAt(static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3))));
+    return 1;
+}
+
+int Terrain_GetNormalAt(lua_State* L) {
+    const TerrainSurface surface = CheckTerrain(L, "GetNormalAt");
+    PushVector3(L, surface.NormalAt(static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3))));
+    return 1;
+}
+
+void SetWaterLevel(lua_State* L, entt::entity self, int arg) {
+    const float level = static_cast<float>(luaL_checknumber(L, arg));
+    if (!std::isfinite(level)) luaL_error(L, "WaterLevel must be a finite number");
+    LuaEngine* eng = GetEngine(L);
+    eng->GetWorld()->Registry().get<TerrainComponent>(self).waterLevel = level;
+    eng->NotifyPropertyChanged(self, "WaterLevel");
+}
+
+int Terrain_SetWaterLevel(lua_State* L) {
+    CheckTerrain(L, "SetWaterLevel");
+    SetWaterLevel(L, CheckInstance(L, 1), 2);
+    return 0;
+}
+
 int Workspace_Raycast(lua_State* L) {
     const entt::entity self = CheckInstance(L, 1);
     const glm::vec3 origin = CheckVector3(L, 2), direction = CheckVector3(L, 3);
@@ -2662,6 +2709,9 @@ int Instance_Index(lua_State* L) {
         lua_pushcfunction(L, Workspace_GetPartBoundsInRadius, "Workspace.GetPartBoundsInRadius"); return 1;
     }
     if (std::strcmp(key, "CurrentCamera") == 0 && self == world->GetWorkspace()) { PushCamera(L); return 1; }
+    if (std::strcmp(key, "Terrain") == 0 && self == world->GetWorkspace()) { // Whatever its Name is
+        if (const entt::entity terrain = FindTerrain(*world); terrain != entt::null) { PushInstance(L, terrain); return 1; }
+    }
     if (std::strcmp(key, "GetService") == 0 && self == world->GetDataModel()) {
         lua_pushcfunction(L, Instance_GetService, "DataModel.GetService"); return 1;
     }
@@ -2732,6 +2782,17 @@ int Instance_Index(lua_State* L) {
 #define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { PushField(L,obj->m,#N); return 1; }
 #include "engine/ecs/Surface.inc"
 #undef FIELD
+    }
+
+    if (auto* terrain = reg.try_get<TerrainComponent>(self)) {
+        if (std::strcmp(key, "GetHeightAt") == 0)   { lua_pushcfunction(L, Terrain_GetHeightAt, "Terrain.GetHeightAt"); return 1; }
+        if (std::strcmp(key, "GetNormalAt") == 0)   { lua_pushcfunction(L, Terrain_GetNormalAt, "Terrain.GetNormalAt"); return 1; }
+        if (std::strcmp(key, "SetWaterLevel") == 0) { lua_pushcfunction(L, Terrain_SetWaterLevel, "Terrain.SetWaterLevel"); return 1; }
+        if (std::strcmp(key, "WaterLevel") == 0)    { lua_pushnumber(L, terrain->waterLevel); return 1; }
+        if (std::strcmp(key, "WaterEnabled") == 0)  { lua_pushboolean(L, terrain->waterEnabled ? 1 : 0); return 1; }
+        if (std::strcmp(key, "WorldSize") == 0)     { lua_pushnumber(L, terrain->worldSize); return 1; }
+        if (std::strcmp(key, "MaxHeight") == 0)     { lua_pushnumber(L, terrain->maxHeight); return 1; }
+        if (std::strcmp(key, "Touched") == 0)       { PushSignal(L, SignalKind::Touched, self); return 1; }
     }
 
     if (auto* vfx = reg.try_get<VfxSystemComponent>(self)) {
@@ -2808,6 +2869,7 @@ int Instance_NewIndex(lua_State* L) {
         const entt::entity newParent = CheckInstance(L, 3, true);
         const entt::entity oldParent = reg.get<HierarchyComponent>(self).parent;
         if (oldParent == newParent) return 0;
+        if (reg.all_of<TerrainComponent>(self)) CheckTerrainParent(L, *world, self, newParent);
 
         if (world->SetParent(self, newParent, false)) {
             if (physWorld) physWorld->SyncEntityHierarchy(*world, self);
@@ -2890,6 +2952,12 @@ int Instance_NewIndex(lua_State* L) {
 #define FIELD(T,m,N,g,l,h,d) if (!std::strcmp(key,#N)) { SetFieldValue(L,obj->m,#N,l,h); eng->NotifyPropertyChanged(self, #N); return 0; }
 #include "engine/ecs/Surface.inc"
 #undef FIELD
+    }
+
+    if (auto* terrain = reg.try_get<TerrainComponent>(self)) {
+        if (std::strcmp(key, "WaterLevel") == 0)   { SetWaterLevel(L, self, 3); return 0; }
+        if (std::strcmp(key, "WaterEnabled") == 0) { terrain->waterEnabled = lua_toboolean(L, 3) != 0; eng->NotifyPropertyChanged(self, "WaterEnabled"); return 0; }
+        if (std::strcmp(key, "WorldSize") == 0 || std::strcmp(key, "MaxHeight") == 0) luaL_error(L, "%s of a Terrain is read-only", key);
     }
 
     if (auto* vfx = reg.try_get<VfxSystemComponent>(self)) {
