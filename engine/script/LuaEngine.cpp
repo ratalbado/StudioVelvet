@@ -3707,7 +3707,9 @@ void LuaEngine::RegisterBindings() {
         float seconds=float(luaL_optnumber(L,2,0));
         for(int i=0;i<int(std::size(kPresetNames));++i){
             if(!std::strcmp(id,kPresetNames[i])){
-                GetEngine(L)->ApplyPreset(BuiltinLighting(i),seconds);
+                LightingConfig look=BuiltinLighting(i);
+                if(const World* w=GetEngine(L)->GetWorld()) FitFogToTerrain(*w,look);
+                GetEngine(L)->ApplyPreset(look,seconds);
                 lua_pushboolean(L,1); return 1;
             }
         }

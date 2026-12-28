@@ -63,7 +63,7 @@ private:
     void BreakStrip(const glm::vec3& next);
 
     Shader m_programs[2][2]; // [strip][lit]
-    bool m_failed[2][2]{};
+    bool m_started[2][2]{};
     std::unordered_map<std::string, Custom> m_custom;
     std::unordered_map<std::string, GLuint> m_textures;
     std::unordered_map<std::string, Mesh> m_meshes;

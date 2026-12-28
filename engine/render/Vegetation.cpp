@@ -39,10 +39,9 @@ void FillIndices(GLuint buffer, const std::vector<uint32_t>& one, int points, in
 
 bool Vegetation::Init() {
     const std::string head = "#version 330 core\n" + shaderlib::Blocks(), lit = head + shaderlib::Surface(), corner = head + shaderlib::SurfaceInVertexShader();
-    if (!m_grass.Compile(corner + kPlantRandom + kGrassVert, lit + kGrassFrag, "Grass") ||
-        !m_leaf.Compile(corner + kPlantRandom + kLeafVert, lit + kLeafFrag, "Leaves") ||
-        !m_leafDepth.Compile("#version 330 core\n#define SHADOW\n" + shaderlib::Blocks() + kPlantRandom + kLeafVert, "#version 330 core\nvoid main() {}\n", "LeafShadows")) return false;
-    for (const Shader* s : {&m_grass, &m_leaf, &m_leafDepth}) shaderlib::Attach(*s);
+    m_grass.Start(corner + kPlantRandom + kGrassVert, lit + kGrassFrag, "Grass", shaderlib::Attach);
+    m_leaf.Start(corner + kPlantRandom + kLeafVert, lit + kLeafFrag, "Leaves", shaderlib::Attach);
+    m_leafDepth.Start("#version 330 core\n#define SHADOW\n" + shaderlib::Blocks() + kPlantRandom + kLeafVert, "#version 330 core\nvoid main() {}\n", "LeafShadows", shaderlib::Attach);
     glGenVertexArrays(2, m_leafVao);
     glGenBuffers(2, m_leafIndices);
     for (int i = 0; i < 2; ++i) {

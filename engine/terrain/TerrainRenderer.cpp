@@ -423,18 +423,19 @@ bool TerrainRenderer::Init() {
     Impl& i = *m_impl;
     if (i.vao) return true;
     const std::string vertex = "#version 330 core\n" + shaderlib::Blocks() + kVertexGlsl;
-    if (!i.depth.Compile(vertex, kDepthGlsl, "terrain depth")) return false;
-    if (!i.color.Compile(vertex, "#version 330 core\n" + shaderlib::Blocks() + shaderlib::Surface() + kColorGlsl, "terrain")) return false;
-    shaderlib::Attach(i.depth);
-    i.depth.Set("uUseOwnMatrix", true);
-    shaderlib::Attach(i.color);
-    i.color.Set("uUseOwnMatrix", false);
-    i.color.Set("uNormals", 0);
-    i.color.Set("uBlades", 1); // Where SceneRenderer keeps the same picture for grass Parts
-    i.color.Set("uSplat", 2);
-    i.color.Set("uGround", 3);
-    i.color.Set("uMacro", 4);
-    glUseProgram(0);
+    i.depth.Start(vertex, kDepthGlsl, "terrain depth", [](const Shader& s) {
+        shaderlib::Attach(s);
+        s.Set("uUseOwnMatrix", true);
+    });
+    i.color.Start(vertex, "#version 330 core\n" + shaderlib::Blocks() + shaderlib::Surface() + kColorGlsl, "terrain", [](const Shader& s) {
+        shaderlib::Attach(s);
+        s.Set("uUseOwnMatrix", false);
+        s.Set("uNormals", 0);
+        s.Set("uBlades", 1); // Where SceneRenderer keeps the same picture for grass Parts
+        s.Set("uSplat", 2);
+        s.Set("uGround", 3);
+        s.Set("uMacro", 4);
+    });
 
     glGenVertexArrays(1, &i.vao);
     glGenBuffers(1, &i.vertexBuffer);

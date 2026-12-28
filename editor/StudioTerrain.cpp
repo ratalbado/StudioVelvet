@@ -156,10 +156,9 @@ void StudioApp::GenerateLandscape(std::optional<TerrainPreset> preset) {
         // Fog made for a small baseplate would hide all of it
         const entt::entity lighting = w.GetLighting();
         auto& l = reg.get<LightingComponent>(lighting);
-        if (preset && l.fogEnabled && l.fogEnd < m_newTerrainSize * 1.3f && !LockedByTeammate(lighting)) {
+        if (LightingComponent fitted = l; preset && !LockedByTeammate(lighting) && FitFogToTerrain(w, fitted)) {
             m_undo.Track(w, w.GetUuid(lighting));
-            l.fogStart = std::max(l.fogStart, m_newTerrainSize * 0.08f);
-            l.fogEnd = m_newTerrainSize * 1.5f;
+            l = fitted;
             pill += ", fog moved back";
         }
         Select(e);

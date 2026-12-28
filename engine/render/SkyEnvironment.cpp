@@ -114,13 +114,10 @@ bool LooksDifferent(const LightingComponent& a, const LightingComponent& b) {
 
 bool SkyEnvironment::Init() {
     const std::string head = "#version 330 core\n" + shaderlib::Blocks() + shaderlib::Surface();
-    if (!m_sky.Compile(kTriangleVert, head + kSkyFrag, "Sky") ||
-        !m_face.Compile(kTriangleVert, head + kFaceDirection + kFaceFrag, "SkyReflection") ||
-        !m_blur.Compile(kTriangleVert, std::string("#version 330 core\nconst float PI = 3.14159265;\n") + kFaceDirection + kBlurFrag, "SkyBlur")) return false;
-    shaderlib::Attach(m_sky);
-    shaderlib::Attach(m_face);
-    m_blur.Use();
-    m_blur.Set("uSource", 0);
+    m_sky.Start(kTriangleVert, head + kSkyFrag, "Sky", shaderlib::Attach);
+    m_face.Start(kTriangleVert, head + kFaceDirection + kFaceFrag, "SkyReflection", shaderlib::Attach);
+    m_blur.Start(kTriangleVert, std::string("#version 330 core\nconst float PI = 3.14159265;\n") + kFaceDirection + kBlurFrag, "SkyBlur",
+                 [](const Shader& s) { s.Set("uSource", 0); });
     glGenVertexArrays(1, &m_vao);
     glGenFramebuffers(1, &m_fbo);
     m_source = MakeCube(kSize, 8);

@@ -107,15 +107,15 @@ Framebuffer::~Framebuffer() {
 void Framebuffer::EnsurePostShaders() {
     if (m_quadVao != 0) return;
     glGenVertexArrays(1, &m_quadVao);
-    m_brightDown.Compile(kFullscreenVertSrc, kBrightDownFragSrc, "BloomStart");
-    m_blurDown.Compile(kFullscreenVertSrc, kKawaseDownFragSrc, "BloomDown");
-    m_blurUp.Compile(kFullscreenVertSrc, kKawaseUpFragSrc, "BloomUp");
-    m_rays.Compile(kFullscreenVertSrc, kRays, "GodRays");
-    m_composite.Compile(kFullscreenVertSrc, kCompositeFragSrc, "Grading");
-    m_smooth.Compile(kFullscreenVertSrc, kSmoothFrag, "Edges");
-    m_temporal.Compile(kFullscreenVertSrc, kTemporalFrag, "Temporal");
-    m_meterShader.Compile(kFullscreenVertSrc, kMeterFrag, "LightMeter");
-    m_adapt.Compile(kFullscreenVertSrc, kAdaptFrag, "Eye");
+    m_brightDown.Start(kFullscreenVertSrc, kBrightDownFragSrc, "BloomStart");
+    m_blurDown.Start(kFullscreenVertSrc, kKawaseDownFragSrc, "BloomDown");
+    m_blurUp.Start(kFullscreenVertSrc, kKawaseUpFragSrc, "BloomUp");
+    m_rays.Start(kFullscreenVertSrc, kRays, "GodRays");
+    m_composite.Start(kFullscreenVertSrc, kCompositeFragSrc, "Grading");
+    m_smooth.Start(kFullscreenVertSrc, kSmoothFrag, "Edges");
+    m_temporal.Start(kFullscreenVertSrc, kTemporalFrag, "Temporal");
+    m_meterShader.Start(kFullscreenVertSrc, kMeterFrag, "LightMeter");
+    m_adapt.Start(kFullscreenVertSrc, kAdaptFrag, "Eye");
 }
 
 void Framebuffer::DestroyPostShaders() {

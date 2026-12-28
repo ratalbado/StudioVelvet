@@ -1,6 +1,7 @@
 #include "engine/vfx/VfxRender.hpp"
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -135,7 +136,7 @@ float Noise(float x, uint32_t seed, bool sharp) {
 // ---------------------------------------------------------------- resources ---
 
 bool Renderer::Init() {
-    if (!BuiltIn(false, false) || !BuiltIn(true, false)) return false;
+    for (const bool strip : {false, true}) for (const bool lit : {false, true}) BuiltIn(strip, lit); // Finished in the background
 
     glGenBuffers(1, &m_instanceVbo);
     glGenVertexArrays(1, &m_stripVao);
@@ -180,6 +181,7 @@ void Renderer::Shutdown() {
     m_stripVao = 0;
     m_stripQuads = m_sceneW = m_sceneH = 0;
     for (auto& pair : m_programs) for (Shader& p : pair) p.Destroy();
+    for (auto& pair : m_started) for (bool& started : pair) started = false;
 }
 
 void Renderer::ForgetAsset(const std::string& path) {
@@ -201,14 +203,12 @@ void Renderer::ForgetAsset(const std::string& path) {
 
 const Shader& Renderer::BuiltIn(bool strip, bool lit) {
     Shader& p = m_programs[strip][lit];
-    if (!p && !m_failed[strip][lit]) {
+    if (!std::exchange(m_started[strip][lit], true)) {
         const std::string label = std::string("Particles") + (strip ? " (ribbon" : " (instanced") + (lit ? ", lit)" : ")");
-        if (p.Compile(VertexSource(strip), FragmentSource(lit), label)) {
-            shaderlib::Attach(p);
-            SetUnits(p);
-        } else {
-            m_failed[strip][lit] = true;
-        }
+        p.Start(VertexSource(strip), FragmentSource(lit), label, [](const Shader& s) {
+            shaderlib::Attach(s);
+            SetUnits(s);
+        });
     }
     return p || !lit ? p : BuiltIn(strip, false);
 }

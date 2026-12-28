@@ -88,6 +88,9 @@ int main() {
     glfwMakeContextCurrent(window);
     glfwSetScrollCallback(window, [](GLFWwindow*, double, double y) { g_scrollDeltaY += static_cast<float>(y); });
     if (!gladLoadGL(glfwGetProcAddress)) return Fail("Could not load OpenGL 3.3.");
+    glClearColor(0.05f, 0.06f, 0.08f, 1.0f); // Dark until the first picture, not white
+    glClear(GL_COLOR_BUFFER_BIT);
+    glfwSwapBuffers(window);
 
     velvet::GraphicsSettings settings = manifest.graphics;
     velvet::GraphicsSettings applied  = settings;
@@ -103,7 +106,8 @@ int main() {
     velvet::LuaEngine lua;
     velvet::Framebuffer sceneFbo;
     sceneFbo.SetGameOnly(true);
-    if (!renderer.Init() || !vfx.Init()) return Fail("Could not set up the graphics shaders.");
+    // Effects first: the renderer waits until the shaders of both are ready
+    if (!vfx.Init() || !renderer.Init()) return Fail("Could not set up the graphics shaders.");
     audio.Init();
     ui.Init();
 

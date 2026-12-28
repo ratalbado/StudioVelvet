@@ -59,6 +59,19 @@ int main(){
     lua.Step(.5f);
     CHECK(source.GetLightingSettings().exposure==4.f);
     lua.Stop();
+    {   // A look applied to a scene with terrain must not hide the terrain in fog made for a baseplate
+        World land;
+        land.ResetEmpty();
+        CHECK(lua.Start(land));
+        lua.ExecuteSnippet(R"lua(assert(LightingPresets.Apply("FrutigerAero")))lua");
+        CHECK(land.GetLightingSettings().fogEnd==BuiltinLighting(0).fogEnd);
+        land.Registry().get<TerrainComponent>(land.CreateInstance(ClassType::Terrain,"Terrain",land.GetWorkspace())).worldSize=512;
+        lua.ExecuteSnippet(R"lua(assert(LightingPresets.Apply("FrutigerAero")))lua");
+        CHECK(land.GetLightingSettings().fogEnd==768.f);
+        lua.ExecuteSnippet(R"lua(assert(LightingPresets.Apply("Noir")))lua");
+        CHECK(land.GetLightingSettings().fogEnd==BuiltinLighting(5).fogEnd);
+        lua.Stop();
+    }
     ToggleAero(source);
     SceneCamera cam;
     std::string error;

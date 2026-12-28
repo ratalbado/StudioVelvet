@@ -201,6 +201,15 @@ void LoadChildren(const JsonValue& owner, World& world, entt::entity parent) {
 
 #include "LightingPresets.inl"
 
+bool FitFogToTerrain(const World& world, LightingConfig& l) {
+    float size = 0.0f;
+    for (const auto [e, terrain] : world.Registry().view<const TerrainComponent>().each()) size = std::max(size, terrain.worldSize);
+    if (!l.fogEnabled || l.fogMode != "Linear" || l.fogEnd >= size * 1.3f) return false; // The thick fog of water and night is on purpose
+    l.fogStart = std::max(l.fogStart, size * 0.08f);
+    l.fogEnd = size * 1.5f;
+    return true;
+}
+
 glm::vec3 SceneCamera::GetForward() const {
     const float yaw = glm::radians(yawDeg);
     const float pitch = glm::radians(pitchDeg);

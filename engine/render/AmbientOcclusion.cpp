@@ -95,14 +95,16 @@ void main() {
 } // namespace
 
 bool AmbientOcclusion::Init() {
-    if (!m_occlusion.Compile(kVert, "#version 330 core\n" + shaderlib::Blocks() + kOcclusionFrag, "AmbientOcclusion") ||
-        !m_blur.Compile(kVert, "#version 330 core\n" + shaderlib::Blocks() + kBlurFrag, "AmbientOcclusionBlur")) return false;
-    shaderlib::Attach(m_occlusion);
-    m_occlusion.Set("uDepth", 0);
-    m_occlusion.Set("uLast", 1);
-    shaderlib::Attach(m_blur);
-    m_blur.Set("uSource", 0);
-    m_blur.Set("uDepth", 1);
+    m_occlusion.Start(kVert, "#version 330 core\n" + shaderlib::Blocks() + kOcclusionFrag, "AmbientOcclusion", [](const Shader& s) {
+        shaderlib::Attach(s);
+        s.Set("uDepth", 0);
+        s.Set("uLast", 1);
+    });
+    m_blur.Start(kVert, "#version 330 core\n" + shaderlib::Blocks() + kBlurFrag, "AmbientOcclusionBlur", [](const Shader& s) {
+        shaderlib::Attach(s);
+        s.Set("uSource", 0);
+        s.Set("uDepth", 1);
+    });
     glGenVertexArrays(1, &m_vao);
     glGenFramebuffers(2, m_fbo);
     return true;

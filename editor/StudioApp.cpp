@@ -74,7 +74,7 @@ bool StudioApp::Init(const std::string& projectToOpen) {
     ImGui_ImplGlfw_InitForOpenGL(m_window, true);
     ImGui_ImplOpenGL3_Init("#version 330 core");
 
-    if (!m_renderer.Init() || !m_vfx.Init()) return false;
+    if (!m_vfx.Init() || !m_renderer.Init()) return false; // In this order, see player_main.cpp
     m_audio.Init();
     m_viewportFbo.Create(960, 540);
 

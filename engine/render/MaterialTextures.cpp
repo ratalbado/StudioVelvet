@@ -31,7 +31,6 @@ GLuint Tile(int size, GLenum format, GLenum type) {
 void MaterialTextures::Shutdown() {
     for (auto& [pattern, set] : m_sets) if (set.relief) { glDeleteTextures(1, &set.relief); glDeleteTextures(1, &set.detail); }
     m_sets.clear();
-    m_shape.Destroy();
     m_finish.Destroy();
 }
 
@@ -59,7 +58,13 @@ void MaterialTextures::Make(Set& set, MaterialPattern pattern, int size) {
     const Size* info = nullptr;
     for (const Size& s : kSizes) if (s.pattern == pattern) info = &s;
     if (!info) return;
-    if (!m_shape && (!m_shape.Compile(kVert, std::string(kBakeNoise) + kBakeShapes, "MaterialShape") || !m_finish.Compile(kVert, kBakeFinish, "MaterialFinish"))) return;
+    if (!m_finish && !m_finish.Compile(kVert, kBakeFinish, "MaterialFinish")) return;
+    // Only the part for this one: all of them together take the driver several seconds
+    std::string source = std::string(kBakeNoise) + kBakeShapes;
+    const std::string kind = "uniform int uKind;";
+    source.replace(source.find(kind), kind.size(), "const int uKind = " + std::to_string(static_cast<int>(pattern)) + ";");
+    Shader shapes;
+    if (!shapes.Compile(kVert, source, "MaterialShape")) return;
 
     glActiveTexture(GL_TEXTURE0);
     GLuint fbo[2]{}, vao = 0;
@@ -83,8 +88,7 @@ void MaterialTextures::Make(Set& set, MaterialPattern pattern, int size) {
         glDrawBuffers(2, both);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     };
-    m_shape.Use();
-    m_shape.Set("uKind", static_cast<int>(pattern));
+    shapes.Use();
     draw(fbo[0], shape, gloss);
 
     glBindTexture(GL_TEXTURE_2D, shape);

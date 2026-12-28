@@ -94,37 +94,42 @@ const Shader& SceneRenderer::SurfaceShader(Pass pass, bool skinned) {
     const std::string defines = std::string("#version 330 core\n") + (skinned ? "#define SKINNED\n" : "") +
         (pass == Pass::Water ? "#define WATER\n" : pass == Pass::SeeThrough ? "#define SEE_THROUGH\n" : "#define OPAQUE\n");
     const char* names[] = {"Surface", "Surface", "Water", "Glass"};
-    shader.Compile(defines + shaderlib::Blocks() + kInstanceInputs + kSurfaceVert, defines + shaderlib::Blocks() + shaderlib::Surface() + kSurfaceFrag,
-                   std::string(names[static_cast<int>(pass)]) + (skinned ? "Skinned" : ""));
-    if (!shader) return shader;
-    shaderlib::Attach(shader);
-    shader.Set("uAlbedoMap", 0);
-    shader.Set("uGrassBlades", 1);
-    shader.Set("uRelief", 2);
-    shader.Set("uFine", 3);
-    shader.Set("uSceneColor", 6);
-    shader.Set("uSceneDepth", 7);
-    if (skinned) glUniformBlockBinding(shader.Id(), glGetUniformBlockIndex(shader.Id(), "BonesBlock"), kBonesBlock);
+    shader.Start(defines + shaderlib::Blocks() + kInstanceInputs + kSurfaceVert, defines + shaderlib::Blocks() + shaderlib::Surface() + kSurfaceFrag,
+                   std::string(names[static_cast<int>(pass)]) + (skinned ? "Skinned" : ""), [skinned](const Shader& s) {
+        shaderlib::Attach(s);
+        s.Set("uAlbedoMap", 0);
+        s.Set("uGrassBlades", 1);
+        s.Set("uRelief", 2);
+        s.Set("uFine", 3);
+        s.Set("uSceneColor", 6);
+        s.Set("uSceneDepth", 7);
+        if (skinned) glUniformBlockBinding(s.Id(), glGetUniformBlockIndex(s.Id(), "BonesBlock"), kBonesBlock);
+    });
     return shader;
 }
 
 bool SceneRenderer::Init() {
     const auto simple = [](Shader& shader, const char* defines, const std::string& vert, const std::string& frag, const char* name) {
         const std::string head = std::string("#version 330 core\n") + defines + shaderlib::Blocks();
-        if (!shader.Compile(head + vert, frag.starts_with("#version") ? frag : head + frag, name)) return false;
-        shaderlib::Attach(shader);
-        const GLuint bones = glGetUniformBlockIndex(shader.Id(), "BonesBlock");
-        if (bones != GL_INVALID_INDEX) glUniformBlockBinding(shader.Id(), bones, kBonesBlock);
-        return true;
+        shader.Start(head + vert, frag.starts_with("#version") ? frag : head + frag, name, [](const Shader& s) {
+            shaderlib::Attach(s);
+            const GLuint bones = glGetUniformBlockIndex(s.Id(), "BonesBlock");
+            if (bones != GL_INVALID_INDEX) glUniformBlockBinding(s.Id(), bones, kBonesBlock);
+        });
     };
     const std::string instance = kInstanceInputs, outlineFrag = shaderlib::Surface() + kOutlineFrag;
-    if (!SurfaceShader(Pass::Opaque, false) || !SurfaceShader(Pass::Opaque, true) || !SurfaceShader(Pass::Water, false) || !SurfaceShader(Pass::SeeThrough, false) ||
-        !simple(m_depth, "", instance + kDepthVert, kEmptyFrag, "Depth") ||
-        !simple(m_depthSkinned, "#define SKINNED\n", instance + kDepthVert, kEmptyFrag, "DepthSkinned") ||
-        !simple(m_outline, "", instance + kOutlineVert, outlineFrag, "Outline") ||
-        !simple(m_outlineSkinned, "#define SKINNED\n", instance + kOutlineVert, outlineFrag, "OutlineSkinned") ||
-        !simple(m_grid, "", kGridVert, kGridFrag, "Grid") || !m_line.Compile(kLineVert, kLineFrag, "Line") ||
-        !m_environment.Init() || !m_occlusion.Init() || !m_clouds.Init() || !m_vegetation.Init() || !m_terrain.Init()) return false;
+    // All of them are started here and waited for at the end
+    SurfaceShader(Pass::Opaque, false);
+    SurfaceShader(Pass::Opaque, true);
+    SurfaceShader(Pass::Water, false);
+    SurfaceShader(Pass::SeeThrough, false);
+    simple(m_depth, "", instance + kDepthVert, kEmptyFrag, "Depth");
+    simple(m_depthSkinned, "#define SKINNED\n", instance + kDepthVert, kEmptyFrag, "DepthSkinned");
+    simple(m_outline, "", instance + kOutlineVert, outlineFrag, "Outline");
+    simple(m_outlineSkinned, "#define SKINNED\n", instance + kOutlineVert, outlineFrag, "OutlineSkinned");
+    simple(m_grid, "", kGridVert, kGridFrag, "Grid");
+    m_line.Start(kLineVert, kLineFrag, "Line");
+    if (!m_environment.Init() || !m_occlusion.Init() || !m_clouds.Init() || !m_vegetation.Init() || !m_terrain.Init()) return false;
 
     const uint32_t white = 0xFFFFFFFFu;
     const float farthest = 1.0f;
@@ -153,7 +158,7 @@ bool SceneRenderer::Init() {
     positions(m_gridVao, m_gridVbo, kGridQuad, sizeof(kGridQuad));
     positions(m_wireCubeVao, m_wireCubeVbo, kWireCubeVertices, sizeof(kWireCubeVertices));
     glBindVertexArray(0);
-    return true;
+    return Shader::FinishAll();
 }
 
 // Position, normal and UV of loose triangles. Shares equal vertices, so the GPU transforms each once.

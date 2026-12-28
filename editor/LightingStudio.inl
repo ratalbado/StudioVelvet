@@ -45,7 +45,7 @@ void StudioApp::DrawLightingStudio(){
             if(i%2) ImGui::SameLine();
             float width=i%2?-1.f:(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)*.5f;
             if(ImGui::Button(looks[i],ImVec2(width,32*UiScale()))){
-                l=BuiltinLighting(i); m_editName="Apply lighting preset";
+                l=BuiltinLighting(i); FitFogToTerrain(w,l); m_editName="Apply lighting preset";
                 auto scene=AeroGroup(w);
                 if(scene!=entt::null){
                     auto ground=w.FindFirstChild(w.GetWorkspace(),"Baseplate");

@@ -29,7 +29,7 @@ public:
 private:
     void Make(Set& set, MaterialPattern pattern, int size);
     std::unordered_map<int, Set> m_sets;
-    Shader m_shape, m_finish;
+    Shader m_finish;
     int m_size = 0;
 };
 

@@ -142,12 +142,15 @@ bool SameLook(const LightingComponent& a, const LightingComponent& b) {
 
 bool CloudLayer::Init() {
     const std::string head = "#version 330 core\n" + shaderlib::Blocks() + shaderlib::Surface() + kRay;
-    if (!m_trace.Compile(kVert, head + kTraceFrag, "Clouds") || !m_gather.Compile(kVert, head + kGatherFrag, "CloudsGather")) return false;
-    shaderlib::Attach(m_trace);
-    m_trace.Set("uDepth", 0);
-    shaderlib::Attach(m_gather);
-    m_gather.Set("uRays", 0);
-    m_gather.Set("uBefore", 1);
+    m_trace.Start(kVert, head + kTraceFrag, "Clouds", [](const Shader& s) {
+        shaderlib::Attach(s);
+        s.Set("uDepth", 0);
+    });
+    m_gather.Start(kVert, head + kGatherFrag, "CloudsGather", [](const Shader& s) {
+        shaderlib::Attach(s);
+        s.Set("uRays", 0);
+        s.Set("uBefore", 1);
+    });
     glGenVertexArrays(1, &m_vao);
     return true;
 }

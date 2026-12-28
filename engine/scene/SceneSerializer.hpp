@@ -16,6 +16,8 @@ bool DecodeLightingPreset(const std::string& json, LightingConfig& result);
 std::string EncodeLightingPreset(const LightingConfig& config);
 LightingConfig BlendLighting(const LightingConfig& from, const LightingConfig& to, float amount);
 LightingConfig BuiltinLighting(int index);
+// The looks have fog for a small baseplate, which would hide a whole terrain. Moves it back if there is one.
+bool FitFogToTerrain(const World& world, LightingConfig& lighting);
 inline constexpr const char* kPresetNames[]{"FrutigerAero","Aqua","Anime","Cyber","Sunset","Noir","Studio","Natural"};
 
 inline constexpr float kNearPlane = 0.1f, kFarPlane = 1500.0f; // Of the camera, in Studio and in games
