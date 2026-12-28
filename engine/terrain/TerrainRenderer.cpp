@@ -8,7 +8,7 @@
 
 #include <glad/gl.h>
 
-#include "engine/core/Log.hpp"
+#include "engine/render/NoiseTextures.hpp"
 #include "engine/render/RenderStats.hpp"
 #include "engine/render/Shader.hpp"
 #include "engine/render/ShaderLib.hpp"
@@ -58,6 +58,7 @@ uniform sampler2D uNormals;       // x and z of the normal
 uniform sampler2D uSplat;         // Grass, sand, rock, snow
 uniform sampler2DArray uGround;   // rg slope, b height, a tone
 uniform sampler2D uMacro;
+uniform sampler2D uBlades;        // See BuildGrassBlades
 uniform uint uEntity;
 uniform float uSide;              // Samples along one side
 uniform float uSelected;
@@ -78,6 +79,33 @@ Ground Sample(vec2 uv, float layer, float where) {
 
 vec3 Bump(vec3 n, vec3 slope) { return normalize(n - (slope - n * dot(slope, n))); }
 
+// The lawn of Parts made of grass (pattern 1 in SceneShaders.inl), so both look alike side by side
+struct Lawn { vec3 color; vec2 slope; float open; float rough; };
+Lawn Grass(vec2 p, vec2 dx, vec2 dy, float eye) {
+    vec4 wide = texture(uDetail, p * 0.013), mid = texture(uDetail, p * 0.11), tuft = texture(uDetail, p * 0.62);
+    float real = 1.0 - smoothstep(20.0, 75.0, eye), near = 1.0 - smoothstep(18.0, 60.0, eye);
+    float tone = (wide.r - 0.5) * 0.7 + (mid.g - 0.5) * 0.6 + (tuft.b - 0.5) * 0.45;
+    const mat2 turn = mat2(0.82, 0.57, -0.57, 0.82);
+    dx *= 0.7; dy *= 0.7; // A bit crisper than the texture unit would choose
+    vec4 a = textureGrad(uBlades, p * 0.62, dx * 0.62, dy * 0.62);
+    vec4 b = textureGrad(uBlades, turn * p * 0.47 + 0.3, turn * dx * 0.47, turn * dy * 0.47);
+    float pick = smoothstep(-0.12, 0.12, b.r - a.r + (mid.a - 0.5) * 0.5 + (tuft.r - 0.5) * 0.6);
+    vec2 lean = mix(a.zw - 0.5, (b.zw - 0.5) * turn, pick) * 2.0;
+    vec4 g = mix(a, b, pick);
+    Lawn l;
+    l.open = mix(0.75, smoothstep(0.05, 0.85, g.r), real);
+    float blade = mix(0.45, g.g, 0.35 + 0.65 * real);
+    const float macro = 0.85;
+    // 0x5d7d38 like the lawn of the templates, a little darker because hills face the sun
+    l.color = vec3(0.097, 0.158, 0.038) * clamp(1.0 + macro * tone, 0.30, 1.75) * mix(1.0, 0.24 + 1.10 * l.open, macro);
+    float dry = smoothstep(0.46, 0.78, wide.g * 0.6 + mid.r * 0.4) * 0.6 + smoothstep(0.50, 0.95, blade) * 0.9;
+    l.color *= mix(vec3(1.0), vec3(1.55, 1.10, 0.75), macro * min(dry, 1.2) * 0.75);
+    l.color *= mix(vec3(1.0), vec3(0.68, 0.92, 0.78), macro * smoothstep(0.55, 0.85, wide.b) * 0.6);
+    l.slope = ((tuft.rb - 0.5) * 0.27 + lean * 0.75) * near;
+    l.rough = clamp(0.90 + (tuft.g - 0.5) * 0.10, 0.75, 1.0);
+    return l;
+}
+
 void main() {
     vec2 uv = (vGrid + 0.5) / uSide;
     vec2 packed = texture(uNormals, uv).rg;
@@ -97,75 +125,69 @@ void main() {
     float steep = 1.0 - smoothstep(0.62, 0.74, level), snowy = w.w * smoothstep(0.44, 0.60, level); // Snow holds on longer
     w = mix(w, vec4(0.0, 0.0, 1.0 - snowy, snowy), steep);
 
-    vec2 flatUv = vWorld.xz;
-    Ground grass = Ground(vec2(0.0), 0.0, 1.0), sand = grass, snow = grass;
+    vec2 flatUv = vWorld.xz, flatDx = dFdx(flatUv), flatDy = dFdy(flatUv);
+    Lawn grass = Lawn(vec3(0.0), vec2(0.0), 0.0, 0.9);
+    Ground sand = Ground(vec2(0.0), 0.0, 1.0), snow = sand;
     vec3 rockSlope = vec3(0.0);
     float rockHeight = 0.0, rockTone = 1.0;
-    if (w.x > 0.004) {
-        grass = Sample(flatUv * 0.46, 0.0, middle.w);
-        if (uModes.x > 0.5) { // Tufts, which stay visible where single blades blur
-            Ground tuft = FromTexel(texture(uGround, vec3(mat2(0.8, -0.6, 0.6, 0.8) * flatUv * 0.083, 0.0)));
-            float far = smoothstep(6.0, 50.0, distanceToEye);
-            grass.tone = mix(grass.tone, grass.tone * tuft.tone, 0.45 + 0.35 * far);
-            grass.slope += tuft.slope * (0.25 + 0.35 * far);
-        }
-    }
-    if (w.y > 0.004) sand = Sample(flatUv * 0.42, 1.0, middle.w);
-    if (w.w > 0.004) snow = Sample(flatUv * 0.21, 3.0, middle.w);
+    if (w.x > 0.004) grass = Grass(flatUv, flatDx, flatDy, distanceToEye);
+    if (w.y > 0.004) sand = Sample(flatUv * 0.42, 0.0, middle.w);
+    if (w.w > 0.004) snow = Sample(flatUv * 0.21, 2.0, middle.w);
     if (w.z > 0.004) { // From three sides, or it would be stretched on cliffs
         vec3 side = pow(abs(N), vec3(6.0));
         side /= side.x + side.y + side.z;
-        vec3 p = vWorld * 0.145;
+        vec3 p = vWorld * 0.029;
         vec3 dx = dFdx(p), dy = dFdy(p);
-        for (int pass = 0; pass < 2; ++pass) { // Boulders, then the cracks on them
-            float part = pass == 0 ? 0.62 : 0.38;
-            float tone = 0.0, height = 0.0;
+        rockTone = 0.0;
+        float sum = 0.0;
+        for (int pass = 0; pass < 3; ++pass) { // Crags, slabs, the grain of the stone
+            float tone = 0.0, height = 0.0, part = pass == 0 ? 0.40 : pass == 1 ? 0.36 : 0.24;
             vec3 slope = vec3(0.0);
-            if (side.x > 0.02) { Ground g = FromTexel(textureGrad(uGround, vec3(p.zy, 2.0), dx.zy, dy.zy)); slope += vec3(0.0, g.slope.y, g.slope.x) * side.x; tone += g.tone * side.x; height += g.height * side.x; }
-            if (side.y > 0.02) { Ground g = FromTexel(textureGrad(uGround, vec3(p.xz, 2.0), dx.xz, dy.xz)); slope += vec3(g.slope.x, 0.0, g.slope.y) * side.y; tone += g.tone * side.y; height += g.height * side.y; }
-            if (side.z > 0.02) { Ground g = FromTexel(textureGrad(uGround, vec3(p.xy, 2.0), dx.xy, dy.xy)); slope += vec3(g.slope.x, g.slope.y, 0.0) * side.z; tone += g.tone * side.z; height += g.height * side.z; }
-            if (pass == 0) { rockSlope = slope; rockTone = tone; rockHeight = height; }
-            else { rockSlope += slope * 0.55; rockTone = mix(rockTone, tone, 0.35); rockHeight = mix(rockHeight, height, 0.35); }
-            if (uModes.x < 1.5 || distanceToEye > 90.0) break;
-            p = p.yzx * 3.7; dx = dx.yzx * 3.7; dy = dy.yzx * 3.7;
-            side = side.yzx;
+            if (side.x > 0.02) { Ground g = FromTexel(textureGrad(uGround, vec3(p.zy, 1.0), dx.zy, dy.zy)); slope += vec3(0.0, g.slope.y, g.slope.x) * side.x; tone += g.tone * side.x; height += g.height * side.x; }
+            if (side.y > 0.02) { Ground g = FromTexel(textureGrad(uGround, vec3(p.xz, 1.0), dx.xz, dy.xz)); slope += vec3(g.slope.x, 0.0, g.slope.y) * side.y; tone += g.tone * side.y; height += g.height * side.y; }
+            if (side.z > 0.02) { Ground g = FromTexel(textureGrad(uGround, vec3(p.xy, 1.0), dx.xy, dy.xy)); slope += vec3(g.slope.x, g.slope.y, 0.0) * side.z; tone += g.tone * side.z; height += g.height * side.z; }
+            rockSlope += slope * (pass == 0 ? 0.9 : pass == 1 ? 0.8 : 0.55);
+            rockTone += tone * part;
+            rockHeight += height * part;
+            sum += part;
+            if (uModes.x < 0.5 || (pass == 1 && (uModes.x < 1.5 || distanceToEye > 70.0))) break;
+            p = p * 4.9 + 0.37; dx *= 4.9; dy *= 4.9;
         }
+        rockTone /= sum;
+        rockHeight /= sum;
     }
 
     // Where two layers meet the higher one wins: blades poke through sand, rock through snow
-    vec4 lift = w * (0.35 + vec4(grass.height, sand.height, rockHeight, snow.height));
+    vec4 lift = w * (0.35 + vec4(grass.open, sand.height, rockHeight, snow.height));
     float top = max(max(lift.x, lift.y), max(lift.z, lift.w)) - 0.16;
     w = max(lift - top, 0.0) * step(0.004, w);
     w /= w.x + w.y + w.z + w.w;
 
-    // Grass: patches of younger, older and dry growth over many meters
-    float young = smoothstep(0.36, 0.68, wide.x * 0.55 + middle.x * 0.45), dry = smoothstep(0.60, 0.80, wide.y * 0.45 + middle.y * 0.40 + fine.y * 0.15);
-    vec3 green = mix(vec3(0.062, 0.124, 0.026), vec3(0.136, 0.214, 0.046), young);
-    green = mix(green, vec3(0.225, 0.222, 0.085), dry * 0.6);
-    green *= 0.84 + 0.32 * fine.x;
-    float blade = grass.tone;
-    vec3 grassColor = green * (0.42 + 0.58 * blade) * mix(vec3(0.90, 1.0, 0.86), vec3(1.10, 1.03, 0.92), clamp(blade - 0.5, 0.0, 1.0));
+    // Over a whole landscape grass also changes from meadow to meadow
+    grass.color *= mix(vec3(0.72, 0.80, 0.78), vec3(1.12, 1.05, 1.0), smoothstep(0.36, 0.68, wide.x * 0.55 + middle.x * 0.45));
 
     vec3 sandColor = mix(vec3(0.52, 0.405, 0.245), vec3(0.655, 0.545, 0.365), clamp(middle.x * 0.7 + wide.y * 0.5 - 0.1, 0.0, 1.0)) * (0.35 + 0.65 * sand.tone);
 
-    float bands = vWorld.y * 0.17 + (middle.y - 0.5) * 2.4 + (wide.x - 0.5) * 2.0; // Layers of stone
-    float band = 0.5 + 0.5 * sin(bands * 3.1) * 0.6 + 0.2 * sin(bands * 8.3 + 1.0);
-    vec3 rockColor = mix(vec3(0.190, 0.176, 0.160), vec3(0.355, 0.322, 0.278), clamp(band, 0.0, 1.0)) * (0.25 + 0.75 * rockTone);
+    float bands = vWorld.y * 0.21 + (middle.y - 0.5) * 0.9 + (wide.x - 0.5) * 3.0; // Layers of stone
+    float band = 0.5 + 0.22 * sin(bands * 3.1) + 0.16 * sin(bands * 8.3 + 1.0) + 0.12 * sin(bands * 21.0);
+    vec3 rockColor = mix(vec3(0.150, 0.140, 0.129), vec3(0.268, 0.243, 0.210), clamp(band + (wide.w - 0.5) * 0.8, 0.0, 1.0));
+    rockColor *= clamp(1.0 + (rockTone - 1.0) * 1.7, 0.25, 1.7);
     rockColor = mix(rockColor, vec3(0.085, 0.112, 0.040), 0.45 * smoothstep(0.55, 0.75, middle.x * 0.6 + fine.y * 0.4) * smoothstep(0.35, 0.75, N.y)); // Moss on ledges
 
     vec3 snowColor = vec3(0.80, 0.845, 0.90) * (0.72 + 0.28 * snow.tone);
 
-    vec3 albedo = grassColor * w.x + sandColor * w.y + rockColor * w.z + snowColor * w.w;
-    float cavity = w.x * smoothstep(0.10, 0.75, grass.height) + w.y * smoothstep(0.0, 0.45, sand.height) + w.z * smoothstep(0.05, 0.60, rockHeight) + w.w;
+    vec3 albedo = grass.color * w.x + sandColor * w.y + rockColor * w.z + snowColor * w.w;
+    float cavity = w.x * grass.open + w.y * smoothstep(0.0, 0.45, sand.height) + w.z * smoothstep(0.0, 0.42, rockHeight) + w.w;
 
-    vec3 slope = vec3(grass.slope.x, 0.0, grass.slope.y) * w.x * 0.85 + vec3(sand.slope.x, 0.0, sand.slope.y) * w.y * 0.75
+    vec3 slope = vec3(sand.slope.x, 0.0, sand.slope.y) * w.y * 0.75 - vec3(grass.slope.x, 0.0, grass.slope.y) * w.x
                + rockSlope * w.z * 1.15 + vec3(snow.slope.x, 0.0, snow.slope.y) * w.w * 0.45;
     if (uModes.x < 0.5) slope *= 0.5;
 
     SurfaceData s = NewSurface(albedo, Bump(N, slope));
-    s.roughness = dot(w, vec4(0.90, 0.82, 0.78, 0.55));
-    s.specular = dot(w, vec4(0.0, 0.55, 0.75, 0.8));
-    s.ao = mix(1.0, 0.45 + 0.55 * cavity, 1.0 - smoothstep(40.0, 160.0, distanceToEye) * 0.6);
+    s.roughness = dot(w, vec4(grass.rough, 0.82, 0.78, 0.55));
+    s.specular = dot(w, vec4(0.35, 0.55, 0.75, 0.8));
+    s.ao = 0.45 + 0.55 * cavity;
+    s.through = w.x * 0.55 * grass.open * pow(clamp(dot(normalize(vWorld - uCamPos), uSunDir) * 0.5 + 0.5, 0.0, 1.0), 3.0);
     ApplyShoreline(s, vWorld);
 
     // Single ice crystals that flash as the eye moves past
@@ -215,7 +237,7 @@ void SetTexture(GLenum target, GLint minFilter, GLint wrap, bool sharp) {
 
 struct TerrainRenderer::Impl {
     Shader depth, color;
-    GLuint vao = 0, vertexBuffer = 0, indexBuffer = 0, normals = 0, splat = 0, ground = 0, macro = 0;
+    GLuint vao = 0, vertexBuffer = 0, indexBuffer = 0, normals = 0, splat = 0, ground = 0, macro = 0, blades = 0;
     IndexRange lods[kLods];
 
     // What is on the graphics card
@@ -410,9 +432,10 @@ bool TerrainRenderer::Init() {
     shaderlib::Attach(i.color);
     i.color.Set("uUseOwnMatrix", false);
     i.color.Set("uNormals", 0);
-    i.color.Set("uSplat", 1);
-    i.color.Set("uGround", 2);
-    i.color.Set("uMacro", 3);
+    i.color.Set("uBlades", 1); // Where SceneRenderer keeps the same picture for grass Parts
+    i.color.Set("uSplat", 2);
+    i.color.Set("uGround", 3);
+    i.color.Set("uMacro", 4);
     glUseProgram(0);
 
     glGenVertexArrays(1, &i.vao);
@@ -430,6 +453,7 @@ bool TerrainRenderer::Init() {
     while (glGetError() != GL_NO_ERROR) {} // SetTexture tells from the error if a filter is available
     const TerrainTextures textures = MakeTerrainTextures();
     glActiveTexture(GL_TEXTURE0);
+    i.blades = BuildGrassBlades();
     glBindTexture(GL_TEXTURE_2D, i.normals);
     SetTexture(GL_TEXTURE_2D, GL_LINEAR_MIPMAP_LINEAR, GL_CLAMP_TO_EDGE, false);
     glBindTexture(GL_TEXTURE_2D, i.splat);
@@ -440,7 +464,7 @@ bool TerrainRenderer::Init() {
     glGenerateMipmap(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, 0);
     glBindTexture(GL_TEXTURE_2D_ARRAY, i.ground);
-    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, TerrainTextures::kDetailSize, TerrainTextures::kDetailSize, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, textures.detail.data());
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGBA8, TerrainTextures::kDetailSize, TerrainTextures::kDetailSize, TerrainTextures::kDetailLayers, 0, GL_RGBA, GL_UNSIGNED_BYTE, textures.detail.data());
     SetTexture(GL_TEXTURE_2D_ARRAY, GL_LINEAR_MIPMAP_LINEAR, GL_REPEAT, true);
     glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
     glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
@@ -452,7 +476,7 @@ void TerrainRenderer::Shutdown() {
     if (i.vao) {
         glDeleteVertexArrays(1, &i.vao);
         for (GLuint* b : {&i.vertexBuffer, &i.indexBuffer}) glDeleteBuffers(1, b);
-        for (GLuint* t : {&i.normals, &i.splat, &i.ground, &i.macro}) glDeleteTextures(1, t);
+        for (GLuint* t : {&i.normals, &i.splat, &i.ground, &i.macro, &i.blades}) glDeleteTextures(1, t);
     }
     m_impl = std::make_unique<Impl>();
 }
@@ -533,13 +557,11 @@ void TerrainRenderer::DrawColor(const Frustum& frustum, bool selected) {
     i.color.Set("uEntity", static_cast<unsigned>(i.entity) + 1u);
     i.color.Set("uSide", static_cast<float>(i.resolution));
     i.color.Set("uSelected", selected ? 1.0f : 0.0f);
-    const GLuint textures[] = {i.normals, i.splat};
-    for (int t = 0; t < 2; ++t) { glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + t)); glBindTexture(GL_TEXTURE_2D, textures[t]); }
-    glActiveTexture(GL_TEXTURE2);
-    glBindTexture(GL_TEXTURE_2D_ARRAY, i.ground);
-    glActiveTexture(GL_TEXTURE3);
-    glBindTexture(GL_TEXTURE_2D, i.macro);
-    glActiveTexture(GL_TEXTURE0);
+    const GLuint textures[] = {i.normals, i.blades, i.splat, i.ground, i.macro};
+    for (int t = 4; t >= 0; --t) {
+        glActiveTexture(static_cast<GLenum>(GL_TEXTURE0 + t));
+        glBindTexture(t == 3 ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D, textures[t]);
+    }
     i.Draw(i.color, frustum, true);
 }
 

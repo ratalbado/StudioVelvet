@@ -206,7 +206,7 @@ void GenerateTerrain(TerrainComponent& terrain, const TerrainRecipe& recipe, flo
             float sand = plan.desert ? 1.0f - 0.55f * Smooth(0.35f, 0.7f, patch) * Smooth(0.35f, 0.1f, slope) : 1.0f - Smooth(plan.sandBelow - 0.5f, plan.sandBelow + 0.9f, y + 0.9f * patch);
             float rock = Smooth(0.62f, 1.0f, slope + 0.22f * patch);
             if (plan.desert) rock = 0.0f;
-            const float snow = Smooth(plan.snowLine - 7.0f, plan.snowLine + 9.0f, y + 13.0f * patch) * (1.0f - Smooth(0.95f, 1.5f, slope));
+            const float snow = Smooth(plan.snowLine - 7.0f, plan.snowLine + 9.0f, y + 13.0f * patch) * (1.0f - Smooth(1.25f, 2.1f, slope));
             sand *= 1.0f - rock;
             // Snow lies on top of everything, sand and rock replace grass
             const float s = std::clamp(snow, 0.0f, 1.0f), r = rock * (1.0f - s), a = std::clamp(sand, 0.0f, 1.0f) * (1.0f - s);

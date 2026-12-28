@@ -82,44 +82,6 @@ struct Layer {
     static size_t At(int x, int y) { return static_cast<size_t>(y & (N - 1)) * N + static_cast<size_t>(x & (N - 1)); }
 };
 
-// Thousands of bent blades on top of each other, seen from above
-Layer Grass() {
-    Layer layer;
-    Random random{0x1234567u};
-    constexpr int kBlades = 13000;
-    for (int i = 0; i < kBlades; ++i) {
-        const float level = static_cast<float>(i) / kBlades;
-        float x = random(0.0f, N), y = random(0.0f, N), angle = random(0.0f, 6.2831853f);
-        // Neighbours lean the same way: tufts
-        angle = angle * 0.45f + 5.0f * Fbm(x / N, y / N, 5, 2, 90);
-        const float length = random(24.0f, 52.0f), width = random(1.0f, 1.9f), bend = random(-0.025f, 0.025f);
-        const float tone = random(0.22f, 0.70f) + 0.12f * level + (random() > 0.95f ? 0.22f : 0.0f); // Some are dry
-        const int steps = static_cast<int>(length * 1.5f);
-        for (int s = 0; s < steps; ++s) {
-            const float t = static_cast<float>(s) / static_cast<float>(steps), w = width * (1.0f - 0.8f * t * t);
-            x += std::cos(angle) * 0.667f;
-            y += std::sin(angle) * 0.667f;
-            angle += bend * 0.667f;
-            const float rise = 0.72f * level + 0.28f * std::sin(t * 2.6f);
-            const int reach = static_cast<int>(w) + 1;
-            for (int dy = -reach; dy <= reach; ++dy) {
-                for (int dx = -reach; dx <= reach; ++dx) {
-                    const int px = static_cast<int>(std::floor(x)) + dx, py = static_cast<int>(std::floor(y)) + dy;
-                    const float ox = static_cast<float>(px) + 0.5f - x, oy = static_cast<float>(py) + 0.5f - y;
-                    const float off = (ox * ox + oy * oy) / (w * w);
-                    if (off > 1.0f) continue;
-                    const float h = rise - 0.10f * off;
-                    const size_t at = Layer::At(px, py);
-                    if (h <= layer.height[at]) continue;
-                    layer.height[at] = h;
-                    layer.tone[at] = tone * (0.72f + 0.42f * t); // Tips catch the light
-                }
-            }
-        }
-    }
-    return layer;
-}
-
 Layer Sand() {
     Layer layer;
     Random random{0x7654321u};
@@ -156,7 +118,7 @@ Layer Rock() {
             const float slabs = std::floor(slab) + std::min(1.0f, step * 6.0f);
             const float grain = Fbm(u, v, 48, 3, 88);
             layer.height[Layer::At(x, y)] = -0.12f + 0.26f * cracks + 0.42f * ridges + 0.10f * slabs + 0.10f * grain;
-            layer.tone[Layer::At(x, y)] = 0.32f + 0.14f * cracks + 0.30f * Fbm(u, v, 4, 6, 84) + 0.14f * ridges + 0.26f * grain;
+            layer.tone[Layer::At(x, y)] = 0.20f + 0.75f * (layer.height[Layer::At(x, y)] - 0.4f) + 0.20f * cracks + 0.13f * Fbm(u, v, 4, 6, 84) + 0.12f * grain;
         }
     }
     return layer;
@@ -201,11 +163,11 @@ void Store(const Layer& layer, float steepness, std::vector<uint8_t>& out) {
 TerrainTextures MakeTerrainTextures() {
     TerrainTextures t;
     Layer sand, rock, snow;
-    std::thread threads[] = {std::thread([&] { sand = Sand(); }), std::thread([&] { rock = Rock(); }), std::thread([&] { snow = Snow(); })};
-    const Layer grass = Grass();
-    for (std::thread& thread : threads) thread.join();
-    t.detail.reserve(static_cast<size_t>(N) * N * 4 * 4);
-    Store(grass, 2.2f, t.detail);
+    std::thread first([&] { sand = Sand(); }), second([&] { snow = Snow(); });
+    rock = Rock();
+    first.join();
+    second.join();
+    t.detail.reserve(static_cast<size_t>(N) * N * 4 * TerrainTextures::kDetailLayers);
     Store(sand, 8.0f, t.detail);
     Store(rock, 6.5f, t.detail);
     Store(snow, 9.0f, t.detail);
