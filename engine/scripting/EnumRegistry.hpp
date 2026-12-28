@@ -16,6 +16,7 @@ enum class EnumGroup : uint16_t {
     PartType,
     MouseBehavior,
     PlaybackState,
+    Material,
     Count
 };
 

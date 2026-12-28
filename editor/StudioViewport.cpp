@@ -10,6 +10,7 @@
 #include <glm/gtc/type_ptr.hpp>
 #include <imgui_internal.h>
 
+#include "engine/render/RenderStats.hpp"
 #include "engine/core/Log.hpp"
 
 namespace velvet {
@@ -528,6 +529,40 @@ void StudioApp::DrawViewportHints(const ViewRect& rect) {
     }
 }
 
+// What the last frame cost, in a corner of the 3D view
+void StudioApp::DrawPerformance(const ViewRect& rect) {
+    const RenderStats& s = FrameStats();
+    float sum = 0.0f, worst = 0.0f;
+    for (const float ms : m_frameTimes) { sum += ms; worst = std::max(worst, ms); }
+    const float average = std::max(sum / static_cast<float>(std::size(m_frameTimes)), 0.01f);
+    const auto text = [](const char* format, auto... values) { char out[64]; std::snprintf(out, sizeof(out), format, values...); return std::string(out); };
+    const std::string triangles = s.triangles >= 1000000 ? text("%.2f M", static_cast<double>(s.triangles) / 1e6) : s.triangles >= 10000 ? text("%.1f K", static_cast<double>(s.triangles) / 1e3) : text("%lld", s.triangles);
+    const std::pair<const char*, std::string> rows[] = {
+        {"FPS", text("%.0f", 1000.0f / average)}, {"Frame time", text("%.2f ms", average)}, {"Slowest", text("%.2f ms", worst)},
+        {"CPU cull", text("%.2f ms", s.cullMs)}, {"Draw calls", text("%d", s.drawCalls)}, {"Instanced batches", text("%d", s.instancedBatches)},
+        {"Visible / culled", text("%d / %d", s.visibleObjects, s.culledObjects)}, {"Triangles", triangles},
+        {"Active lights", text("%d", s.activeLights)}, {"Active particles", text("%d", s.activeParticles)},
+        {"Quality", text("%s, %d%%", GraphicsQualityToString(m_appliedGraphics.quality), static_cast<int>(std::lround(m_appliedGraphics.renderScale * 100.0f)))},
+    };
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float scale = UiScale(), line = ImGui::GetTextLineHeight() + 3.0f * scale, pad = 10.0f * scale, width = 236.0f * scale, graph = 34.0f * scale;
+    const ImVec2 at(rect.min.x + pad, rect.min.y + pad), to(at.x + width, at.y + pad * 2.5f + line * static_cast<float>(std::size(rows)) + graph);
+    draw->AddRectFilled(at, to, IM_COL32(12, 14, 20, 205), 8.0f * scale);
+    float y = at.y + pad;
+    for (const auto& [name, value] : rows) {
+        draw->AddText(ImVec2(at.x + pad, y), IM_COL32(160, 170, 188, 255), name);
+        draw->AddText(ImVec2(to.x - pad - ImGui::CalcTextSize(value.c_str()).x, y), IM_COL32(240, 244, 250, 255), value.c_str());
+        y += line;
+    }
+    // One bar per frame. Full height is 33 ms, green keeps up with 60 FPS.
+    const float bottom = to.y - pad, step = (width - pad * 2.0f) / static_cast<float>(std::size(m_frameTimes));
+    for (int i = 0; i < static_cast<int>(std::size(m_frameTimes)); ++i) {
+        const float ms = m_frameTimes[(m_frameTimeAt + i) % static_cast<int>(std::size(m_frameTimes))], x = at.x + pad + step * static_cast<float>(i);
+        const ImU32 color = ms <= 17.5f ? IM_COL32(90, 210, 130, 255) : ms <= 34.0f ? IM_COL32(240, 190, 80, 255) : IM_COL32(240, 95, 90, 255);
+        draw->AddRectFilled(ImVec2(x, bottom - graph * std::min(ms / 33.3f, 1.0f)), ImVec2(x + std::max(step - 0.5f, 1.0f), bottom), color);
+    }
+}
+
 // -----------------------------------------------------------------------------
 // The panel
 // -----------------------------------------------------------------------------
@@ -628,6 +663,9 @@ void StudioApp::DrawViewportPanel(float dt) {
         UpdateBuildTools(rect);
     }
     DrawViewportHints(rect);
+    m_frameTimes[m_frameTimeAt] = io.DeltaTime * 1000.0f;
+    m_frameTimeAt = (m_frameTimeAt + 1) % static_cast<int>(std::size(m_frameTimes));
+    if (m_showPerformance) DrawPerformance(rect);
 
     if (std::exchange(m_viewMenu, false)) {
         const entt::entity e = PickEntity(rect);

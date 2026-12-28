@@ -3,8 +3,11 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #include <lualib.h>
+
+#include "engine/ecs/Materials.hpp"
 
 namespace velvet {
 
@@ -152,7 +155,14 @@ constexpr EnumItemDef kPlaybackStateItems[] = {
     {"Cancelled", 5},
 };
 
-constexpr std::array<EnumGroupDef, static_cast<size_t>(EnumGroup::Count)> kGroups = {{
+// Built from the material list, so the two always agree
+struct MaterialItems {
+    std::vector<EnumItemDef> list;
+    MaterialItems() { for (const MaterialInfo& m : Materials()) list.push_back({m.name, m.value}); }
+};
+const MaterialItems kMaterialItems;
+
+const std::array<EnumGroupDef, static_cast<size_t>(EnumGroup::Count)> kGroups = {{
     {EnumGroup::EasingStyle,       "EasingStyle",       kEasingStyleItems,       std::size(kEasingStyleItems)},
     {EnumGroup::EasingDirection,   "EasingDirection",   kEasingDirectionItems,   std::size(kEasingDirectionItems)},
     {EnumGroup::KeyCode,           "KeyCode",           kKeyCodeItems,           std::size(kKeyCodeItems)},
@@ -161,6 +171,7 @@ constexpr std::array<EnumGroupDef, static_cast<size_t>(EnumGroup::Count)> kGroup
     {EnumGroup::PartType,          "PartType",          kPartTypeItems,          std::size(kPartTypeItems)},
     {EnumGroup::MouseBehavior,     "MouseBehavior",     kMouseBehaviorItems,     std::size(kMouseBehaviorItems)},
     {EnumGroup::PlaybackState,     "PlaybackState",     kPlaybackStateItems,     std::size(kPlaybackStateItems)},
+    {EnumGroup::Material,          "Material",          kMaterialItems.list.data(), kMaterialItems.list.size()},
 }};
 
 struct LuaEnum {

@@ -1174,6 +1174,8 @@ bool AnimationManager::FillMeshDraw(const World& world, entt::entity e, CustomMe
     out.indexType = GL_UNSIGNED_INT;
     out.albedoTex = asset->albedoTex;
     out.isSkinned = asset->isSkinned;
+    out.boundsCenter = asset->aabbCenter;
+    out.boundsHalf   = asset->aabbHalfExtents;
 
     if (asset->isSkinned) {
         auto it = m_impl->runtimes.find(WorldEntityKey{&world, e});

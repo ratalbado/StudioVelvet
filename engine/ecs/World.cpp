@@ -1,4 +1,5 @@
 #include "engine/ecs/World.hpp"
+#include "engine/ecs/Materials.hpp"
 #include "engine/ecs/AeroShowcase.hpp"
 
 #include <unordered_map>
@@ -440,12 +441,7 @@ void World::PopulateDefaultScene() {
         m_registry.get<PartComponent>(baseplate).color = Rgb(0x78bd38);
         m_registry.get<PartComponent>(baseplate).locked = true;
         m_registry.get<PartComponent>(baseplate).receiveCaustics = false;
-    m_registry.get<PartComponent>(baseplate).surfaceType = "Grass";
-    m_registry.get<PartComponent>(baseplate).macroVariation = .85f;
-    m_registry.get<PartComponent>(baseplate).glossiness = .18f;
-        m_registry.get<PartComponent>(baseplate).reflectivity = .035f;
-        m_registry.get<PartComponent>(baseplate).fresnelStrength = .05f;
-        m_registry.get<PartComponent>(baseplate).specularStrength = .07f;
+        ApplyMaterial(m_registry.get<PartComponent>(baseplate), FindMaterial("Grass"));
         auto& phys = m_registry.get<PhysicsBodyComponent>(baseplate);
         phys.anchored = true;
         phys.friction = 0.6f;

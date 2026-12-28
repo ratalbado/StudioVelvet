@@ -75,6 +75,7 @@ layout(std140) uniform CameraBlock {
     mat4 uInvViewProj;
     vec3 uCamPos; float uTime;
     vec2 uResolution; float uNear; float uFar;
+    mat4 uLastViewProj;
 };
 layout(std140) uniform LightingBlock {
 )GLSL"
@@ -90,6 +91,7 @@ layout(std140) uniform LightsBlock {
     ivec4 uLightCounts;
 };
 uniform sampler2DArrayShadow uShadowMap;
+uniform sampler2DArray uShadowDepth;
 uniform samplerCube uEnvCube;
 uniform sampler2D uCloudNoise;
 uniform sampler2D uDetail;
@@ -116,6 +118,7 @@ void Attach(const Shader& shader) {
     block("LightsBlock", kLightsBlock);
     shader.Use();
     shader.Set("uShadowMap", int(kShadowMap));
+    shader.Set("uShadowDepth", int(kShadowDepth));
     shader.Set("uEnvCube", int(kEnvironment));
     shader.Set("uCloudNoise", int(kCloudNoise));
     shader.Set("uDetail", int(kDetailNoise));
@@ -125,7 +128,7 @@ void Attach(const Shader& shader) {
 }
 
 void UploadCamera(const CameraData& c) {
-    static_assert(sizeof(CameraData) == 4 * 64 + 32);
+    static_assert(sizeof(CameraData) == 5 * 64 + 32);
     Upload(g_camera, kCameraBlock, &c, sizeof(c));
 }
 

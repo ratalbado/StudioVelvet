@@ -56,6 +56,7 @@ struct TweenPropertyTrack {
     uint32_t fieldOffset = 0;
     float    fieldMin = 0.0f, fieldMax = 0.0f;
     bool     isDirection = false, updatesSun = false;
+    bool     isInverted = false; // Asked for as Smoothness, stored as Roughness
 
     float     fStart = 0.0f, fGoal = 0.0f;
     glm::vec2 v2Start{0.0f}, v2Goal{0.0f};

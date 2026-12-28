@@ -74,6 +74,7 @@ private:
     void DrawMoveRotateGizmo(const ViewRect& rect);
     void DrawFaceHandles(const ViewRect& rect);
     void DrawViewportHints(const ViewRect& rect);
+    void DrawPerformance(const ViewRect& rect);
     static Ray RayAt(const ViewRect& rect, ImVec2 point);
     entt::entity PickEntity(const ViewRect& rect) const;
     void BeginDrag(const char* name, bool wholeSubtrees);
@@ -312,6 +313,9 @@ private:
     bool m_isFlying = false;
     bool m_viewportHovered = false;
     bool m_showColliders = false;
+    bool m_showPerformance = false; // F3
+    float m_frameTimes[120]{};      // Of the last frames in ms, a ring
+    int m_frameTimeAt = 0;
     bool m_lastUiConsumed = false;
     ImVec2 m_lastViewportMin{0.0f, 0.0f};
     ImVec2 m_lastViewportSize{960.0f, 540.0f};
