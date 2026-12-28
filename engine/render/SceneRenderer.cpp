@@ -197,10 +197,10 @@ void SceneRenderer::InitPrimitiveShapes() {
                          0.5f, 0, -0.5f, 0, 1, 0, 1, 1, -0.5f, 0, -0.5f, 0, 1, 0, 0, 1, -0.5f, 0, 0.5f, 0, 1, 0, 0, 0});
 
     // 1. UV Sphere (PartType::Ball = 0), radius 0.5
-    {
+    for (const bool isFar : {false, true}) {
         std::vector<float> verts;
-        constexpr int kSlices = 48;
-        constexpr int kStacks = 28;
+        const int kSlices = isFar ? 16 : 48;
+        const int kStacks = isFar ? 10 : 28;
         verts.reserve(kSlices * kStacks * 6 * 8);
         auto spherePt = [&](int i, int j) -> glm::vec3 {
             const float phi   = kPi * static_cast<float>(j) / static_cast<float>(kStacks);
@@ -229,14 +229,14 @@ void SceneRenderer::InitPrimitiveShapes() {
                 }
             }
         }
-        m_shapes[0] = MakeMesh(verts);
+        (isFar ? m_farShapes : m_shapes)[0] = MakeMesh(verts);
     }
 
     // 2. Upright Y-Axis Cylinder (PartType::Cylinder = 2), radius 0.5, height 1.0
-    {
+    for (const bool isFar : {false, true}) {
         std::vector<float> verts;
-        constexpr int kSegs = 40;
-        verts.reserve(kSegs * 12 * 8);
+        const int kSegs = isFar ? 14 : 40;
+        verts.reserve(static_cast<size_t>(kSegs) * 96);
         for (int i = 0; i < kSegs; ++i) {
             const float t0 = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(kSegs);
             const float t1 = 2.0f * kPi * static_cast<float>(i + 1) / static_cast<float>(kSegs);
@@ -266,7 +266,7 @@ void SceneRenderer::InitPrimitiveShapes() {
             pushV(verts, b0, {0.0f, -1.0f, 0.0f}, 0.5f + c0 * 0.5f, 0.5f + s0 * 0.5f);
             pushV(verts, b1, {0.0f, -1.0f, 0.0f}, 0.5f + c1 * 0.5f, 0.5f + s1 * 0.5f);
         }
-        m_shapes[2] = MakeMesh(verts);
+        (isFar ? m_farShapes : m_shapes)[2] = MakeMesh(verts);
     }
 
     // 3. Wedge (PartType::Wedge = 3), unit bounds [-0.5, 0.5], slope facing -Z/+Y
@@ -334,7 +334,7 @@ void SceneRenderer::Shutdown() {
     m_occlusion.Shutdown();
     m_terrain.Shutdown();
     shaderlib::DestroyBuffers();
-    for (Mesh* m : {&m_shapes[0], &m_shapes[1], &m_shapes[2], &m_shapes[3], &m_plane}) {
+    for (Mesh* m : {&m_shapes[0], &m_shapes[1], &m_shapes[2], &m_shapes[3], &m_farShapes[0], &m_farShapes[2], &m_plane}) {
         glDeleteVertexArrays(1, &m->vao);
         glDeleteBuffers(1, &m->vertices);
         glDeleteBuffers(1, &m->indices);
@@ -415,7 +415,9 @@ void SceneRenderer::GatherItems(World& world, const glm::mat4& view, const Frust
                 half = glm::vec3(std::max({half.x, half.y, half.z}) * 1.6f); // Arms and jumps leave the resting box
             }
         } else {
-            const Mesh& shape = m_shapes[item.isBubble && part.shape == 1 ? 0 : std::clamp(part.shape, 0, 3)];
+            const int kind = item.isBubble && part.shape == 1 ? 0 : std::clamp(part.shape, 0, 3);
+            const float away = glm::distance(glm::vec3(tr.worldMatrix[3]), m_camera.position), radius = 0.5f * std::max({tr.size.x, tr.size.y, tr.size.z});
+            const Mesh& shape = m_farShapes[kind].vao && radius < away * 0.022f ? m_farShapes[kind] : m_shapes[kind];
             item.vao = shape.vao;
             item.count = shape.count;
             item.indexType = shape.indexType;

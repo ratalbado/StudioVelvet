@@ -129,6 +129,7 @@ private:
     std::unordered_map<std::string, std::unique_ptr<Shader>> m_customShaders; // Null = could not be compiled
 
     Mesh m_shapes[4]; // As Enum.PartType: ball, block, cylinder, wedge
+    Mesh m_farShapes[4]; // Ball and cylinder with fewer triangles, for when they look small
     Mesh m_plane;
     GLuint m_gridVao = 0, m_gridVbo = 0, m_wireCubeVao = 0, m_wireCubeVbo = 0;
 

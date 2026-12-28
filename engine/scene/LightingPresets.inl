@@ -48,16 +48,16 @@ LightingConfig BuiltinLighting(int i){
         v.bloomTint=Rgb(0xffb265); v.lensFlareEnabled=true;
     } else {
         bool noir=i==5;
-        v.cloudsEnabled=false; v.sunIntensity=noir?.09f:.26f; v.sunColor=Rgb(0x667bff);
-        v.skyZenithColor=Rgb(0x030417); v.skyMidColor=Rgb(0x101331); v.skyHorizonColor=Rgb(0x26354c);
-        v.groundColor=v.shadowColor=v.ambientColor=Rgb(0x07091b);
-        v.skyAmbientColor=Rgb(0x253059); v.groundBounceColor=Rgb(0x141426);
-        v.fogStart=1; v.fogEnd=noir?31.f:90.f; v.fogMode="Exp"; v.fogColor=Rgb(noir?0x020203:0x101433);
+        v.cloudsEnabled=false; v.sunIntensity=noir?.55f:.6f; v.sunColor=Rgb(noir?0xc8d0e0:0x8c9cff);
+        v.skyZenithColor=Rgb(0x0b0e30); v.skyMidColor=Rgb(0x20265e); v.skyHorizonColor=Rgb(0x4a5f92);
+        v.groundColor=Rgb(0x1c2040); v.shadowColor=Rgb(0x20244c); v.ambientColor=Rgb(noir?0x26272b:0x2b3058);
+        v.skyAmbientColor=Rgb(noir?0x5a5e66:0x5668b0); v.groundBounceColor=Rgb(noir?0x303034:0x3c3a6a); v.sunSize=.04f;
+        v.fogStart=1; v.fogEnd=noir?70.f:140.f; v.fogMode="Exp"; v.fogColor=Rgb(noir?0x15161a:0x232a5c);
         v.sunScatterColor=Rgb(0x234292); v.rimColor=Rgb(0x02ecff); v.rimStrength=noir?.06f:1.6f;
         v.bloomThreshold=.68f; v.bloomIntensity=noir?.28f:1.4f; v.bloomTint=Rgb(0x44fcff);
-        v.saturation=noir?.15f:1.16f; v.vignetteColor=glm::vec3(0); v.vignetteIntensity=noir?.89f:.4f;
-        v.contrast=1.21f; v.toneMapping="ACES Filmic";
-        if(noir) v.skyZenithColor=v.skyMidColor=v.skyHorizonColor=v.groundColor=Rgb(0x06080a);
+        v.saturation=noir?.15f:1.16f; v.vignetteColor=glm::vec3(0); v.vignetteIntensity=noir?.75f:.35f;
+        v.contrast=noir?1.1f:1.12f; v.exposure=noir?2.f:1.25f; v.toneMapping="ACES Filmic";
+        if(noir) v.skyZenithColor=v.skyMidColor=v.skyHorizonColor=v.groundColor=Rgb(0x15171b);
     }
     return v;
 }
