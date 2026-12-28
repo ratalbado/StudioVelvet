@@ -18,6 +18,9 @@
 #include "engine/render/Shader.hpp"
 #include "engine/render/ShaderLib.hpp"
 #include "engine/render/SkyEnvironment.hpp"
+#include "engine/render/CloudLayer.hpp"
+#include "engine/render/MaterialTextures.hpp"
+#include "engine/render/Vegetation.hpp"
 #include "engine/terrain/TerrainRenderer.hpp"
 
 namespace velvet {
@@ -90,6 +93,7 @@ private:
         GLuint vao, texture;
         GLsizei count;
         GLenum indexType;
+        MaterialPattern pattern = MaterialPattern::Smooth;
         int bones = -1;          // Offset in the bones buffer
         const glm::mat4* boneMatrices = nullptr;
         int boneCount = 0;
@@ -97,7 +101,7 @@ private:
         glm::vec3 min, max;
         Instance data;
         Pass pass;
-        bool isBox, isBubble, visible;
+        bool isBox, isRound, isBubble, isBush, visible; // Bush: covered in leaves by Vegetation
     };
     struct Draw { const Item* item; size_t offset; int count; }; // `offset` in the stream, in bytes
 
@@ -119,6 +123,7 @@ private:
     void DrawCustom(const Item& item, float time);
     void DrawOutlines();
     void DrawGrid();
+    void UseMaterial(const Shader& shader, MaterialPattern pattern);
     void AddLake(const TerrainRenderer::Water& water);
     void DrawLake();
     void CaptureOpaque();
@@ -147,6 +152,10 @@ private:
 
     SkyEnvironment m_environment;
     AmbientOcclusion m_occlusion;
+    CloudLayer m_clouds;
+    MaterialTextures m_materials;
+    Vegetation m_vegetation;
+    std::vector<Vegetation::Part> m_grassParts, m_leafParts, m_solidParts;
     TerrainRenderer m_terrain;
 
     std::vector<Item> m_items; // Sorted by pass, shader, mesh, distance
@@ -161,6 +170,7 @@ private:
     bool m_hasEntityIds = false;
     bool m_hasCopy = false; // m_opaqueColor holds the last frame, seen with m_copyViewProj
     glm::mat4 m_copyViewProj{1.0f};
+    unsigned m_frameNumber = 0;
 
     MeshDrawProvider m_meshDrawProvider;
     GraphicsSettings m_graphics;

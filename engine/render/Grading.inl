@@ -26,7 +26,8 @@ void main(){
 const char* kCompositeFragSrc=R"GLSL(#version 330 core
 in vec2 vUV;
 out vec4 FragColor;
-uniform sampler2D uHdrTex,uBloomTex,rays,depthMap;
+uniform sampler2D uHdrTex,uBloomTex,rays,depthMap,uEye;
+uniform float uAdapt; // How far the exposure follows the light, 0 to 1
 uniform int uBloomEnabled,op;
 uniform float glintThreshold,glintPower;
 uniform vec2 sun;
@@ -101,7 +102,9 @@ void main(){
                 (.28*(1.-smoothstep(rad-.008,rad,r))+.5*exp(-abs(r-rad)*340.));
         }
     }
-    c=tone(max(c*Exposure,vec3(0.)));
+    // 0.18 is the gray a camera aims for
+    float follow=uAdapt>0.?exp2(clamp((log2(.18)-texelFetch(uEye,ivec2(0),0).r)*uAdapt,-2.,2.)):1.;
+    c=tone(max(c*Exposure*follow,vec3(0.)));
     c=mix(12.92*c,1.055*pow(max(c,vec3(0)),vec3(1./2.4))-.055,step(vec3(.0031308),c));
     float y=luma(c);
     float a=1.-smoothstep(0.,.5,y),b=smoothstep(.5,1.,y);

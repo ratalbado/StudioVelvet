@@ -3,6 +3,7 @@
 #include <glad/gl.h>
 
 #include "engine/ecs/Components.hpp"
+#include "engine/render/RenderTarget.hpp"
 #include "engine/render/Shader.hpp"
 
 namespace velvet {
@@ -15,8 +16,10 @@ public:
     void Shutdown();
 
     // Reads the depth texture of the bound framebuffer and leaves everything bound as it was.
+    // With the last frame's picture in `last` it also finds the light that surfaces throw at each
+    // other: red walls make the floor beside them reddish. Color in rgb, openness in alpha.
     // False if there is no such texture. shaderlib's camera must be uploaded.
-    bool Render(const LightingComponent& lighting, int width, int height, int samples);
+    bool Render(const LightingComponent& lighting, int width, int height, int samples, GLuint last = 0, float lightRadius = 0.0f);
     GLuint Texture() const { return m_texture[0]; }
 
 private:

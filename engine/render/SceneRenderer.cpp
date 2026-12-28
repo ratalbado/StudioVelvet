@@ -100,6 +100,8 @@ const Shader& SceneRenderer::SurfaceShader(Pass pass, bool skinned) {
     shaderlib::Attach(shader);
     shader.Set("uAlbedoMap", 0);
     shader.Set("uGrassBlades", 1);
+    shader.Set("uRelief", 2);
+    shader.Set("uFine", 3);
     shader.Set("uSceneColor", 6);
     shader.Set("uSceneDepth", 7);
     if (skinned) glUniformBlockBinding(shader.Id(), glGetUniformBlockIndex(shader.Id(), "BonesBlock"), kBonesBlock);
@@ -122,7 +124,7 @@ bool SceneRenderer::Init() {
         !simple(m_outline, "", instance + kOutlineVert, outlineFrag, "Outline") ||
         !simple(m_outlineSkinned, "#define SKINNED\n", instance + kOutlineVert, outlineFrag, "OutlineSkinned") ||
         !simple(m_grid, "", kGridVert, kGridFrag, "Grid") || !m_line.Compile(kLineVert, kLineFrag, "Line") ||
-        !m_environment.Init() || !m_occlusion.Init() || !m_terrain.Init()) return false;
+        !m_environment.Init() || !m_occlusion.Init() || !m_clouds.Init() || !m_vegetation.Init() || !m_terrain.Init()) return false;
 
     const uint32_t white = 0xFFFFFFFFu;
     const float farthest = 1.0f;
@@ -130,7 +132,7 @@ bool SceneRenderer::Init() {
     m_litDepth = TinyTexture(GL_DEPTH_COMPONENT24, GL_DEPTH_COMPONENT, GL_FLOAT, &farthest);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
     m_waterNoise = CreateWaterNoise();
-    m_cloudNoise = BuildCloudNoise();
+    m_cloudNoise = BuildCloudVolume();
     m_detail = BuildDetailNoise();
     m_grass = BuildGrassBlades();
     glGenBuffers(1, &m_stream);
@@ -331,7 +333,10 @@ void SceneRenderer::Shutdown() {
     m_surfaces.clear();
     for (Shader* s : {&m_depth, &m_depthSkinned, &m_outline, &m_outlineSkinned, &m_grid, &m_line}) s->Destroy();
     m_environment.Shutdown();
+    m_materials.Shutdown();
+    m_vegetation.Shutdown();
     m_occlusion.Shutdown();
+    m_clouds.Shutdown();
     m_terrain.Shutdown();
     shaderlib::DestroyBuffers();
     for (Mesh* m : {&m_shapes[0], &m_shapes[1], &m_shapes[2], &m_shapes[3], &m_farShapes[0], &m_farShapes[2], &m_plane}) {
@@ -383,6 +388,11 @@ glm::vec3 SceneRenderer::GetSkyColor(const World& world) const { return shaderli
 void SceneRenderer::GatherItems(World& world, const glm::mat4& view, const Frustum& frustum, const std::vector<entt::entity>& selected, float time) {
     m_items.clear();
     m_boneData.clear();
+    m_grassParts.clear();
+    m_leafParts.clear();
+    m_solidParts.clear();
+    const int quality = static_cast<int>(m_graphics.quality);
+    const bool plants = quality >= 2;
     auto& reg = world.Registry();
     const entt::entity workspace = world.GetWorkspace();
     const auto view3 = reg.view<TransformComponent, PartComponent>();
@@ -399,6 +409,7 @@ void SceneRenderer::GatherItems(World& world, const glm::mat4& view, const Frust
         Item item{};
         item.entity = e;
         item.part = &part;
+        item.pattern = material->pattern;
         item.isBubble = material->pattern == MaterialPattern::Bubble;
         CustomMeshDraw mesh;
         glm::vec3 center(0.0f), half(0.5f);
@@ -421,7 +432,8 @@ void SceneRenderer::GatherItems(World& world, const glm::mat4& view, const Frust
             item.vao = shape.vao;
             item.count = shape.count;
             item.indexType = shape.indexType;
-            item.isBox = shape.vao == m_shapes[1].vao;
+            item.isBox = kind == 1;
+            item.isRound = kind == 2;
         }
         if (item.texture == 0) item.texture = part.albedoTexture ? part.albedoTexture : m_white;
 
@@ -448,17 +460,38 @@ void SceneRenderer::GatherItems(World& world, const glm::mat4& view, const Frust
         item.pass = part.transparency > 0.0f || item.isBubble ? Pass::SeeThrough : water ? Pass::Water : item.custom ? Pass::Custom : Pass::Opaque;
         if (water && !item.isBubble) item.pass = Pass::Water;
 
+        glm::vec3 color = shaderlib::Lin(part.color);
+        const glm::uvec2 ids(static_cast<uint32_t>(e) + 1u, std::binary_search(selected.begin(), selected.end(), e) ? 1u : 0u);
+        if (plants && !item.boneMatrices) {
+            const int shape = mesh.vao ? -1 : std::clamp(part.shape, 0, 3);
+            Vegetation::Part plant{model, item.min, item.max, color, part.macroVariation, shape, ids, frustum.BoxVisible(item.min - 0.4f, item.max + 0.4f)};
+            if (item.pass == Pass::Opaque && item.pattern == MaterialPattern::Foliage && shape >= 0) {
+                const float away = glm::distance(m_camera.position, glm::clamp(m_camera.position, item.min, item.max));
+                const float leaf = Vegetation::LeafLength(tr.size, away, quality);
+                if (leaf > 0.0f) { // The Part itself becomes the dark inside of the bush
+                    const float near = 1.0f - glm::smoothstep(0.12f, 0.22f, leaf / std::max({tr.size.x, tr.size.y, tr.size.z}));
+                    m_leafParts.push_back(plant);
+                    item.isBush = near > 0.5f;
+                    color *= 1.0f - 0.58f * near;
+                    for (int i = 0; i < 3; ++i) model[i] *= 1.0f - 0.12f * near;
+                }
+            } else if (item.pattern == MaterialPattern::Grass && item.pass == Pass::Opaque && shape == 1) {
+                m_grassParts.push_back(plant);
+            }
+            if (!item.isBubble) m_solidParts.push_back(plant);
+        }
+
         Instance& d = item.data;
         const glm::mat4 rows = glm::transpose(model);
         d.transform = {{rows[0], rows[1], rows[2]}};
-        const glm::vec3 color = shaderlib::Lin(part.color);
         const bool neon = part.material == "Neon"; // Glows in its own color
         d.color = glm::vec4(color, 1.0f - part.transparency);
         d.pbr = {part.roughness, part.metallic, part.clearcoat, part.clearcoatRoughness};
-        d.extra = {part.ior, part.iridescence, part.specularStrength, part.normalStrength};
+        d.extra = {part.ior, part.iridescence, item.isBush ? 0.0f : part.specularStrength, part.normalStrength};
         d.emissive = glm::vec4((neon ? color * shaderlib::Lin(part.emissiveColor) : shaderlib::Lin(part.emissiveColor)) * part.emissiveIntensity, part.macroVariation);
-        d.pattern = {part.worldUV ? -part.uvScale : part.uvScale, static_cast<float>(material->pattern), part.receiveCaustics ? 1.0f : 0.0f, material->worldSpace ? 1.0f : 0.0f};
-        d.ids = {static_cast<uint32_t>(e) + 1u, std::binary_search(selected.begin(), selected.end(), e) ? 1u : 0u};
+        d.pattern = {part.worldUV ? -part.uvScale : part.uvScale, static_cast<float>(material->pattern), part.receiveCaustics ? 1.0f : 0.0f,
+                     (material->worldSpace ? 1.0f : 0.0f) + (item.isBox ? 2.0f : item.isRound ? 4.0f : 0.0f)};
+        d.ids = ids;
 
         if (item.boneMatrices) {
             // The shader sees a block of 128 bones, so every mesh gets that much room
@@ -475,7 +508,7 @@ void SceneRenderer::GatherItems(World& world, const glm::mat4& view, const Frust
     std::sort(m_items.begin(), m_items.end(), [](const Item& a, const Item& b) {
         if (a.pass != b.pass) return a.pass < b.pass;
         if (a.pass == Pass::SeeThrough) return a.distance > b.distance;
-        return std::tie(a.custom, a.bones, a.vao, a.texture, a.distance) < std::tie(b.custom, b.bones, b.vao, b.texture, b.distance);
+        return std::tie(a.custom, a.bones, a.pattern, a.vao, a.texture, a.distance) < std::tie(b.custom, b.bones, b.pattern, b.vao, b.texture, b.distance);
     });
     if (!m_boneData.empty()) {
         glBindBuffer(GL_UNIFORM_BUFFER, m_bones);
@@ -591,6 +624,9 @@ void SceneRenderer::DrawShadows() {
     glGetIntegerv(GL_VIEWPORT, viewport);
     glBindFramebuffer(GL_FRAMEBUFFER, m_shadowFbo);
     glViewport(0, 0, m_shadowSize, m_shadowSize);
+    glActiveTexture(GL_TEXTURE0 + shaderlib::kDetailNoise); // Leaves move in the wind
+    glBindTexture(GL_TEXTURE_2D, m_detail);
+    glActiveTexture(GL_TEXTURE0);
     glEnable(GL_DEPTH_CLAMP);
     glEnable(GL_POLYGON_OFFSET_FILL);
     glPolygonOffset(1.5f, 2.0f);
@@ -598,6 +634,7 @@ void SceneRenderer::DrawShadows() {
         glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, m_shadowTex, 0, i);
         glClear(GL_DEPTH_BUFFER_BIT);
         DrawDepth(m_shadowDraws[i], m_frame.cascadeMatrix[i]);
+        m_vegetation.DrawShadows(m_frame.cascadeMatrix[i]);
         if (m_terrain.HasTerrain()) m_terrain.DrawDepth(m_frame.cascadeMatrix[i], Frustum::FromMatrix(m_frame.cascadeMatrix[i]).WithoutNear());
     }
     glDisable(GL_POLYGON_OFFSET_FILL);
@@ -613,7 +650,7 @@ template <typename Keep> void SceneRenderer::AddTransforms(std::vector<Draw>& dr
     draws.clear();
     for (const Item& item : m_items) {
         if ((item.pass != Pass::Opaque && item.pass != Pass::Custom) || !keep(item)) continue;
-        if (draws.empty() || draws.back().item->vao != item.vao || item.bones >= 0) draws.push_back({&item, m_streamData.size(), 0});
+        if (draws.empty() || draws.back().item->vao != item.vao || draws.back().item->isBush != item.isBush || item.bones >= 0) draws.push_back({&item, m_streamData.size(), 0});
         ++draws.back().count;
         const auto* bytes = reinterpret_cast<const std::byte*>(&item.data.transform);
         m_streamData.insert(m_streamData.end(), bytes, bytes + sizeof(Transform));
@@ -625,7 +662,7 @@ void SceneRenderer::AddInstances(std::vector<Draw>& draws, Pass pass) {
     for (const Item& item : m_items) {
         if (item.pass != pass || !item.visible) continue;
         const Item* last = draws.empty() ? nullptr : draws.back().item;
-        if (!last || last->vao != item.vao || last->texture != item.texture || last->custom != item.custom || item.custom || item.bones >= 0)
+        if (!last || last->vao != item.vao || last->texture != item.texture || last->pattern != item.pattern || last->custom != item.custom || item.custom || item.bones >= 0)
             draws.push_back({&item, m_streamData.size(), 0});
         ++draws.back().count;
         const auto* bytes = reinterpret_cast<const std::byte*>(&item.data);
@@ -683,7 +720,7 @@ void SceneRenderer::BindShared() {
     bind(6, GL_TEXTURE_2D, m_opaqueColor ? m_opaqueColor : m_white);
     bind(7, GL_TEXTURE_2D, m_opaqueDepth ? m_opaqueDepth : m_white);
     bind(shaderlib::kEnvironment, GL_TEXTURE_CUBE_MAP, m_environment.ReflectionCube());
-    bind(shaderlib::kCloudNoise, GL_TEXTURE_2D, m_cloudNoise);
+    bind(shaderlib::kCloudNoise, GL_TEXTURE_3D, m_cloudNoise);
     bind(shaderlib::kDetailNoise, GL_TEXTURE_2D, m_detail);
     bind(shaderlib::kWaterNoise, GL_TEXTURE_2D, m_waterNoise);
     bind(shaderlib::kPanorama, GL_TEXTURE_2D, m_environment.Panorama() ? m_environment.Panorama() : m_white);
@@ -736,6 +773,7 @@ void SceneRenderer::DrawOutlines() {
     glCullFace(GL_FRONT);
     const Shader* bound = nullptr;
     for (const Draw& draw : m_depthDraws) {
+        if (draw.item->isBush) continue;
         const Shader* shader = draw.item->bones >= 0 ? &m_outlineSkinned : &m_outline;
         if (shader != bound) {
             shader->Use();
@@ -767,6 +805,17 @@ void SceneRenderer::DrawGrid() {
 }
 
 // The lake of the Terrain: one flat piece the shader turns into waves. Clicks go through it.
+void SceneRenderer::UseMaterial(const Shader& shader, MaterialPattern pattern) {
+    const MaterialTextures::Set& set = m_materials.Get(pattern, 0);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, set.relief ? set.relief : m_white);
+    glActiveTexture(GL_TEXTURE3);
+    glBindTexture(GL_TEXTURE_2D, set.detail ? set.detail : m_white);
+    glActiveTexture(GL_TEXTURE0);
+    shader.Set("uPerMeter", 1.0f / set.tile);
+    shader.Set("uReliefDepth", set.depth);
+}
+
 void SceneRenderer::AddLake(const TerrainRenderer::Water& water) {
     static const PartComponent kNone;
     m_lake = Item{};
@@ -850,6 +899,10 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
     const glm::mat4 viewProj = projection * view;
     m_camera = {viewProj, view, projection, glm::inverse(viewProj), cameraPos, time, {viewport[2], viewport[3]},
                 projection[3][2] / (projection[2][2] - 1.0f), projection[3][2] / (projection[2][2] + 1.0f), m_copyViewProj};
+    // Framebuffer::NextProjection moves the picture by part of a pixel when it adds frames up
+    const bool temporal = projection[2][0] != 0.0f || projection[2][1] != 0.0f;
+    m_frameNumber = (m_frameNumber + 1) % 64;
+    m_camera.temporal = temporal ? glm::vec4(static_cast<float>(m_frameNumber + 1), 1.0f, 0.0f, 0.0f) : glm::vec4(0.0f);
     if (viewport[2] != m_copyW || viewport[3] != m_copyH) m_hasCopy = false;
 
     // 1. What is in view, on the CPU
@@ -857,6 +910,10 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
     const Frustum frustum = Frustum::FromMatrix(viewProj);
     m_terrain.Prepare(world, cameraPos, quality);
     GatherItems(world, view, frustum, selected, time);
+    m_vegetation.Prepare(m_grassParts, m_leafParts, m_solidParts, cameraPos, frustum, l.grassHeight, glm::vec2(l.windDirection.x, l.windDirection.z), quality);
+    for (const Item& item : m_items) if (item.pass == Pass::Opaque) m_materials.Get(item.pattern, quality >= 3 ? 1024 : quality >= 1 ? 512 : 256);
+    glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(fbo)); // Making a texture draws somewhere else
+    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
     m_frame.quality = static_cast<float>(quality);
     ComputeCascades(view, projection);
     m_streamData.clear();
@@ -878,11 +935,12 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
     m_frame.causticsTop = lake.enabled ? std::max(l.causticsMaxHeight, lake.level) : l.causticsMaxHeight;
     m_frame.wetEnabled = lake.enabled;
     m_frame.wetLevel = lake.level;
-    m_frame.cloudSteps = quality >= 3 ? 5.0f : quality == 2 ? 4.0f : quality == 1 ? 2.0f : 1.0f;
+    m_frame.cloudSteps = quality >= 3 ? 32.0f : quality == 2 ? 24.0f : quality == 1 ? 16.0f : 10.0f;
     m_environment.LoadPanorama(l);
     m_frame.panorama = m_environment.Panorama() != 0;
     const bool occlusion = l.aoEnabled && l.aoStrength > 0.0f && quality >= 2 && m_hasEntityIds;
     m_frame.aoReady = occlusion;
+    const bool bounces = occlusion && quality >= 3 && l.colorBleeding > 0.0f;
     UploadStream();
     shaderlib::AdvanceClouds(l, time);
     shaderlib::UploadCamera(m_camera);
@@ -907,7 +965,7 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
         DrawDepth(m_depthDraws, viewProj);
         if (m_terrain.HasTerrain()) m_terrain.DrawDepth(viewProj, frustum);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-        m_occlusion.Render(l, viewport[2], viewport[3], quality >= 3 ? 12 : 8);
+        m_occlusion.Render(l, viewport[2], viewport[3], quality >= 3 ? 14 : 8, bounces && m_hasCopy ? m_opaqueColor : 0, 3.0f);
         glEnable(GL_CULL_FACE);
     }
     BindShared();
@@ -920,22 +978,27 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
         if (item.custom) { DrawCustom(item, time); bound = nullptr; return; }
         const Shader& shader = SurfaceShader(item.pass == Pass::Custom ? Pass::Opaque : item.pass, item.bones >= 0);
         if (&shader != bound) { shader.Use(); shader.Set("uHasLast", m_hasCopy ? 1 : 0); bound = &shader; }
+        if (item.pass == Pass::Opaque) UseMaterial(shader, item.pattern);
         glBindTexture(GL_TEXTURE_2D, item.texture);
         DrawBatch(draw, false);
     };
     for (const Draw& draw : m_opaqueDraws) drawSurface(draw);
-    if (m_terrain.HasTerrain()) { m_terrain.DrawColor(frustum, false); glActiveTexture(GL_TEXTURE0); bound = nullptr; }
+    if (m_terrain.HasTerrain()) { m_terrain.DrawColor(frustum, false); glActiveTexture(GL_TEXTURE0); }
+    m_vegetation.Draw();
+    bound = nullptr;
     for (const Item& item : m_items) if (item.pass == Pass::Custom && item.visible) DrawCustom(item, time);
     DrawOutlines();
 
     // 5. Sky behind it, then water, then see-through Parts from back to front
-    m_environment.DrawSky();
+    m_clouds.Render(l, view, projection, viewport[2], viewport[3], static_cast<int>(m_frame.cloudSteps));
+    glEnable(GL_CULL_FACE);
+    m_environment.DrawSky(m_clouds.Texture());
     if (drawGrid) DrawGrid();
     glDepthFunc(GL_LEQUAL);
     const bool bends = std::any_of(m_clearDraws.begin(), m_clearDraws.end(), [](const Draw& d) { return d.item->isBubble; });
     const bool hasWater = !m_waterDraws.empty() || lake.enabled;
-    // Smooth surfaces mirror their surroundings out of this picture in the next frame
-    const bool mirrors = quality >= 2 && std::any_of(m_opaqueDraws.begin(), m_opaqueDraws.end(), [](const Draw& d) {
+    // Smooth surfaces mirror their surroundings out of this picture in the next frame, and light bounces from it
+    const bool mirrors = bounces || quality >= 2 && std::any_of(m_opaqueDraws.begin(), m_opaqueDraws.end(), [](const Draw& d) {
         for (const Item* i = d.item; i < d.item + d.count; ++i) if (i->part->roughness < 0.34f || i->part->clearcoat > 0.05f) return true;
         return false;
     });

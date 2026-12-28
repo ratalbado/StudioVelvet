@@ -37,3 +37,5 @@ ROW(uCascadeInfo,     glm::vec3(f.cascadeSplit, f.shadowEnd, f.cascadeTexel[0]),
 // Whole numbers: quality 0-3, shadow cascades 0-2, fog mode 0 none 1 linear 2 exp 3 exp2
 ROW(uModes,           glm::vec3(f.quality, f.cascades, FogMode(l)), uHasPanorama, f.panorama ? 1.0f : 0.0f)
 ROW(uScreenInfo,      glm::vec3(f.aoReady ? 1.0f : 0.0f, f.cloudSteps, f.wetLevel), uWetEnabled, f.wetEnabled ? 1.0f : 0.0f)
+// Cloud shadows on the ground, colored bounce light, rounded edges
+ROW(uLook,            glm::vec3(l.cloudGroundShadows, l.colorBleeding, l.roundedEdges), uGrassHeight, l.grassHeight)

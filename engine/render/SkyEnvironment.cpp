@@ -28,11 +28,14 @@ const char* const kSkyFrag = R"GLSL(
 in vec2 vClip;
 layout (location = 0) out vec4 FragColor;
 layout (location = 1) out uint FragEntityID;
+uniform sampler2D uClouds;
+uniform int uHasClouds;
 void main() {
     vec4 far = uInvViewProj * vec4(vClip, 1.0, 1.0);
     vec3 dir = normalize(far.xyz / far.w - uCamPos);
-    vec4 clouds = Clouds(dir);
-    vec3 c = (SkyColor(dir) + SunDisk(dir)) * (1.0 - clouds.a) + clouds.rgb;
+    vec4 clouds = uHasClouds != 0 ? textureLod(uClouds, vClip * 0.5 + 0.5, 0.0) : vec4(0.0);
+    float open = 1.0 - clouds.a;
+    vec3 c = SkyColor(dir) * open + SunDisk(dir) * open * open * open * open + clouds.rgb;
     if (uUnderwaterDensity > 0.0) c = mix(c, uUnderwaterColor, 1.0 - exp(-20.0 * uUnderwaterDensity));
     FragColor = vec4(c, 1.0);
     FragEntityID = 0u;
@@ -178,19 +181,25 @@ void SkyEnvironment::DrawFace(int face, int level, GLuint cube, float roughness)
     FrameStats().Draw(1);
 }
 
-// 0-5: one side of the sky each. 6-7: blurred copies for three sides each, then show them.
+// 0-23: a quarter of one side of the sky each. 24-29: blurred copies, one side each, then show them.
 void SkyEnvironment::Step(int step) {
-    if (step < 6) { DrawFace(step, 0, m_source, -1.0f); return; }
+    if (step < 24) {
+        constexpr int kHalf = kSize / 2;
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(step % 2 * kHalf, step / 2 % 2 * kHalf, kHalf, kHalf);
+        DrawFace(step / 4, 0, m_source, -1.0f);
+        glDisable(GL_SCISSOR_TEST);
+        return;
+    }
     const GLuint back = m_cube[1 - m_front];
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_CUBE_MAP, m_source);
-    if (step == 6) glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
-    for (int face = (step - 6) * 3; face < (step - 6) * 3 + 3; ++face)
-        for (int level = 0; level < kLevels; ++level) {
-            const float r = static_cast<float>(level) / static_cast<float>(kLevels - 1);
-            DrawFace(face, level, back, r * r); // Matches Reflection() in ShaderLib
-        }
-    if (step == 7) m_front = 1 - m_front;
+    if (step == 24) glGenerateMipmap(GL_TEXTURE_CUBE_MAP);
+    for (int level = 0; level < kLevels; ++level) {
+        const float r = static_cast<float>(level) / static_cast<float>(kLevels - 1);
+        DrawFace(step - 24, level, back, r * r); // Matches Reflection() in ShaderLib
+    }
+    if (step == kSteps - 1) m_front = 1 - m_front;
 }
 
 void SkyEnvironment::UpdateReflections(const LightingComponent& lighting) {
@@ -218,8 +227,12 @@ void SkyEnvironment::UpdateReflections(const LightingComponent& lighting) {
     glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
 }
 
-void SkyEnvironment::DrawSky() {
+void SkyEnvironment::DrawSky(GLuint clouds) {
     m_sky.Use();
+    m_sky.Set("uClouds", 0);
+    m_sky.Set("uHasClouds", clouds ? 1 : 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, clouds);
     glDepthMask(GL_FALSE);
     glDepthFunc(GL_LEQUAL);
     glBindVertexArray(m_vao);

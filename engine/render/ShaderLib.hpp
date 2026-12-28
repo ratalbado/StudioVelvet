@@ -45,6 +45,7 @@ enum BlockBinding : unsigned { kCameraBlock = 0, kLightingBlock = 1, kLightsBloc
 
 const std::string& Blocks();
 const std::string& Surface();
+std::string SurfaceInVertexShader(); // The same for vertex shaders. PlantLight is meant for them.
 void Attach(const Shader& shader); // Leaves the shader in use
 
 inline constexpr int kMaxLights = 16;
@@ -55,11 +56,12 @@ struct CameraData {
     glm::vec3 position; float time;
     glm::vec2 resolution; float nearPlane, farPlane;
     glm::mat4 lastViewProj; // Of the last copied picture, for reflections of what was in it
+    glm::vec4 temporal{0.0f}; // x: changes every frame while frames are added up, else 0. y: 1 while they are
 };
 
 // What LightingBlock.inc needs besides the LightingComponent
 struct FrameData {
-    float quality = 3, cascades = 2, cloudSteps = 5;
+    float quality = 3, cascades = 2, cloudSteps = 32;
     float cascadeSplit = 35, shadowEnd = 160, cascadeTexel[2]{0.02f, 0.1f};
     float causticsTop = 0;             // Highest point the water light reaches
     float wetLevel = 0; bool wetEnabled = false; // Terrain water

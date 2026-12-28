@@ -25,10 +25,10 @@ public:
     void UpdateReflections(const LightingComponent& lighting);
     GLuint ReflectionCube() const { return m_cube[m_front]; }
 
-    void DrawSky(); // Wherever nothing was drawn yet
+    void DrawSky(GLuint clouds); // Wherever nothing was drawn yet. `clouds` is from CloudLayer or 0.
 
 private:
-    static constexpr int kSize = 128, kLevels = 6, kSteps = 8;
+    static constexpr int kSize = 256, kLevels = 6, kSteps = 30;
     void Step(int step);
     void DrawFace(int face, int level, GLuint cube, float roughness);
 

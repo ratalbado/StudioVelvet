@@ -3,6 +3,7 @@
 #include <cstdint>
 #include "engine/ecs/Components.hpp"
 #include "engine/core/GraphicsSettings.hpp"
+#include "engine/render/RenderTarget.hpp"
 #include "engine/render/Shader.hpp"
 
 #include <glad/gl.h>
@@ -32,10 +33,15 @@ public:
     void Unbind() const;
     void Clear(const glm::vec3& skyColor) const;
 
+    // Once per frame, before drawing: the projection to draw this frame with. On Medium and High
+    // it is moved by part of a pixel, and ResolvePostProcess adds the frames up to smooth edges.
+    glm::mat4 NextProjection(const glm::mat4& projection, const GraphicsSettings& graphics);
+
     void CopyDepthForSoftParticles() const;
 
+    // `vp` is the view-projection the frame was drawn with
     void ResolvePostProcess(
-    const LightingComponent& l, const GraphicsSettings& graphics, const glm::mat4& vp, float seconds,
+        const LightingComponent& l, const GraphicsSettings& graphics, const glm::mat4& vp, float seconds,
         bool outputToSwapchain = false,
         int swapchainW = 0,
         int swapchainH = 0
@@ -57,6 +63,8 @@ private:
     void AllocateBloomTargets();
     void EnsurePostShaders();
     void DestroyPostShaders();
+    GLuint AddUpFrames(const glm::mat4& vp); // Returns the picture to go on with
+    void MeterLight(GLuint picture, float seconds);
 
     GLuint m_fbo = 0;
     GLuint m_hdrColorTex = 0;
@@ -79,6 +87,15 @@ private:
     Shader m_brightDown, m_blurDown, m_blurUp, m_rays, m_composite, m_smooth;
     GLuint m_smoothFbo = 0, m_smoothTex = 0; // The finished picture before its edges are smoothed
     int m_smoothW = 0, m_smoothH = 0;
+
+    Shader m_temporal, m_meterShader, m_adapt;
+    RenderTarget m_history[2], m_meter, m_eye[2]; // Pictures of the last two frames; what the camera's eye is used to
+    int m_historyAt = 0, m_eyeAt = 0;
+    unsigned m_frame = 0;
+    glm::vec2 m_jitter{0.0f};          // In clip space
+    bool m_addUp = false, m_hasHistory = false, m_hasEye = false;
+    glm::mat4 m_lastViewProj{1.0f};    // Without the movement inside the pixel
+    float m_eyeTime = 0.0f;
 
     int m_width = 0;
     int m_height = 0;

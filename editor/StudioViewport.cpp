@@ -635,18 +635,19 @@ void StudioApp::DrawViewportPanel(float dt) {
     // 1. Opaque Cel-Shader + Outlines + HDR Niagara VFX
     m_viewportFbo.Bind();
     m_viewportFbo.Clear(m_renderer.GetSkyColor(world));
-    m_renderer.Render(world, view, proj, m_camera.position, highlighted, true, nowSec);
+    const glm::mat4 drawn = m_viewportFbo.NextProjection(proj, m_appliedGraphics);
+    m_renderer.Render(world, view, drawn, m_camera.position, highlighted, true, nowSec);
     m_viewportFbo.CopyDepthForSoftParticles();
-    m_vfx.Render(world, view, proj, m_camera.position, m_viewportFbo.GetDepthCopyTexture(), m_viewportFbo.Width(), m_viewportFbo.Height(), nowSec, &m_anim);
+    m_vfx.Render(world, view, drawn, m_camera.position, m_viewportFbo.GetDepthCopyTexture(), m_viewportFbo.Width(), m_viewportFbo.Height(), nowSec, &m_anim);
     if (m_showColliders) {
         m_physics.GatherDebugBoxes(world, m_debugBoxes);
-        m_renderer.RenderDebugColliders(m_debugBoxes, view, proj);
+        m_renderer.RenderDebugColliders(m_debugBoxes, view, drawn);
     }
     m_viewportFbo.Unbind();
 
     // 2. Dual-Kawase HDR Bloom + Tone-Mapping -> Display Texture (RGBA8)
     const auto& lc = world.GetLightingSettings();
-    m_viewportFbo.ResolvePostProcess(lc, m_appliedGraphics, proj*view, nowSec, false);
+    m_viewportFbo.ResolvePostProcess(lc, m_appliedGraphics, drawn*view, nowSec, false);
 
     // 3. RmlUi Game HUD Overlay (AFTER Bloom/Tonemapping, BEFORE Dear ImGui!)
     m_ui.Update(world, vpW, vpH);

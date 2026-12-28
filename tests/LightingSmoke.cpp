@@ -99,9 +99,10 @@ int main(){
                     l=BuiltinLighting(i);
                     fb.Bind();
                     fb.Clear(l.fogColor);
-                    renderer.Render(world,v,p,cam.position,{},!game,1.f);
+                    const auto drawn=fb.NextProjection(p,g);
+                    renderer.Render(world,v,drawn,cam.position,{},!game,1.f);
                     fb.CopyDepthForSoftParticles();
-                    fb.ResolvePostProcess(l,g,p*v,1.f,game,640,360);
+                    fb.ResolvePostProcess(l,g,drawn*v,1.f,game,640,360);
                     CHECK(glGetError()==GL_NO_ERROR);
                 }
             }

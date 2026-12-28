@@ -76,6 +76,7 @@ layout(std140) uniform CameraBlock {
     vec3 uCamPos; float uTime;
     vec2 uResolution; float uNear; float uFar;
     mat4 uLastViewProj;
+    vec4 uTemporal;
 };
 layout(std140) uniform LightingBlock {
 )GLSL"
@@ -93,7 +94,7 @@ layout(std140) uniform LightsBlock {
 uniform sampler2DArrayShadow uShadowMap;
 uniform sampler2DArray uShadowDepth;
 uniform samplerCube uEnvCube;
-uniform sampler2D uCloudNoise;
+uniform sampler3D uCloudNoise;
 uniform sampler2D uDetail;
 uniform sampler2D uWaterNoise;
 uniform sampler2D uPanorama;
@@ -105,6 +106,13 @@ uniform sampler2D uAmbientOcclusion;
 const std::string& Surface() {
     static const std::string text = kSurfaceGlsl;
     return text;
+}
+
+std::string SurfaceInVertexShader() {
+    std::string text = kSurfaceGlsl;
+    const std::string pixel = "gl_FragCoord";
+    for (size_t at; (at = text.find(pixel)) != std::string::npos;) text.replace(at, pixel.size(), "vec4(0.5)"); // There is no pixel yet
+    return "#define dFdx(x) ((x) * 0.0)\n#define dFdy(x) ((x) * 0.0)\n" + text;
 }
 
 void Attach(const Shader& shader) {
@@ -128,7 +136,7 @@ void Attach(const Shader& shader) {
 }
 
 void UploadCamera(const CameraData& c) {
-    static_assert(sizeof(CameraData) == 5 * 64 + 32);
+    static_assert(sizeof(CameraData) == 5 * 64 + 48);
     Upload(g_camera, kCameraBlock, &c, sizeof(c));
 }
 

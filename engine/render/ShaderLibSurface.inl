@@ -7,7 +7,8 @@ vec3 ToLinear(vec3 c) {
 }
 float Luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float EyeDepth(float z) { return uProjection[3][2] / min(-0.000001, z * 2.0 - 1.0 + uProjection[2][2]); }
-float ScreenNoise() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))); }
+// Different at every pixel, and in every frame while frames are added up
+float ScreenNoise() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy + uTemporal.x * 5.588238, vec2(0.06711056, 0.00583715)))); }
 
 // ---------------------------------------------------------------- sky ---
 
@@ -54,82 +55,106 @@ vec3 SunDisk(vec3 dir) {
     return uSunColor * uSunIntensity * uSunShape.z * disk * (0.55 + 0.45 * limb) * smoothstep(-0.03, 0.01, dir.y);
 }
 
-// A flat, gently curved sheet high overhead. `height` is 0 at its base and 1 at its top. Above 0
-// there is cloud, and more of it the higher the value: round Worley lumps grow the puffs, finer
-// ones eat into their edges.
-float CloudAt(vec2 uv, float height, bool fine) {
-    vec4 big = texture(uCloudNoise, uv * 0.083);
-    vec4 mid = texture(uCloudNoise, mat2(0.80, 0.60, -0.60, 0.80) * uv * 0.27 + 0.37);
-    float shape = big.r * 0.55 + big.g * 0.27 + mid.r * 0.14 + mid.g * 0.24;
-    float limit = mix(1.04, 0.24, clamp(uCloudCoverage, 0.0, 1.0));
-    float d = shape - limit - height * height * 0.26 - (1.0 - smoothstep(0.0, 0.2, height)) * 0.04;
-    if (d < -0.08) return d; // Clear sky, whatever the finer lumps add
-    if (fine) {
-        vec4 small = texture(uCloudNoise, mat2(0.36, 0.93, -0.93, 0.36) * uv * 0.90);
-        d -= (1.0 - small.g) * 0.17 + (small.r - 0.5) * 0.16;
-        if (uModes.x > 1.5) d -= (1.0 - texture(uCloudNoise, uv * 2.3 + 0.21).g) * 0.065;
-    }
-    return d;
+)GLSL" R"GLSL(// The clouds fill a layer of air around a round world. Its thickness, as part of its altitude:
+const float kCloudDepth = 0.85;
+
+// How much cloud there is, without the fine edges. `p` in meters, `height` 0 at the bottom of the
+// layer and 1 at its top. Flat bases, and tops that end where the billows end.
+float CloudShape(vec3 p, float height, float blur) {
+    float f = uCloudShape.x / 5200.0;
+    vec3 q = (p + vec3(uCloudWind.x, 0.0, uCloudWind.z) * 1000.0) * f;
+    float wide = textureLod(uCloudNoise, vec3(q.xz * 0.21, 0.37), 0.0).a;
+    float billow = textureLod(uCloudNoise, q, blur).r;
+    float cover = clamp(uCloudCoverage + (wide - 0.5) * 0.55, 0.0, 1.0);
+    float limit = mix(0.70, 0.06, cover);
+    float body = smoothstep(0.0, 0.12, height) * (1.0 - smoothstep(0.25 + 0.55 * wide, 1.05, height) * 0.8);
+    return clamp((billow - limit - (1.0 - body) * 0.34) / (0.85 - limit), 0.0, 1.0) * smoothstep(0.0, 0.05, height) * (1.0 - smoothstep(0.9, 1.0, height));
+}
+// Small lumps eat into the thin parts
+float CloudDetail(vec3 p, float shape, float height) {
+    vec3 q = (p + vec3(uCloudWind.x, 0.0, uCloudWind.z) * 1150.0) * uCloudShape.x / 5200.0;
+    float eat = textureLod(uCloudNoise, q * 2.3, 0.0).g * 0.50 + textureLod(uCloudNoise, q.zxy * 5.9, 0.0).g * 0.32;
+    eat += uModes.x > 1.5 ? textureLod(uCloudNoise, q.yzx * 14.3, 0.0).g * 0.18 : 0.09;
+    eat = mix(eat, 1.0 - eat, clamp(height * 5.0, 0.0, 1.0)); // Wisps below, cauliflower above
+    return clamp((shape - eat * 0.46) / 0.54, 0.0, 1.0);
 }
 
-// Light of the clouds in rgb, how much sky they hide in a
-vec4 Clouds(vec3 dir) {
-    int steps = int(uScreenInfo.y + 0.5);
-    if (uCloudCoverage <= 0.0 || uCloudDensity <= 0.0 || dir.y <= 0.01 || steps < 1 || uHasPanorama > 0.5) return vec4(0.0);
-    float h = max(dir.y + uCloudShape.y, 0.05);
-    float altitude = max(uCloudShape.z, 50.0);
-    // Straight up is the same spot for every wind: the sheet slides, it never turns around the zenith.
-    vec2 base = (dir.xz / h + uCamPos.xz / altitude) * uCloudShape.x * (altitude / 1000.0) * 2.4 + uCloudWind.xz * 2.4;
-    // The layers shift against each other for depth, but never so far that they show as single sheets
-    float lean = length(dir.xz) / h;
-    vec2 slope = dir.xz / max(length(dir.xz), 0.001) * min(lean * 0.30, 0.17) * uCloudShape.x;
-    vec2 toSun = uSunDir.xz / max(length(uSunDir.xz), 0.001) * clamp(length(uSunDir.xz) / max(uSunDir.y, 0.2), 0.35, 1.6) * uCloudShape.x * 0.17;
-    // Fine shapes far away would only flicker
-    bool fine = dir.y > 0.05 || uModes.x > 2.5;
+// Follows a ray through the layer. Light of the clouds in rgb, how much sky they hide in a.
+vec4 MarchClouds(vec3 dir, int steps, float noise) {
+    if (uCloudCoverage <= 0.0 || uCloudDensity <= 0.0 || dir.y <= 0.0 || steps < 1 || uHasPanorama > 0.5) return vec4(0.0);
+    float low = max(uCloudShape.z, 50.0), depth = low * kCloudDepth, high = low + depth;
+    float around = 60000.0 / max(uCloudShape.y, 0.02), b = around * dir.y; // Radius of the round world
+    float from = (2.0 * around + low) * low / (b + sqrt(b * b + (2.0 * around + low) * low));
+    float to = (2.0 * around + high) * high / (b + sqrt(b * b + (2.0 * around + high) * high));
+    float stride = min(to - from, depth * 9.0) / float(steps);
+    float across = 1.0 - dir.y * dir.y;
 
-    float hidden = 0.0;
-    vec3 light = vec3(0.0);
     float mu = dot(dir, uSunDir);
-    float silver = HenyeyGreenstein(mu, 0.82) * 0.55 + HenyeyGreenstein(mu, 0.45) * 0.45;
+    float silver = HenyeyGreenstein(mu, 0.80) * 0.35 + HenyeyGreenstein(mu, 0.35) * 0.65;
     vec3 sun = uSunColor * uSunIntensity;
-    float day = 0.06 + 0.94 * clamp(Luma(sun), 0.0, 1.6);
-    float soft = max(0.03, uCloudSoftness * 1.9);
+    float day = 0.06 + 0.94 * clamp(Luma(sun), 0.0, 2.3);
+    float sigma = 0.036 * uCloudDensity, edge = 1.0 / max(uCloudSoftness * 3.2, 0.05);
+    int taps = uModes.x > 1.5 ? 4 : 2;
+    vec3 light = vec3(0.0);
+    float open = 1.0, far = 0.0;
     for (int i = 0; i < steps; ++i) {
-        float height = (float(i) + 0.35 + 0.3 * ScreenNoise()) / float(steps);
-        vec2 uv = base + slope * height;
-        float d = CloudAt(uv, height, fine);
+        float t = from + (float(i) + noise) * stride;
+        vec3 p = dir * t;
+        float height = (p.y + 0.5 * t * t * across / around - low) / depth;
+        p = vec3(p.x + uCamPos.x, height * depth, p.z + uCamPos.z);
+        float d = CloudShape(p, height, 0.0);
         if (d <= 0.0) continue;
-        // Second look towards the sun: is there more cloud in the way of its light than here?
-        float ahead = CloudAt(uv + toSun, min(height + 0.12, 1.0), uModes.x > 1.5 && fine);
-        float relief = clamp(0.60 + (d - ahead) * 4.6 * min(uCloudShadowStrength, 2.0), 0.0, 1.0);
-        float through = exp(-max(d + 0.5 * ahead, 0.0) * 2.6 * uCloudShadowStrength); // Thick parts are dark below
-        float lit = relief * (0.22 + 0.78 * through) + 0.10 * height;
-        vec3 c = mix(uCloudShadowColor * (0.24 + 0.30 * day), uCloudColor * (0.28 + 0.86 * day), clamp(lit * 1.12, 0.0, 1.0));
-        float a = smoothstep(0.0, soft, d);
-        c += sun * silver * uCloudSilverLining * (1.0 - smoothstep(0.0, 0.22, d)) * 1.7;
-        a = 1.0 - exp(-a * uCloudDensity * 11.0 / float(steps));
-        light += (1.0 - hidden) * a * c;
-        hidden += (1.0 - hidden) * a;
-        if (hidden > 0.97) break;
+        d = min(CloudDetail(p, d, height) * edge, 1.0);
+        if (d <= 0.0) continue;
+
+        // How much cloud the sunlight crossed to get here
+        float crossed = d * 14.0, reach = 22.0;
+        for (int k = 0; k < taps; ++k) {
+            vec3 q = p + uSunDir * reach;
+            float there = CloudShape(q, q.y / depth, float(k) * 0.6);
+            if (k == 0 && taps > 3 && there > 0.0) there = CloudDetail(q, there, q.y / depth); // Every lump gets its own shadow
+            crossed += min(there * edge, 1.6) * reach * 0.85;
+            reach *= 1.95;
+        }
+        float o = crossed * sigma * 0.55 * uCloudShadowStrength;
+        // Light that bounced around inside comes through where direct light does not
+        float lit = 0.46 * exp(-o) + 0.34 * exp(-o * 0.28) + 0.20 * exp(-o * 0.07);
+        lit *= mix(1.0, 1.0 - 0.40 * exp(-d * 2.2), clamp(0.5 - 0.5 * mu, 0.0, 1.0));
+        vec3 shade = uCloudShadowColor * (0.24 + 0.34 * min(day, 1.56)) * (0.62 + 0.50 * clamp(height, 0.0, 1.0));
+        vec3 c = mix(shade, uCloudColor * (0.28 + 0.98 * day), clamp(lit * 1.08, 0.0, 1.0));
+        c += sun * silver * uCloudSilverLining * exp(-o * 1.4) * 1.5;
+        float a = 1.0 - exp(-d * sigma * stride);
+        light += open * a * c;
+        far += open * a * t;
+        open *= 1.0 - a;
+        if (open < 0.02) break;
     }
-    if (hidden <= 0.0) return vec4(0.0);
+    float hidden = 1.0 - open;
+    if (hidden <= 0.001) return vec4(0.0);
     // Far clouds sink into the haze instead of ending in a hard line
-    float near = 1.0 - exp(-max(dir.y - 0.01, 0.0) * 9.0);
-    vec3 hazy = mix(SkyColor(dir) * hidden, light, 0.25 + 0.75 * near);
-    return vec4(hazy, hidden) * near;
+    far /= hidden * low;
+    float clear = exp(-far * far * 0.0026);
+    light = mix(SkyColor(dir) * hidden, light, clear);
+    return vec4(light, hidden) * smoothstep(0.0, 0.045, dir.y);
 }
 
 vec3 SkyWithClouds(vec3 dir) {
-    vec4 c = Clouds(dir);
+    vec4 c = MarchClouds(dir, int(uScreenInfo.y * 0.5), 0.5);
     return SkyColor(dir) * (1.0 - c.a) + c.rgb;
+}
+
+// Shadows of the clouds, drifting over the land
+float CloudShade(vec3 worldPos) {
+    if (uLook.x <= 0.0 || uCloudCoverage <= 0.0 || uSunDir.y < 0.04 || uModes.x < 1.5 || uHasPanorama > 0.5) return 1.0;
+    float depth = max(uCloudShape.z, 50.0) * kCloudDepth, up = depth / kCloudDepth + depth * 0.3;
+    vec2 at = worldPos.xz + uSunDir.xz / max(uSunDir.y, 0.15) * up;
+    return 1.0 - uLook.x * 0.85 * smoothstep(0.02, 0.45, CloudShape(vec3(at.x, depth * 0.3, at.y), 0.3, 1.0) * uCloudDensity);
 }
 
 // Reflections of the live sky, clouds, sun glow and ground, blurred by roughness
 vec3 Reflection(vec3 dir, float roughness) {
     float r = clamp(roughness, 0.0, 1.0);
-    vec3 blurred = textureLod(uEnvCube, dir, sqrt(r) * 5.0 * smoothstep(0.0, 0.10, r)).rgb;
-    if (uModes.x > 2.5 && r < 0.12) blurred = mix(SkyWithClouds(dir), blurred, smoothstep(0.05, 0.12, r));
-    return blurred * uEnvironmentIntensity;
+    return textureLod(uEnvCube, dir, sqrt(r) * 5.0 * smoothstep(0.0, 0.10, r)).rgb * uEnvironmentIntensity;
 }
 
 )GLSL" R"GLSL(// ------------------------------------------------------------ shadows ---
@@ -201,6 +226,7 @@ float SunShadow(vec3 worldPos, vec3 normal) {
 
 // What the screen shows in this surface's mirror direction, found by its pass. Alpha 0: only the sky.
 vec4 gNearby = vec4(0.0);
+float gReliefShade = 1.0; // Sunlight kept off by the relief of the surface itself
 float MirrorSharp(float roughness) { return 1.0 - smoothstep(0.10, 0.34, roughness); }
 
 struct SurfaceData {
@@ -267,6 +293,15 @@ void MicroDetail(inout SurfaceData s, vec3 worldPos, float scale, float bump, fl
     s.normal = normalize(n + (slope - n * dot(slope, n)) * bump * 2.0 * fade);
     float grain = Triplanar(x.b, y.b, z.b, w) - 0.5;
     s.roughness = clamp(s.roughness * (1.0 + grain * 2.0 * roughness * fade), 0.02, 1.0);
+}
+
+// Dry and lush patches, dry and lush blades, never one flat green. `tone` is around 0, `open` how
+// much sky a spot sees, `blade` a random number of the blade, `wide` and `mid` are soft noise.
+vec3 GrassColor(vec3 albedo, float macro, float tone, float open, float blade, vec4 wide, float mid) {
+    albedo *= clamp(1.0 + macro * tone, 0.30, 1.75) * mix(1.0, 0.42 + 0.86 * open, macro);
+    float dry = smoothstep(0.46, 0.78, wide.g * 0.6 + mid * 0.4) * 0.6 + smoothstep(0.50, 0.95, blade) * 0.9;
+    albedo = mix(albedo, albedo * vec3(1.55, 1.10, 0.75), macro * min(dry, 1.2) * 0.75);
+    return mix(albedo, albedo * vec3(0.68, 0.92, 0.78), macro * smoothstep(0.55, 0.85, wide.b) * 0.6);
 }
 
 // Damp ground around Terrain water: darker, smooth and coated
@@ -371,6 +406,72 @@ void OneLight(SurfaceData s, Shading k, vec3 L, vec3 radiance, float shadow, flo
     shine += r * radiance;
 }
 
+// Soft light from sky and ground, tinted in the shade
+vec3 SkyLight(vec3 N, float shade) {
+    vec3 sky = mix(uGroundBounceColor, uSkyAmbientColor, 0.5 + 0.5 * N.y);
+    sky = mix(vec3(Luma(sky)), sky, 0.62); // Light from everywhere is never as colorful as the sky itself
+    // Without cel shading the light is the real sky around this normal, clouds and sunset included
+    float real = 1.0 - smoothstep(0.0, 0.10, uShadingBlend);
+    if (real > 0.0) sky = mix(sky, (textureLod(uEnvCube, N, 5.0).rgb * 0.8 + Luma(textureLod(uEnvCube, vec3(0.0, 1.0, 0.0), 5.0).rgb) * 0.2) * uEnvironmentIntensity, real);
+    return uAmbientColor + uBounceIntensity * sky + uWaterBounceColor * uWaterBounce * 0.5 + uShadowColor * 0.12 * shade;
+}
+
+void LampLight(SurfaceData s, Shading k, vec3 worldPos, inout vec3 body, inout vec3 shine) {
+    for (int i = 0; i < uLightCounts.x; ++i) {
+        Lamp l = uLamps[i];
+        vec3 delta = l.position.xyz - worldPos;
+        if (l.color.a == 2.0) { // Area light: aim at its nearest point
+            vec2 off = clamp(vec2(dot(-delta, l.axisX.xyz), dot(-delta, l.axisY.xyz)), -vec2(l.axisX.w, l.axisY.w), vec2(l.axisX.w, l.axisY.w));
+            delta += off.x * l.axisX.xyz + off.y * l.axisY.xyz;
+        }
+        float dist = length(delta);
+        if (dist >= l.position.w) continue;
+        vec3 D = delta / max(dist, 0.0001);
+        float reach = pow(max(0.0, 1.0 - dist / l.position.w), max(0.1, l.params.y));
+        if (l.color.a == 1.0) reach *= smoothstep(l.cone.w, max(l.cone.w + 0.00001, l.params.x), dot(-D, l.cone.xyz));
+        if (l.color.a == 2.0) reach *= max(0.0, dot(-D, l.cone.xyz));
+        if (reach <= 0.0005) continue;
+        if (l.params.z > 0.5) reach *= LampVisible(worldPos + s.normal * 0.006, delta);
+        float wrap = l.color.a == 3.0 ? clamp(l.axisX.w / max(0.01, dist), 0.0, 1.0) : 0.0;
+        OneLight(s, k, D, l.color.rgb * reach * PI, 1.0, wrap, body, shine);
+    }
+}
+
+// Blades and leaves are smaller than most details, so their light is worked out at their corners:
+// `still` is always there, `sunny` only where the sun gets to (see PlantShadow).
+const vec3 kThroughLeaf = vec3(1.15, 1.25, 0.55);
+void PlantLight(SurfaceData s, vec3 worldPos, out vec3 still, out vec3 sunny) {
+    Shading k;
+    k.V = normalize(uCamPos - worldPos);
+    k.ndv = clamp(abs(dot(s.normal, k.V)), 0.001, 1.0);
+    k.a = max(s.roughness * s.roughness, uSunShape.x * 0.12);
+    k.coatA = 0.01;
+    k.f0 = vec3(0.04);
+    k.diffuse = s.albedo;
+    k.tightness = 1.0;
+    vec3 shine = vec3(0.0);
+    sunny = still = vec3(0.0);
+    OneLight(s, k, uSunDir, uSunColor * uSunIntensity * PI, 1.0, 0.0, sunny, shine);
+    sunny = (sunny + shine + s.albedo * kThroughLeaf * uSunColor * uSunIntensity * s.through) * CloudShade(worldPos);
+    shine = vec3(0.0);
+    LampLight(s, k, worldPos, still, shine);
+    float up = clamp(reflect(-k.V, s.normal).y * 0.5 + 0.5, 0.0, 1.0);
+    still += shine + SkyLight(s.normal, 0.5) * (s.albedo * mix(uAOColor * 0.6, vec3(1.0), s.ao) + (0.02 + 0.25 * Pow5(1.0 - k.ndv)) * up * s.specular * s.ao);
+}
+float PlantShadow(vec3 worldPos) {
+    int count = int(uModes.y + 0.5);
+    float depth = -(uView * vec4(worldPos, 1.0)).z;
+    if (count == 0 || depth >= uCascadeInfo.y) return 1.0;
+    float a = ScreenNoise() * 2.0 * PI;
+    int cascade = count == 1 || depth < uCascadeInfo.x * (0.86 + 0.14 * fract(a)) ? 0 : 1;
+    vec3 at = (uCascadeMatrix[cascade] * vec4(worldPos + uSunDir * (cascade == 0 ? uCascadeInfo.z : uCascadeTexelFar) * 1.5, 1.0)).xyz * 0.5 + 0.5;
+    if (any(lessThan(at, vec3(0.0))) || any(greaterThan(at, vec3(1.0)))) return 1.0;
+    vec2 off = vec2(cos(a), sin(a)) * 1.3 / float(textureSize(uShadowMap, 0).x);
+    float sun = 0.5 * (texture(uShadowMap, vec4(at.xy + off, float(cascade), at.z - uShadowBias)) + texture(uShadowMap, vec4(at.xy - off, float(cascade), at.z - uShadowBias)));
+    float end = count == 1 ? uCascadeInfo.x : uCascadeInfo.y;
+    return mix(1.0, mix(sun, 1.0, smoothstep(end * 0.85, end, depth)), uShadowStrength);
+}
+
 // Finished light of a surface in two parts: what comes out of it and what bounces off it.
 // See-through surfaces fade only the first.
 void ShadeParts(SurfaceData s, vec3 worldPos, out vec3 body, out vec3 shine) {
@@ -399,29 +500,27 @@ void ShadeParts(SurfaceData s, vec3 worldPos, out vec3 body, out vec3 shine) {
     k.tightness = mix(1.0 - smoothstep(0.62, 0.86, roughness), 1.0, s.metallic);
 
     float ao = s.ao;
-    if (uScreenInfo.x > 0.5) ao *= texture(uAmbientOcclusion, gl_FragCoord.xy / uResolution).r;
+    vec3 thrown = vec3(0.0); // Light from the surfaces around
+    if (uScreenInfo.x > 0.5) {
+        vec4 around = texture(uAmbientOcclusion, gl_FragCoord.xy / uResolution);
+        ao *= around.a;
+        thrown = around.rgb * uLook.y * s.ao;
+    }
     vec3 aoTint = mix(uAOColor * 0.6, vec3(1.0), ao);
 
-    float shadow = mix(1.0, SunShadow(worldPos, N), uShadowStrength);
+    float shadow = mix(1.0, SunShadow(worldPos, N), uShadowStrength) * CloudShade(worldPos) * gReliefShade;
     // The sun is a disk, not a point: on a mirror it shows as one
     float sharp = k.a, sharpCoat = k.coatA;
     k.a = max(k.a, uSunShape.x * 0.12);
     k.coatA = max(k.coatA, uSunShape.x * 0.12);
     OneLight(s, k, uSunDir, uSunColor * uSunIntensity * PI, shadow, 0.0, body, shine);
-    body += s.albedo * vec3(1.15, 1.25, 0.55) * uSunColor * uSunIntensity * (s.through * shadow);
+    body += s.albedo * kThroughLeaf * uSunColor * uSunIntensity * (s.through * shadow);
     k.a = sharp;
     k.coatA = sharpCoat;
 
-    // Soft light from sky and ground, tinted in the shade
-    vec3 sky = mix(uGroundBounceColor, uSkyAmbientColor, 0.5 + 0.5 * N.y);
-    sky = mix(vec3(Luma(sky)), sky, 0.62); // Light from everywhere is never as colorful as the sky itself
-    // Without cel shading the light is the real sky around this normal, clouds and sunset included
-    float real = 1.0 - smoothstep(0.0, 0.10, uShadingBlend);
-    if (real > 0.0) sky = mix(sky, (textureLod(uEnvCube, N, 5.0).rgb * 0.8 + Luma(textureLod(uEnvCube, vec3(0.0, 1.0, 0.0), 5.0).rgb) * 0.2) * uEnvironmentIntensity, real);
-    float shade = 1.0 - clamp(dot(N, uSunDir), 0.0, 1.0) * shadow;
-    vec3 ambient = uAmbientColor + uBounceIntensity * sky + uWaterBounceColor * uWaterBounce * 0.5 + uShadowColor * 0.12 * shade;
+    vec3 ambient = SkyLight(N, 1.0 - clamp(dot(N, uSunDir), 0.0, 1.0) * shadow);
     vec3 Fr = F_SchlickRoughness(k.f0, k.ndv, roughness);
-    body += k.diffuse * (1.0 - Fr * k.tightness) * ambient * aoTint;
+    body += k.diffuse * (1.0 - Fr * k.tightness) * (ambient * aoTint + thrown);
 
     // Reflections of the sky, and only as much as this material allows
     vec3 R = reflect(-k.V, N);
@@ -440,27 +539,10 @@ void ShadeParts(SurfaceData s, vec3 worldPos, out vec3 body, out vec3 shine) {
     }
     shine += mirrored;
 
-    for (int i = 0; i < uLightCounts.x; ++i) {
-        Lamp l = uLamps[i];
-        vec3 delta = l.position.xyz - worldPos;
-        if (l.color.a == 2.0) { // Area light: aim at its nearest point
-            vec2 off = clamp(vec2(dot(-delta, l.axisX.xyz), dot(-delta, l.axisY.xyz)), -vec2(l.axisX.w, l.axisY.w), vec2(l.axisX.w, l.axisY.w));
-            delta += off.x * l.axisX.xyz + off.y * l.axisY.xyz;
-        }
-        float dist = length(delta);
-        if (dist >= l.position.w) continue;
-        vec3 D = delta / max(dist, 0.0001);
-        float reach = pow(max(0.0, 1.0 - dist / l.position.w), max(0.1, l.params.y));
-        if (l.color.a == 1.0) reach *= smoothstep(l.cone.w, max(l.cone.w + 0.00001, l.params.x), dot(-D, l.cone.xyz));
-        if (l.color.a == 2.0) reach *= max(0.0, dot(-D, l.cone.xyz));
-        if (reach <= 0.0005) continue;
-        if (l.params.z > 0.5) reach *= LampVisible(worldPos + N * 0.006, delta);
-        float wrap = l.color.a == 3.0 ? clamp(l.axisX.w / max(0.01, dist), 0.0, 1.0) : 0.0;
-        OneLight(s, k, D, l.color.rgb * reach * PI, 1.0, wrap, body, shine);
-    }
+    LampLight(s, k, worldPos, body, shine);
 
     float rim = pow(1.0 - k.ndv, max(1.0, uRimPower));
-    shine += uRimColor * uRimStrength * rim * mix(0.12, 1.0, k.tightness) * (0.35 + 0.65 * shadow);
+    shine += uRimColor * uRimStrength * rim * clamp(s.specular * 3.0, 0.0, 1.0) * mix(0.12, 1.0, k.tightness) * (0.35 + 0.65 * shadow);
     if (s.caustics > 0.5) body += s.albedo * Caustics(worldPos, N, shadow);
     body += s.emissive;
 }

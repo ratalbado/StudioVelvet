@@ -185,11 +185,12 @@ int main() {
         sceneFbo.Resize(fbW, fbH, settings.renderScale);
         sceneFbo.Bind();
         sceneFbo.Clear(renderer.GetSkyColor(world));
-        renderer.Render(world, view, proj, camera.position, {}, false, time);
+        const glm::mat4 drawn = sceneFbo.NextProjection(proj, settings);
+        renderer.Render(world, view, drawn, camera.position, {}, false, time);
         sceneFbo.CopyDepthForSoftParticles();
-        vfx.Render(world, view, proj, camera.position, sceneFbo.GetDepthCopyTexture(), sceneFbo.Width(), sceneFbo.Height(), time, &anim);
+        vfx.Render(world, view, drawn, camera.position, sceneFbo.GetDepthCopyTexture(), sceneFbo.Width(), sceneFbo.Height(), time, &anim);
         const auto& lighting = world.GetLightingSettings();
-        sceneFbo.ResolvePostProcess(lighting, settings, proj*view, time, true, fbW, fbH);
+        sceneFbo.ResolvePostProcess(lighting, settings, drawn*view, time, true, fbW, fbH);
 
         ui.Update(world, winW, winH);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);

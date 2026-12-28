@@ -267,6 +267,9 @@ add_library(VelvetEngineCore STATIC
     engine/render/NoiseTextures.cpp
     engine/render/SkyEnvironment.hpp
     engine/render/SkyEnvironment.cpp
+    engine/render/CloudLayer.cpp
+    engine/render/MaterialTextures.cpp
+    engine/render/Vegetation.cpp
     engine/ecs/Materials.hpp
     engine/ecs/Materials.cpp
     engine/render/Framebuffer.hpp

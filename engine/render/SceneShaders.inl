@@ -36,6 +36,8 @@ out vec3 vWorldPos;
 out vec3 vNormal;
 out vec2 vUV;
 out vec3 vPatternPos;
+out vec3 vBox;           // Position in the Part, in meters
+flat out vec3 vSize;
 flat out vec3 vAxisX;
 flat out vec3 vAxisY;
 flat out vec3 vAxisZ;
@@ -60,7 +62,9 @@ void main() {
     vNormal = vAxisX * n.x + vAxisY * n.y + vAxisZ * n.z;
     vWorldPos = WorldPosition(p);
     vUV = aUV;
-    vPatternPos = iPattern.w > 0.5 ? vWorldPos : p * size;
+    vBox = p * size;
+    vSize = size;
+    vPatternPos = fract(iPattern.w * 0.5) > 0.25 ? vWorldPos : vBox;
     vColor = iColor; vPbr = iPbr; vExtra = iExtra; vEmissive = iEmissive; vPattern = iPattern; vIds = iIds;
     gl_Position = uViewProj * vec4(vWorldPos, 1.0);
 }
@@ -88,6 +92,8 @@ in vec3 vWorldPos;
 in vec3 vNormal;
 in vec2 vUV;
 in vec3 vPatternPos;
+in vec3 vBox;
+flat in vec3 vSize;
 flat in vec3 vAxisX;
 flat in vec3 vAxisY;
 flat in vec3 vAxisZ;
@@ -95,7 +101,7 @@ flat in vec4 vColor;    // Linear color, opacity
 flat in vec4 vPbr;      // Roughness, metallic, clearcoat, clearcoat roughness
 flat in vec4 vExtra;    // IOR, iridescence, specular strength, normal strength
 flat in vec4 vEmissive; // Linear light, macro variation
-flat in vec4 vPattern;  // UV scale (negative: world UV), pattern, receives caustics, world space
+flat in vec4 vPattern;  // UV scale (negative: world UV), pattern, receives caustics, 1 if in world space + 2 for boxes + 4 for cylinders
 flat in uvec2 vIds;     // Entity + 1, selected
 uniform sampler2D uAlbedoMap;
 uniform sampler2D uSceneColor;
@@ -118,23 +124,61 @@ vec4 Noise(vec3 p, vec3 scale) {
 // Tilts the normal by a slope lying on the surface
 vec3 Bump(vec3 n, vec3 slope) { return normalize(n + slope - n * dot(slope, n)); }
 
+)GLSL" R"GLSL(
+
+// The baked look of the material, see MaterialTextures.hpp
+uniform sampler2D uRelief, uFine;
+uniform vec2 uPerMeter;
+uniform float uReliefDepth;
+
+vec2 Side(int axis, vec3 v) { return axis == 0 ? v.zy : axis == 1 ? v.xz : v.xy; }
+vec3 OnSide(int axis, vec2 v) { return axis == 0 ? vec3(0.0, v.y, v.x) : axis == 1 ? vec3(v.x, 0.0, v.y) : vec3(v, 0.0); }
+
+// Looks into the surface: moves `p` to where the eye meets the relief, and finds out whether
+// something higher keeps the sun off that spot. V and L point to the camera and to the sun.
+void LookInto(inout vec3 p, vec3 n, vec3 V, vec3 L) {
+    int axis = gW.x > 0.97 ? 0 : gW.y > 0.97 ? 1 : gW.z > 0.97 ? 2 : -1;
+    float away = EyeDepth(gl_FragCoord.z);
+    if (axis < 0 || uReliefDepth < 0.004 || away > 18.0) return;
+    vec2 uv = Side(axis, p) * uPerMeter, size = vec2(textureSize(uRelief, 0));
+    vec2 dx = Side(axis, gDx) * uPerMeter * size, dy = Side(axis, gDy) * uPerMeter * size;
+    float lod = max(0.5 * log2(max(min(dot(dx, dx), dot(dy, dy)), 0.0001)), 0.0);
+    float depth = uReliefDepth * (1.0 - smoothstep(10.0, 18.0, away)) * min(vExtra.w, 1.5);
+    float facing = max(abs(V[axis]), 0.26);
+    vec2 reach = -Side(axis, V) / facing * depth * uPerMeter;
+    float count = floor(mix(20.0, 7.0, facing)), noise = ScreenNoise(), was = 1.0, wasGap = 0.0, level = 1.0;
+    for (float i = 0.0; i < count; ++i) {
+        level = 1.0 - (i + noise) / count;
+        float gap = textureLod(uRelief, uv + reach * (1.0 - level), lod).a - level;
+        if (gap >= 0.0) { level = mix(level, was, clamp(gap / max(gap - wasGap, 0.0001), 0.0, 1.0)); break; }
+        was = level;
+        wasGap = gap;
+    }
+    uv += reach * (1.0 - level);
+    p += OnSide(axis, reach * (1.0 - level) / uPerMeter);
+
+    float up = L[axis] * sign(n[axis]);
+    if (up <= 0.02) return;
+    vec2 toSun = Side(axis, L) / max(up, 0.15) * depth * uPerMeter;
+    float blocked = 0.0;
+    for (int i = 1; i <= 5; ++i) {
+        float t = (float(i) - 0.6 * noise) / 5.0 * (1.0 - level);
+        blocked = max(blocked, (textureLod(uRelief, uv + toSun * t, lod).a - level - t) * (1.2 - 0.12 * float(i)));
+    }
+    gReliefShade = 1.0 - clamp(blocked * 9.0, 0.0, 1.0);
+}
+
 // Everything here is in pattern space: the world for ground, the Part itself for the rest.
-// Bumps fade with distance before they can shimmer.
-void PatternDetail(inout SurfaceData s, vec3 p, int pattern, float macro, float bump) {
+void PatternDetail(inout SurfaceData s, vec3 p, int pattern, float macro, float bump, vec3 V, vec3 L) {
     vec3 n = s.normal;
     float near = 1.0 - smoothstep(18.0, 60.0, EyeDepth(gl_FragCoord.z));
-    bump *= near;
-    if (pattern == 0) { // Plastic, glass, polished metal: only a trace of unevenness in the roughness
-        vec4 a = Noise(p, vec3(0.35));
-        s.roughness = clamp(s.roughness * (1.0 + (a.r - 0.5) * 0.16 * near), 0.02, 1.0);
-        s.albedo *= 1.0 + macro * (Noise(p, vec3(0.05)).g - 0.5) * 0.6;
-    } else if (pattern == 1 || pattern == 2) { // Grass, foliage
+    if (pattern == 1) { // Grass
         vec4 wide = Noise(p, vec3(0.013)), mid = Noise(p, vec3(0.11)), tuft = Noise(p, vec3(0.62));
         float real = 1.0 - smoothstep(20.0, 75.0, EyeDepth(gl_FragCoord.z));
         float tone = (wide.r - 0.5) * 0.7 + (mid.g - 0.5) * 0.6 + (tuft.b - 0.5) * 0.45, open = 0.75;
         vec3 slope = (tuft.rgb - 0.5) * 0.45;
         float blade = 0.45;
-        if (pattern == 1 && gW.y > 0.3) { // Single blades. Two turned layers hide that the picture repeats.
+        if (gW.y > 0.3) { // Single blades. Two turned layers hide that the picture repeats.
             const mat2 turn = mat2(0.82, 0.57, -0.57, 0.82);
             vec4 a = textureGrad(uGrassBlades, p.xz * 0.62, gDx.xz * 0.62, gDy.xz * 0.62);
             vec4 b = textureGrad(uGrassBlades, turn * p.xz * 0.47 + 0.3, turn * gDx.xz * 0.47, turn * gDy.xz * 0.47);
@@ -144,100 +188,104 @@ void PatternDetail(inout SurfaceData s, vec3 p, int pattern, float macro, float 
             open = mix(0.75, smoothstep(0.05, 0.85, g.r), real);
             blade = mix(0.45, g.g, 0.35 + 0.65 * real);
             slope = slope * 0.6 + vec3(lean.x, 0.0, lean.y) * 0.75;
-        } else {
-            vec4 leaf = Noise(p, vec3(1.9, 0.6, 0.8)), leaf2 = Noise(p.zyx, vec3(1.7, 0.7, 0.9));
-            float blades = mix(0.5, leaf.a * 0.6 + leaf2.b * 0.5, near);
-            tone += (blades - 0.52) * 1.5;
-            open = mix(0.75, smoothstep(0.25, 0.62, blades), near);
-            slope += (vec3(leaf.r, leaf2.g, leaf.b) - 0.5) * 0.70;
         }
-        s.albedo *= clamp(1.0 + macro * tone, 0.30, 1.75) * mix(1.0, 0.42 + 0.86 * open, macro);
-        // Dry and lush patches, dry and lush blades, never one flat green
-        float dry = smoothstep(0.46, 0.78, wide.g * 0.6 + mid.r * 0.4) * 0.6 + smoothstep(0.50, 0.95, blade) * 0.9;
-        s.albedo = mix(s.albedo, s.albedo * vec3(1.55, 1.10, 0.75), macro * min(dry, 1.2) * 0.75);
-        s.albedo = mix(s.albedo, s.albedo * vec3(0.68, 0.92, 0.78), macro * smoothstep(0.55, 0.85, wide.b) * 0.6);
+        s.albedo = GrassColor(s.albedo, macro, tone, open, blade, wide, mid.r);
         s.ao *= mix(1.0, 0.45 + 0.55 * open, macro);
-        s.normal = Bump(n, slope * bump);
+        s.normal = Bump(n, slope * bump * near);
         s.roughness = clamp(s.roughness + (tuft.g - 0.5) * 0.10, 0.75, 1.0);
-        s.specular *= pattern == 1 ? 0.35 : 0.8;
+        s.specular *= 0.35;
         // Thin blades let the sun through when it stands behind them
-        vec3 V = normalize(uCamPos - vWorldPos);
-        s.through = 0.55 * open * pow(clamp(dot(-V, uSunDir) * 0.5 + 0.5, 0.0, 1.0), 3.0);
-    } else if (pattern == 3 || pattern == 12) { // Sand, snow
-        bool snow = pattern == 12;
-        vec4 wide = Noise(p, vec3(0.03)), mid = Noise(p, vec3(0.28)), grain = Noise(p, vec3(3.2));
-        s.albedo *= 1.0 + macro * ((wide.r - 0.5) * 0.35 + (mid.g - 0.5) * 0.35 + (grain.a - 0.5) * (snow ? 0.10 : 0.55) * near);
-        float ripple = snow ? 0.0 : cos((p.x * 0.75 + p.z * 0.65 + (mid.r - 0.5) * 3.0 + wide.g * 6.0) * 5.0) * 0.10 * n.y;
-        s.normal = Bump(n, ((mid.rgb - 0.5) * 0.45 + (grain.rgb - 0.5) * (snow ? 0.18 : 0.30)) * bump + vec3(0.75, 0.0, 0.65) * ripple * bump);
-        if (snow) { // Single crystals catch the sun
-            float crystal = smoothstep(0.86, 0.94, Noise(p + uCamPos * 0.02, vec3(5.0)).a);
-            s.emissive += crystal * near * uSunColor * uSunIntensity * 0.35 * max(dot(s.normal, uSunDir), 0.0);
-        }
-    } else if (pattern == 4 || pattern == 5) { // Dirt, stone and concrete
-        vec4 wide = Noise(p, vec3(0.045)), mid = Noise(p, vec3(0.33)), fine = Noise(p, vec3(1.7));
-        float tone = (wide.r - 0.5) * 0.8 + (mid.g - 0.5) * 0.7 + (fine.b - 0.5) * 0.45 + (fine.a - 0.5) * 0.25 * near;
-        s.albedo *= clamp(1.0 + macro * tone, 0.35, 1.6);
-        float crack = pattern == 5 ? smoothstep(0.045, 0.0, abs(mid.r - 0.5 + (wide.b - 0.5) * 0.4)) * smoothstep(0.45, 0.65, wide.g) * smoothstep(0.45, 0.9, macro) : 0.0;
-        s.albedo *= 1.0 - 0.45 * crack * macro;
-        s.ao *= 1.0 - 0.4 * crack * macro;
-        s.normal = Bump(n, ((mid.rgb - 0.5) * (pattern == 4 ? 0.9 : 0.6) + (fine.rgb - 0.5) * 0.5) * bump * (0.4 + 0.6 * macro));
-        s.roughness = clamp(s.roughness + (fine.g - 0.5) * 0.18, 0.05, 1.0);
-    } else if (pattern == 6) { // Wood: growth rings stretched along the longest side
-        vec4 bend = Noise(p, vec3(0.10, 0.018, 0.10)), fiber = Noise(p, vec3(1.9, 0.07, 1.9)), pore = Noise(p, vec3(4.5, 0.22, 4.5));
-        vec2 heart = p.xz + vec2(0.31, 0.17) + (bend.rg - 0.5) * 0.45;
-        float ring = fract(length(heart) * 5.5 + bend.b * 1.2);
-        float clear = 1.0 - smoothstep(0.15, 0.6, fwidth(length(heart) * 5.5));
-        ring = mix(0.55, smoothstep(0.0, 0.8, ring) * (1.0 - smoothstep(0.88, 1.0, ring)), clear);
-        float tone = mix(-0.22, 0.14, ring) + (fiber.g - 0.5) * 0.55 + (pore.a - 0.5) * 0.20 * near + (bend.r - 0.5) * 0.35;
-        s.albedo *= clamp(1.0 + macro * tone, 0.35, 1.5);
-        s.albedo *= mix(vec3(1.0), vec3(0.90, 0.80, 0.68), macro * (1.0 - ring) * 0.6);
-        s.normal = Bump(n, vec3(fiber.r - 0.5, 0.0, fiber.b - 0.5) * 0.55 * bump);
-        s.roughness = clamp(s.roughness + (fiber.g - 0.5) * 0.22 - ring * 0.06, 0.05, 1.0);
-    } else if (pattern == 7) { // Fabric: over and under
-        vec2 q = (gW.y > gW.x && gW.y > gW.z ? p.xz : gW.x > gW.z ? p.zy : p.xy) * 60.0;
-        vec2 w = vec2(sin(q.x), sin(q.y));
-        float over = step(0.0, w.x * w.y);
-        float weave = 1.0 - smoothstep(0.35, 1.2, max(fwidth(q.x), fwidth(q.y)));
-        vec4 wide = Noise(p, vec3(0.3));
-        s.albedo *= 1.0 + macro * (wide.g - 0.5) * 0.7 + (mix(abs(w.x), abs(w.y), over) - 0.64) * 0.45 * weave;
-        s.normal = Bump(n, (wide.rgb - 0.5) * 0.35 * bump);
-        s.specular *= 0.5;
-        // Fibers standing up catch light at the edges
-        s.emissive += s.albedo * 0.10 * Pow5(1.0 - clamp(dot(normalize(uCamPos - vWorldPos), vNormal), 0.0, 1.0)) * (uSkyAmbientColor + uSunColor * uSunIntensity * 0.3);
-    } else if (pattern == 8) { // Brushed metal: long scratches in one direction
+        s.through = 0.55 * open * pow(clamp(dot(-V, L) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+        return;
+    }
+    if (pattern == 8) { // Brushed metal: long scratches in one direction
         vec4 lines = Noise(p, vec3(0.12, 5.5, 5.5)), lines2 = Noise(p, vec3(0.05, 11.0, 11.0));
         float line = lines.a * 0.5 + lines2.g * 0.5 - 0.5;
         s.albedo *= 1.0 + macro * line * 0.35 * near;
-        s.normal = Bump(n, vec3(0.0, line, (lines.b - 0.5)) * 0.16 * bump);
+        s.normal = Bump(n, vec3(0.0, line, (lines.b - 0.5)) * 0.16 * bump * near);
         s.roughness = clamp(s.roughness * (1.0 + line * 0.9 * near), 0.05, 1.0);
-    } else if (pattern == 9) { // Ice: cloudy inside, with cracks
+        return;
+    }
+    if (pattern == 9) { // Ice: cloudy inside, with cracks
         vec4 wide = Noise(p, vec3(0.09)), mid = Noise(p, vec3(0.5));
         float cracks = smoothstep(0.035, 0.0, abs(wide.r - 0.5)) + 0.6 * smoothstep(0.03, 0.0, abs(mid.g - 0.5)) * wide.b;
         s.albedo = mix(s.albedo, vec3(0.92, 0.98, 1.0), clamp(macro * (cracks * 0.7 + smoothstep(0.5, 0.8, wide.g) * 0.5), 0.0, 1.0));
-        s.normal = Bump(n, (mid.rgb - 0.5) * 0.12 * bump);
-    } else if (pattern == 10) { // Marble
-        vec4 wide = Noise(p, vec3(0.10)), mid = Noise(p, vec3(0.45));
-        float v = abs(sin((p.x + p.y * 0.7 + p.z * 0.4) * 1.3 + (wide.r - 0.5) * 9.0 + (mid.g - 0.5) * 3.0));
-        s.albedo *= mix(1.0, 0.45 + 0.55 * smoothstep(0.0, 0.22, v), macro);
-        s.albedo *= 1.0 + macro * (mid.b - 0.5) * 0.25;
-    } else if (pattern == 11) { // Brick
-        vec2 q = gW.y > gW.x && gW.y > gW.z ? p.xz : gW.x > gW.z ? p.zy : p.xy;
-        vec2 cell = q / vec2(0.62, 0.24);
-        cell.x += 0.5 * mod(floor(cell.y), 2.0);
-        vec2 id = floor(cell), f = fract(cell);
-        vec2 edge = min(f, 1.0 - f) * vec2(0.62, 0.24);
-        float w = max(fwidth(q.x), fwidth(q.y));
-        float mortar = 1.0 - smoothstep(0.010, 0.016 + w, min(edge.x, edge.y));
-        mortar *= 1.0 - smoothstep(0.05, 0.16, w);
-        float shade = fract(sin(dot(id, vec2(12.9898, 78.233))) * 43758.5453);
-        vec4 fine = Noise(p, vec3(1.3));
-        s.albedo *= 1.0 + macro * ((shade - 0.5) * 0.55 + (fine.g - 0.5) * 0.6);
-        s.albedo = mix(s.albedo, vec3(Luma(s.albedo)) * 1.5 + 0.06, mortar * 0.8);
-        s.ao *= 1.0 - 0.35 * mortar;
-        vec2 round = (1.0 - smoothstep(0.012, 0.034, edge)) * sign(f - 0.5) * (1.0 - smoothstep(0.03, 0.10, w));
-        vec3 tilt = gW.y > gW.x && gW.y > gW.z ? vec3(round.x, 0.0, round.y) : gW.x > gW.z ? vec3(0.0, round.y, round.x) : vec3(round, 0.0);
-        s.normal = Bump(n, (fine.rgb - 0.5) * 0.6 * bump + tilt * 0.55 * bump * (1.0 - mortar));
+        s.normal = Bump(n, (mid.rgb - 0.5) * 0.12 * bump * near);
+        return;
     }
+
+    if (uModes.x > 2.5 && pattern != 2) LookInto(p, n, V, L);
+    vec4 relief = vec4(0.0), fine = vec4(0.0);
+    vec3 slope = vec3(0.0);
+    for (int axis = 0; axis < 3; ++axis) {
+        if (gW[axis] < 0.02) continue;
+        vec2 uv = Side(axis, p) * uPerMeter, dx = Side(axis, gDx) * uPerMeter, dy = Side(axis, gDy) * uPerMeter;
+        relief += gW[axis] * textureGrad(uRelief, uv, dx, dy);
+        if (uModes.x < 0.5) continue;
+        vec4 f = textureGrad(uFine, uv, dx, dy);
+        vec2 tilt = f.xy * 2.0 - 1.0;
+        slope += gW[axis] * OnSide(axis, tilt / sqrt(max(1.0 - dot(tilt, tilt), 0.05)));
+        fine += gW[axis] * f;
+    }
+    relief /= dot(max(gW - 0.02, 0.0) / max(gW - 0.02, vec3(0.00001)) * gW, vec3(1.0));
+    float k = min(macro * 1.5, 1.2);
+    vec3 base = s.albedo;
+    s.albedo *= mix(1.0, relief.r * 2.0, k);
+    s.albedo *= mix(vec3(1.0), mix(vec3(0.88, 0.98, 1.12), vec3(1.12, 1.01, 0.84), relief.b), k * 0.8);
+    if (k > 0.0 && uModes.x > 0.5) { // Large, soft changes hide that the texture repeats
+        vec4 wide = Noise(p, vec3(0.031)), mid = Noise(p, vec3(0.137));
+        s.albedo *= 1.0 + k * ((wide.r - 0.5) * 0.45 + (mid.g - 0.5) * 0.30);
+    }
+    float second = relief.g * min(k, 1.0), gray = Luma(base);
+    if (pattern == 11) s.albedo = mix(mix(vec3(Luma(s.albedo)), s.albedo, 1.0 - 0.25 * k), (vec3(gray) * 0.9 + vec3(0.13, 0.12, 0.105)) * relief.r * 2.0, second * 0.9);         // Mortar
+    else if (pattern == 14) s.albedo = mix(s.albedo, base * vec3(0.72, 0.70, 0.42) * relief.r * 1.7, second);                       // Moss and stains
+    else if (pattern == 5) s.albedo = mix(s.albedo, base * vec3(1.35, 0.90, 0.58) * relief.r * 2.0, second);
+    else if (pattern == 6 || pattern == 15) s.albedo = mix(s.albedo, s.albedo * vec3(0.72, 0.56, 0.42), second);                      // Late wood, knots
+    else if (pattern == 16) s.albedo = mix(s.albedo, vec3(0.115, 0.088, 0.058) * relief.r * 3.0, second);                            // Earth between the stones
+    else if (pattern == 4) s.albedo = mix(s.albedo, (vec3(gray) * 1.3 + 0.05) * relief.r * 1.7, second);                              // Pebbles
+    else if (pattern == 2) s.albedo = mix(s.albedo, base * vec3(2.3, 1.4, 0.5) * relief.r * 2.0, second);                             // Dry leaves
+    else if (pattern == 10) s.albedo = mix(s.albedo, s.albedo * vec3(0.62, 0.64, 0.70), second);
+    else if (pattern == 17) { s.albedo = mix(s.albedo, s.albedo * 0.45, second); s.metallic *= 1.0 - 0.4 * second; }
+    else if (pattern == 18) { // Rust
+        s.albedo = mix(s.albedo, mix(vec3(0.17, 0.055, 0.022), vec3(0.42, 0.165, 0.05), relief.b) * relief.r * 2.0, relief.g);
+        s.metallic *= 1.0 - relief.g;
+        s.roughness = mix(s.roughness, 0.82, relief.g);
+    }
+    if (uModes.x < 0.5) return;
+    s.normal = Bump(n, slope * bump);
+    s.roughness = clamp(s.roughness * mix(1.0, fine.b * 2.0, 0.8), 0.02, 1.0);
+    s.ao *= mix(1.0, fine.a, max(min(k, 1.0), 0.4));
+    if (pattern == 2) { // Leaves shine through
+        s.through = 0.5 * fine.a * pow(clamp(dot(-V, L) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+        s.specular *= 0.9;
+    } else if (pattern == 12) { // Snow: single crystals catch the sun, and light goes deep
+        float crystal = smoothstep(0.86, 0.94, Noise(p + uCamPos * 0.02, vec3(5.0)).a);
+        s.emissive += crystal * near * uSunColor * uSunIntensity * 0.35 * max(dot(s.normal, L), 0.0);
+    } else if (pattern == 7) { // Fibers standing up catch light at the edges
+        s.specular *= 0.4;
+        s.emissive += s.albedo * 0.10 * Pow5(1.0 - clamp(dot(V, n), 0.0, 1.0)) * (uSkyAmbientColor + uSunColor * uSunIntensity * 0.3);
+    }
+}
+
+// Real things never end in a perfectly sharp edge. Turns the normal over the last centimeters.
+vec3 RoundEdges(vec3 n, inout SurfaceData s) {
+    int shape = int(vPattern.w * 0.5 + 0.01);
+    if (shape == 0 || uLook.z <= 0.0 || uModes.x < 0.5) return vec3(0.0);
+    float r = uLook.z * min(0.06, 0.16 * min(vSize.x, min(vSize.y, vSize.z)));
+    float show = smoothstep(0.5, 1.6, r / (EyeDepth(gl_FragCoord.z) / (uProjection[1][1] * uResolution.y * 0.5)));
+    if (show <= 0.0) return vec3(0.0);
+    vec3 tilt = vec3(0.0), a = abs(n);
+    if (shape == 1) {
+        vec3 t = clamp(1.0 - (vSize * 0.5 - abs(vBox)) / r, 0.0, 1.0) * step(a, vec3(0.5));
+        tilt = t * t * sign(vBox);
+    } else { // Cylinder: around the rim
+        vec2 out_ = vBox.xz / (vSize.xz * 0.5);
+        float rim = a.y > 0.7 ? (1.0 - length(out_)) * 0.5 * min(vSize.x, vSize.z) : vSize.y * 0.5 - abs(vBox.y), t = clamp(1.0 - rim / r, 0.0, 1.0);
+        tilt = t * t * (a.y > 0.7 ? vec3(normalize(out_ + 0.00001), 0.0).xzy : vec3(0.0, sign(vBox.y), 0.0));
+    }
+    tilt *= show;
+    s.albedo *= 1.0 + 0.10 * dot(tilt, tilt) * (1.0 - s.metallic) * vEmissive.a; // Worn there
+    return tilt;
 }
 
 )GLSL" R"GLSL(
@@ -345,15 +393,25 @@ void main() {
 #else
     int pattern = int(vPattern.y + 0.5);
   #if !defined(SEE_THROUGH)
-    if (uModes.x > 0.5 || pattern == 1) {
-        mat3 turn = vPattern.w > 0.5 ? mat3(1.0) : mat3(vAxisX, vAxisY, vAxisZ);
-        s.normal = N * turn;
-        gW = pow(abs(s.normal), vec3(6.0));
-        gW /= gW.x + gW.y + gW.z;
-        PatternDetail(s, vPatternPos, pattern, vEmissive.a, vExtra.w);
-        s.normal = normalize(turn * s.normal);
+    bool ground = fract(vPattern.w * 0.5) > 0.25;
+    mat3 own = mat3(vAxisX, vAxisY, vAxisZ), turn = ground ? mat3(1.0) : own;
+    vec3 p = vPatternPos, local = N * turn, eye = V * turn, sun = uSunDir * turn;
+    // Wood grows along the longest side
+    int swap = pattern == 6 || pattern == 15 ? (vSize.x > max(vSize.y, vSize.z) ? 1 : vSize.z > vSize.y ? 2 : 0) : 0;
+    if (pattern == 6) { // A thick beam comes from a thick tree
+        float thick = clamp(0.8 * min(max(vSize.x, vSize.y), min(max(vSize.y, vSize.z), max(vSize.x, vSize.z))), 1.0, 3.5);
+        p /= thick; gDx /= thick; gDy /= thick;
     }
-    if (vPattern.w > 0.5) ApplyShoreline(s, vWorldPos);
+    if (swap == 1) { p = p.yxz; local = local.yxz; eye = eye.yxz; sun = sun.yxz; gDx = gDx.yxz; gDy = gDy.yxz; }
+    if (swap == 2) { p = p.xzy; local = local.xzy; eye = eye.xzy; sun = sun.xzy; gDx = gDx.xzy; gDy = gDy.xzy; }
+    s.normal = local;
+    gW = pow(abs(local), vec3(6.0));
+    gW /= gW.x + gW.y + gW.z;
+    PatternDetail(s, p, pattern, vEmissive.a, vExtra.w, eye, sun);
+    if (swap == 1) s.normal = s.normal.yxz;
+    if (swap == 2) s.normal = s.normal.xzy;
+    s.normal = normalize(turn * s.normal + own * RoundEdges(N * own, s));
+    if (ground) ApplyShoreline(s, vWorldPos);
     float smoothest = s.clearcoat > 0.05 ? min(s.roughness, s.clearcoatRoughness) : s.roughness;
     if (uHasLast > 0 && smoothest < 0.34) gNearby = FindNearby(vWorldPos, N, reflect(-V, s.normal), uLastViewProj);
     vec3 c = ShadeSurface(s, vWorldPos);
@@ -361,6 +419,10 @@ void main() {
     FragColor = vec4(ApplyAtmosphere(c, vWorldPos), 1.0);
   #else
     s.caustics = 0.0;
+    if (pattern != 21) {
+        mat3 own = mat3(vAxisX, vAxisY, vAxisZ);
+        s.normal = N = normalize(N + own * RoundEdges(N * own, s));
+    }
     float ndv = clamp(dot(N, V), 0.0, 1.0), f = 1.0 - ndv;
     vec3 body, shine, c;
     float alpha = vColor.a;

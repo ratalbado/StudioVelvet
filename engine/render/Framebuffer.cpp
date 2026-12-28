@@ -4,6 +4,8 @@
 #include <cmath>
 #include <string>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include "engine/core/Log.hpp"
 #include "engine/render/RenderStats.hpp"
 #include "engine/render/ShaderLib.hpp"
@@ -94,6 +96,7 @@ void main() {
 )GLSL";
 
 #include "Grading.inl"
+#include "Temporal.inl"
 } // namespace
 
 Framebuffer::~Framebuffer() {
@@ -110,10 +113,13 @@ void Framebuffer::EnsurePostShaders() {
     m_rays.Compile(kFullscreenVertSrc, kRays, "GodRays");
     m_composite.Compile(kFullscreenVertSrc, kCompositeFragSrc, "Grading");
     m_smooth.Compile(kFullscreenVertSrc, kSmoothFrag, "Edges");
+    m_temporal.Compile(kFullscreenVertSrc, kTemporalFrag, "Temporal");
+    m_meterShader.Compile(kFullscreenVertSrc, kMeterFrag, "LightMeter");
+    m_adapt.Compile(kFullscreenVertSrc, kAdaptFrag, "Eye");
 }
 
 void Framebuffer::DestroyPostShaders() {
-    for (Shader* s : {&m_brightDown, &m_blurDown, &m_blurUp, &m_rays, &m_composite, &m_smooth}) s->Destroy();
+    for (Shader* s : {&m_brightDown, &m_blurDown, &m_blurUp, &m_rays, &m_composite, &m_smooth, &m_temporal, &m_meterShader, &m_adapt}) s->Destroy();
     if (m_quadVao)        { glDeleteVertexArrays(1, &m_quadVao); m_quadVao = 0; }
 }
 
@@ -136,6 +142,8 @@ void Framebuffer::Resize(int width, int height, float renderScale) {
 }
 
 void Framebuffer::Destroy() {
+    for (RenderTarget* t : {&m_history[0], &m_history[1], &m_meter, &m_eye[0], &m_eye[1]}) t->Destroy();
+    m_hasHistory = m_hasEye = false;
     if (m_smoothTex) { glDeleteTextures(1, &m_smoothTex); m_smoothTex = 0; }
     if (m_smoothFbo) { glDeleteFramebuffers(1, &m_smoothFbo); m_smoothFbo = 0; }
     m_smoothW = m_smoothH = 0;
@@ -286,6 +294,72 @@ void Framebuffer::CopyDepthForSoftParticles() const {
     glBindFramebuffer(GL_FRAMEBUFFER, m_fbo);
 }
 
+glm::mat4 Framebuffer::NextProjection(const glm::mat4& projection, const GraphicsSettings& graphics) {
+    m_addUp = graphics.quality >= GraphicsQuality::Medium && m_temporal;
+    if (!m_addUp) { m_hasHistory = false; m_jitter = glm::vec2(0.0f); return projection; }
+    // Halton points: 16 spots spread evenly over the pixel
+    const auto halton = [](unsigned i, unsigned base) {
+        float result = 0.0f, part = 1.0f;
+        for (; i > 0; i /= base) { part /= static_cast<float>(base); result += part * static_cast<float>(i % base); }
+        return result;
+    };
+    m_frame = m_frame % 16 + 1;
+    m_jitter = (glm::vec2(halton(m_frame, 2), halton(m_frame, 3)) * 2.0f - 1.0f) / glm::vec2(m_width, m_height);
+    return glm::translate(glm::mat4(1.0f), glm::vec3(m_jitter, 0.0f)) * projection;
+}
+
+GLuint Framebuffer::AddUpFrames(const glm::mat4& vp) {
+    if (!m_addUp) return m_hdrColorTex;
+    glActiveTexture(GL_TEXTURE0);
+    for (RenderTarget& t : m_history) if (t.Resize(m_width, m_height, GL_RGBA16F)) m_hasHistory = false;
+    const RenderTarget& before = m_history[m_historyAt], &now = m_history[1 - m_historyAt];
+    now.Bind();
+    m_temporal.Use();
+    m_temporal.Set("uNow", 0);
+    m_temporal.Set("uBefore", 1);
+    m_temporal.Set("uDepth", 2);
+    m_temporal.Set("uReproject", m_lastViewProj * glm::inverse(vp));
+    m_temporal.Set("uJitter", m_jitter * 0.5f);
+    m_temporal.Set("uKeep", m_hasHistory ? 1.0f : 0.0f);
+    glBindTexture(GL_TEXTURE_2D, m_hdrColorTex);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, before.texture);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, m_depthTex);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    FrameStats().Draw(1);
+    m_historyAt = 1 - m_historyAt;
+    m_hasHistory = true;
+    m_lastViewProj = glm::translate(glm::mat4(1.0f), glm::vec3(-m_jitter, 0.0f)) * vp;
+    return now.texture;
+}
+
+void Framebuffer::MeterLight(GLuint picture, float seconds) {
+    glActiveTexture(GL_TEXTURE0);
+    if (m_meter.Resize(32, 32, GL_RG16F)) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST);
+    for (RenderTarget& t : m_eye) if (t.Resize(1, 1, GL_RG16F, GL_NEAREST)) m_hasEye = false;
+    m_meter.Bind();
+    m_meterShader.Use();
+    m_meterShader.Set("uImage", 0);
+    glBindTexture(GL_TEXTURE_2D, picture);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glBindTexture(GL_TEXTURE_2D, m_meter.texture);
+    glGenerateMipmap(GL_TEXTURE_2D);
+
+    m_eye[1 - m_eyeAt].Bind();
+    m_adapt.Use();
+    m_adapt.Set("uMeter", 0);
+    m_adapt.Set("uBefore", 1);
+    m_adapt.Set("uSeconds", m_hasEye ? std::clamp(seconds - m_eyeTime, 0.0f, 0.5f) : -1.0f);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, m_eye[m_eyeAt].texture);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    FrameStats().Draw(2);
+    m_eyeAt = 1 - m_eyeAt;
+    m_eyeTime = seconds;
+    m_hasEye = true;
+}
+
 void Framebuffer::ResolvePostProcess(
     const LightingComponent& l, const GraphicsSettings& graphics, const glm::mat4& vp, float seconds,
     bool outputToSwapchain,
@@ -298,6 +372,9 @@ void Framebuffer::ResolvePostProcess(
     glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
     glBindVertexArray(m_quadVao);
+    const GLuint picture = AddUpFrames(vp);
+    const bool adapts = l.autoExposure > 0.0f && graphics.quality > GraphicsQuality::Potato && m_adapt;
+    if (adapts) MeterLight(picture, seconds); else m_hasEye = false;
     int quality=int(graphics.quality);
     bool bloomEnabled=l.bloomEnabled && graphics.bloomEnabled;
     float bloomThreshold=l.bloomThreshold,bloomIntensity=l.bloomIntensity;
@@ -342,7 +419,7 @@ void Framebuffer::ResolvePostProcess(
         glViewport(0, 0, m_bloomW[0], m_bloomH[0]);
         m_brightDown.Use();
         glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, m_hdrColorTex);
+        glBindTexture(GL_TEXTURE_2D, picture);
         m_brightDown.Set("uSrcTex", 0);
         m_brightDown.Set("uTexelSize", glm::vec2(1.0f / m_width, 1.0f / m_height));
         m_brightDown.Set("uThreshold", bloomThreshold);
@@ -380,7 +457,7 @@ void Framebuffer::ResolvePostProcess(
     // 4. Final Composite + Anime HDR Tone Map
     const int outW = std::max(1, outputToSwapchain ? swapchainW : m_displayW), outH = std::max(1, outputToSwapchain ? swapchainH : m_displayH);
     const GLuint target = outputToSwapchain ? 0 : m_displayFbo;
-    const bool smooth = quality > 0 && m_smooth;
+    const bool smooth = quality > 0 && !m_addUp && m_smooth;
     if (smooth && (outW != m_smoothW || outH != m_smoothH)) {
         if (!m_smoothFbo) glGenFramebuffers(1, &m_smoothFbo);
         if (!m_smoothTex) glGenTextures(1, &m_smoothTex);
@@ -399,9 +476,13 @@ void Framebuffer::ResolvePostProcess(
 
     m_composite.Use();
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, m_hdrColorTex);
+    glBindTexture(GL_TEXTURE_2D, picture);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, m_bloomTex[0]);
+    glActiveTexture(GL_TEXTURE4);
+    glBindTexture(GL_TEXTURE_2D, m_eye[m_eyeAt].texture);
+    m_composite.Set("uEye", 4);
+    m_composite.Set("uAdapt", adapts ? l.autoExposure : 0.0f);
     m_composite.Set("uHdrTex", 0);
     m_composite.Set("uBloomTex", 1);
     m_composite.Set("uBloomEnabled", bloomEnabled ? 1 : 0);
@@ -419,7 +500,7 @@ void Framebuffer::ResolvePostProcess(
     m_composite.Set("op", l.toneMapping=="None"?5:l.toneMapping=="Reinhard"?1:l.toneMapping=="ACES Filmic"?2:l.toneMapping=="AgX"?3:l.toneMapping=="Neutral"?4:0);
     m_composite.Set("glintThreshold", l.glintThreshold);
     m_composite.Set("glintPower", l.sparklesEnabled && quality>=2?l.glintIntensity:0.f);
-    m_composite.Set("Sharpen", quality>0?l.sharpen:0.f);
+    m_composite.Set("Sharpen", quality>0?l.sharpen+(m_addUp?.22f:0.f):0.f);
     m_composite.Set("ChromaticAberration", quality>0 && l.chromaticEnabled?l.chromaticAberration:0.f);
     m_composite.Set("Exposure", l.exposure);
     m_composite.Set("Contrast", l.contrast);

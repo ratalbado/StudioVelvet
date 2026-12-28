@@ -10,6 +10,7 @@ namespace velvet {
 // How a material's fine detail is drawn. Same numbers as PatternDetail() in SceneShaders.inl.
 enum class MaterialPattern : int {
     Smooth = 0, Grass, Foliage, Sand, Dirt, Stone, Wood, Fabric, Brushed, Ice, Marble, Brick, Snow,
+    Concrete, Rock, Planks, Cobble, Plate, Rust, Asphalt, Granite = 22,
     Water = 20, Bubble = 21
 };
 
