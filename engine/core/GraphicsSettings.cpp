@@ -33,7 +33,7 @@ void GraphicsSettings::SetQuality(GraphicsQuality preset) {
             renderScale = 0.5f;  shadowsEnabled = false; bloomEnabled = false; outlinesEnabled = false; maxParticles = 300;
             break;
         case GraphicsQuality::Low:
-            renderScale = 0.7f;  shadowsEnabled = false; bloomEnabled = false; outlinesEnabled = true;  maxParticles = 1000;
+            renderScale = 0.7f;  shadowsEnabled = true;  bloomEnabled = false; outlinesEnabled = true;  maxParticles = 1000;
             break;
         case GraphicsQuality::Medium:
             renderScale = 0.85f; shadowsEnabled = true;  bloomEnabled = true;  outlinesEnabled = true;  maxParticles = 4000;

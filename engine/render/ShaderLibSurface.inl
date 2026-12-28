@@ -54,21 +54,22 @@ vec3 SunDisk(vec3 dir) {
     return uSunColor * uSunIntensity * uSunShape.z * disk * (0.55 + 0.45 * limb) * smoothstep(-0.03, 0.01, dir.y);
 }
 
-// A flat, gently curved sheet high overhead. `height` is 0 at its base and 1 at its top;
-// round Worley lumps grow the puffs, finer ones eat into their edges.
+// A flat, gently curved sheet high overhead. `height` is 0 at its base and 1 at its top. Above 0
+// there is cloud, and more of it the higher the value: round Worley lumps grow the puffs, finer
+// ones eat into their edges.
 float CloudAt(vec2 uv, float height, bool fine) {
-    vec4 big  = texture(uCloudNoise, uv * 0.083);
-    vec4 mid  = texture(uCloudNoise, mat2(0.80, 0.60, -0.60, 0.80) * uv * 0.27 + 0.37);
-    float shape = big.r * 0.52 + big.g * 0.26 + mid.r * 0.14 + mid.g * 0.26;
-    float limit = mix(1.02, 0.18, clamp(uCloudCoverage, 0.0, 1.0));
-    float rise = height * height * 0.30 + (1.0 - smoothstep(0.0, 0.18, height)) * 0.05;
-    float d = shape - limit - rise;
+    vec4 big = texture(uCloudNoise, uv * 0.083);
+    vec4 mid = texture(uCloudNoise, mat2(0.80, 0.60, -0.60, 0.80) * uv * 0.27 + 0.37);
+    float shape = big.r * 0.55 + big.g * 0.27 + mid.r * 0.14 + mid.g * 0.24;
+    float limit = mix(1.04, 0.24, clamp(uCloudCoverage, 0.0, 1.0));
+    float d = shape - limit - height * height * 0.26 - (1.0 - smoothstep(0.0, 0.2, height)) * 0.04;
+    if (d < -0.08) return d; // Clear sky, whatever the finer lumps add
     if (fine) {
-        vec4 small = texture(uCloudNoise, mat2(0.36, 0.93, -0.93, 0.36) * uv * 0.96);
-        d -= (1.0 - small.g) * 0.20 + (small.b - 0.5) * 0.13;
-        if (uModes.x > 2.5) d -= (texture(uCloudNoise, uv * 3.1).a - 0.5) * 0.07;
+        vec4 small = texture(uCloudNoise, mat2(0.36, 0.93, -0.93, 0.36) * uv * 0.90);
+        d -= (1.0 - small.g) * 0.17 + (small.r - 0.5) * 0.16;
+        if (uModes.x > 1.5) d -= (1.0 - texture(uCloudNoise, uv * 2.3 + 0.21).g) * 0.065;
     }
-    return smoothstep(0.0, max(0.03, uCloudSoftness * 1.7), d);
+    return d;
 }
 
 // Light of the clouds in rgb, how much sky they hide in a
@@ -77,32 +78,36 @@ vec4 Clouds(vec3 dir) {
     if (uCloudCoverage <= 0.0 || uCloudDensity <= 0.0 || dir.y <= 0.01 || steps < 1 || uHasPanorama > 0.5) return vec4(0.0);
     float h = max(dir.y + uCloudShape.y, 0.05);
     float altitude = max(uCloudShape.z, 50.0);
-    // Straight up is uv 0 for every wind: the sheet slides, it never turns around the zenith.
-    vec2 base = (dir.xz / h + uCamPos.xz / altitude) * uCloudShape.x * (altitude / 1000.0) * 2.4;
-    vec2 wind = uCloudWind.xz * 2.4;
-    vec2 slope = dir.xz / h * uCloudShape.x * 0.34;
-    vec2 toSun = uSunDir.xz / max(uSunDir.y, 0.25) * uCloudShape.x * 0.30;
+    // Straight up is the same spot for every wind: the sheet slides, it never turns around the zenith.
+    vec2 base = (dir.xz / h + uCamPos.xz / altitude) * uCloudShape.x * (altitude / 1000.0) * 2.4 + uCloudWind.xz * 2.4;
+    // The layers shift against each other for depth, but never so far that they show as single sheets
+    float lean = length(dir.xz) / h;
+    vec2 slope = dir.xz / max(length(dir.xz), 0.001) * min(lean * 0.30, 0.17) * uCloudShape.x;
+    vec2 toSun = uSunDir.xz / max(length(uSunDir.xz), 0.001) * clamp(length(uSunDir.xz) / max(uSunDir.y, 0.2), 0.35, 1.6) * uCloudShape.x * 0.17;
+    // Fine shapes far away would only flicker
+    bool fine = dir.y > 0.05 || uModes.x > 2.5;
 
     float hidden = 0.0;
     vec3 light = vec3(0.0);
     float mu = dot(dir, uSunDir);
-    float silver = HenyeyGreenstein(mu, 0.80) * 0.9 + HenyeyGreenstein(mu, 0.45) * 0.5;
+    float silver = HenyeyGreenstein(mu, 0.82) * 0.55 + HenyeyGreenstein(mu, 0.45) * 0.45;
     vec3 sun = uSunColor * uSunIntensity;
-    float day = 0.10 + 0.90 * clamp(Luma(sun), 0.0, 1.6);
-    float jitter = ScreenNoise() * 0.7;
+    float day = 0.06 + 0.94 * clamp(Luma(sun), 0.0, 1.6);
+    float soft = max(0.03, uCloudSoftness * 1.9);
     for (int i = 0; i < steps; ++i) {
-        float height = (float(i) + 0.15 + jitter) / float(steps);
-        vec2 uv = base + wind + slope * height;
-        float d = CloudAt(uv, height, true) * uCloudDensity;
-        if (d <= 0.003) continue;
-        // Second look towards the sun: how much cloud is in the way of its light
-        float blocked = CloudAt(uv + toSun * 0.45, min(height + 0.22, 1.0), false);
-        if (uModes.x > 1.5) blocked = blocked * 0.6 + 0.4 * CloudAt(uv + toSun, min(height + 0.45, 1.0), false);
-        float lit = exp(-2.3 * blocked * uCloudShadowStrength);
-        lit *= mix(1.0, 0.35 + 0.65 * smoothstep(0.0, 0.8, height), min(uCloudShadowStrength, 1.0));
-        vec3 c = mix(uCloudShadowColor * (0.42 + 0.30 * day), uCloudColor * (0.55 + 0.75 * day), lit);
-        c += sun * silver * uCloudSilverLining * (1.0 - smoothstep(0.15, 1.0, d)) * lit * 1.4;
-        float a = 1.0 - exp(-d * 5.5 / float(steps) * 1.6);
+        float height = (float(i) + 0.35 + 0.3 * ScreenNoise()) / float(steps);
+        vec2 uv = base + slope * height;
+        float d = CloudAt(uv, height, fine);
+        if (d <= 0.0) continue;
+        // Second look towards the sun: is there more cloud in the way of its light than here?
+        float ahead = CloudAt(uv + toSun, min(height + 0.12, 1.0), uModes.x > 1.5 && fine);
+        float relief = clamp(0.60 + (d - ahead) * 4.6 * min(uCloudShadowStrength, 2.0), 0.0, 1.0);
+        float through = exp(-max(d + 0.5 * ahead, 0.0) * 2.6 * uCloudShadowStrength); // Thick parts are dark below
+        float lit = relief * (0.22 + 0.78 * through) + 0.10 * height;
+        vec3 c = mix(uCloudShadowColor * (0.24 + 0.30 * day), uCloudColor * (0.28 + 0.86 * day), clamp(lit * 1.12, 0.0, 1.0));
+        float a = smoothstep(0.0, soft, d);
+        c += sun * silver * uCloudSilverLining * (1.0 - smoothstep(0.0, 0.22, d)) * 1.7;
+        a = 1.0 - exp(-a * uCloudDensity * 11.0 / float(steps));
         light += (1.0 - hidden) * a * c;
         hidden += (1.0 - hidden) * a;
         if (hidden > 0.97) break;
@@ -132,6 +137,21 @@ vec3 Reflection(vec3 dir, float roughness) {
 const vec2 kPoisson[9] = vec2[9](vec2(0.0), vec2(-0.71, -0.31), vec2(0.17, -0.82), vec2(0.78, -0.30), vec2(0.54, 0.55),
                                 vec2(-0.18, 0.77), vec2(-0.80, 0.42), vec2(-0.33, -0.42), vec2(0.36, 0.05));
 
+// How far the sun's edge blurs here: sharp where things touch, soft far below them. In texture units.
+// 0: nothing in the way at all. Negative: all of it is in the way.
+float Penumbra(int cascade, vec3 at, mat2 turn, float texel, float size) {
+    float sum = 0.0, count = 0.0;
+    for (int i = 0; i < 6; ++i) {
+        float z = textureLod(uShadowDepth, vec3(at.xy + turn * kPoisson[i] * size * 6.0, float(cascade)), 0.0).r;
+        if (z < at.z) { sum += z; count += 1.0; }
+    }
+    if (count < 0.5) return 0.0;
+    if (count > 5.5) return -1.0;
+    mat4 m = uCascadeMatrix[cascade];
+    float gap = (at.z - sum / count) * 2.0 / max(length(vec3(m[0][2], m[1][2], m[2][2])), 0.00001);
+    return clamp(gap * 0.030 * uSurfaceBoost.z / texel, 0.8, 7.0) * size;
+}
+
 float CascadeShadow(int cascade, vec3 worldPos, vec3 normal, mat2 turn) {
     float texel = cascade == 0 ? uCascadeInfo.z : uCascadeTexelFar;
     float slope = 1.0 - clamp(dot(normal, uSunDir), 0.0, 1.0);
@@ -147,14 +167,23 @@ float CascadeShadow(int cascade, vec3 worldPos, vec3 normal, mat2 turn) {
         for (int i = 1; i < 5; ++i) sum += texture(uShadowMap, vec4(at.xy + turn * kPoisson[i] * radius, float(cascade), at.z));
         return sum * 0.25;
     }
+    if (uModes.x > 2.5 && cascade == 0) {
+        radius = Penumbra(cascade, at, turn, texel, size);
+        if (radius <= 0.0) return radius < 0.0 ? 0.0 : 1.0;
+    }
+    // Most pixels are either in the sun or in shadow. Four taps far out tell, the rest is for edges.
     float sum = 0.0;
-    for (int i = 0; i < 9; ++i) sum += texture(uShadowMap, vec4(at.xy + turn * kPoisson[i] * radius, float(cascade), at.z));
+    for (int i = 1; i < 5; ++i) sum += texture(uShadowMap, vec4(at.xy + turn * kPoisson[i] * radius, float(cascade), at.z));
+    if (sum < 0.001 || sum > 3.999) return sum * 0.25;
+    sum += texture(uShadowMap, vec4(at.xy, float(cascade), at.z));
+    for (int i = 5; i < 9; ++i) sum += texture(uShadowMap, vec4(at.xy + turn * kPoisson[i] * radius, float(cascade), at.z));
     return sum / 9.0;
 }
 
 float SunShadow(vec3 worldPos, vec3 normal) {
     int count = int(uModes.y + 0.5);
     if (count == 0 || uSunIntensity <= 0.0) return 1.0;
+    if (uShadingBlend < 0.01 && dot(normal, uSunDir) < -0.02) return 0.0; // Turned away: dark anyway
     float depth = -(uView * vec4(worldPos, 1.0)).z;
     if (depth >= uCascadeInfo.y) return 1.0;
     float a = ScreenNoise() * 2.0 * PI, s = sin(a), c = cos(a);
@@ -170,6 +199,10 @@ float SunShadow(vec3 worldPos, vec3 normal) {
 
 // ----------------------------------------------------------- surfaces ---
 
+// What the screen shows in this surface's mirror direction, found by its pass. Alpha 0: only the sky.
+vec4 gNearby = vec4(0.0);
+float MirrorSharp(float roughness) { return 1.0 - smoothstep(0.10, 0.34, roughness); }
+
 struct SurfaceData {
     vec3  albedo;
     float roughness;
@@ -183,10 +216,11 @@ struct SurfaceData {
     float specular;   // Multiplies every reflection of this surface
     float ao;
     float caustics;   // 0 or 1: does moving water light fall on it
+    float through;    // Sunlight shining through thin leaves
 };
 
 SurfaceData NewSurface(vec3 albedo, vec3 normal) {
-    return SurfaceData(albedo, 0.5, normal, 0.0, 0.0, 0.1, 1.5, 0.0, vec3(0.0), 1.0, 1.0, 1.0);
+    return SurfaceData(albedo, 0.5, normal, 0.0, 0.0, 0.1, 1.5, 0.0, vec3(0.0), 1.0, 1.0, 1.0, 0.0);
 }
 
 float D_GGX(float ndh, float a) {
@@ -223,7 +257,7 @@ float Triplanar(float channelX, float channelY, float channelZ, vec3 w) { return
 // Small bumps and uneven roughness from world-space noise on all three sides
 void MicroDetail(inout SurfaceData s, vec3 worldPos, float scale, float bump, float roughness) {
     if (uModes.x < 0.5 || (bump <= 0.0 && roughness <= 0.0)) return;
-    float fade = 1.0 - smoothstep(25.0, 70.0, distance(worldPos, uCamPos));
+    float fade = 1.0 - smoothstep(25.0, 70.0, EyeDepth(gl_FragCoord.z));
     if (fade <= 0.0) return;
     vec3 n = s.normal, w = pow(abs(n), vec3(4.0));
     w /= w.x + w.y + w.z;
@@ -303,8 +337,8 @@ float LampVisible(vec3 origin, vec3 segment) {
 
 struct Shading { vec3 V; float ndv; float a; float coatA; vec3 f0; vec3 diffuse; float tightness; };
 
-// One light. `radiance` already includes shadow and distance; `wrap` widens the diffuse part.
-vec3 OneLight(SurfaceData s, Shading k, vec3 L, vec3 radiance, float shadow, float wrap) {
+// One light. `radiance` already includes distance; `wrap` widens the diffuse part.
+void OneLight(SurfaceData s, Shading k, vec3 L, vec3 radiance, float shadow, float wrap, inout vec3 body, inout vec3 shine) {
     vec3 H = normalize(L + k.V);
     float raw = dot(s.normal, L);
     float ndl = clamp(raw, 0.0, 1.0), ndh = clamp(dot(s.normal, H), 0.0, 1.0), ldh = clamp(dot(L, H), 0.0, 1.0);
@@ -312,7 +346,8 @@ vec3 OneLight(SurfaceData s, Shading k, vec3 L, vec3 radiance, float shadow, flo
     // From smooth falloff to hard cel bands
     float shade = clamp((raw + wrap) / (1.0 + wrap), 0.0, 1.0) * shadow;
     if (uShadingBlend > 0.0) {
-        float steps = max(uCelSteps - 1.0, 1.0), soft = max(0.001, uCelSmoothness);
+        // A little cel shading only firms up the falloff, all of it cuts clean bands
+        float steps = max(uCelSteps - 1.0, 1.0), soft = mix(0.5, max(0.001, uCelSmoothness), uShadingBlend * uShadingBlend);
         float x = clamp(raw * 0.5 + 0.5, 0.0, 0.9999) * steps;
         x = min(x, mix(0.12, 1.0, shadow) * steps * 0.9999);
         float band = (floor(x) + smoothstep(0.5 - soft, 0.5 + soft, fract(x))) / steps;
@@ -325,21 +360,30 @@ vec3 OneLight(SurfaceData s, Shading k, vec3 L, vec3 radiance, float shadow, flo
         float hard = Luma(spec);
         spec = mix(spec, F * min(hard, 6.0) * smoothstep(0.35, 0.40, hard), uShadingBlend * 0.9);
     }
-    vec3 c = (1.0 - F) * k.diffuse / PI * shade + min(spec, vec3(40.0)) * s.specular * uSurfaceBoost.x;
+    vec3 b = (1.0 - F) * k.diffuse / PI * shade;
+    vec3 r = min(spec, vec3(40.0)) * s.specular * uSurfaceBoost.x;
     if (s.clearcoat > 0.0) {
         float fc = (0.04 + 0.96 * Pow5(1.0 - ldh)) * s.clearcoat;
-        c = c * (1.0 - fc) + min(fc * D_GGX(ndh, k.coatA) * G_Smith(ndl, k.ndv, k.coatA) * ndl * shadow, 40.0) * uSurfaceBoost.x;
+        b *= 1.0 - fc;
+        r = r * (1.0 - fc) + min(fc * D_GGX(ndh, k.coatA) * G_Smith(ndl, k.ndv, k.coatA) * ndl * shadow, 40.0) * uSurfaceBoost.x;
     }
-    return c * radiance;
+    body += b * radiance;
+    shine += r * radiance;
 }
 
-vec3 ShadeSurface(SurfaceData s, vec3 worldPos) {
+// Finished light of a surface in two parts: what comes out of it and what bounces off it.
+// See-through surfaces fade only the first.
+void ShadeParts(SurfaceData s, vec3 worldPos, out vec3 body, out vec3 shine) {
+    body = shine = vec3(0.0);
     Shading k;
     vec3 N = s.normal;
     k.V = normalize(uCamPos - worldPos);
     k.ndv = clamp(abs(dot(N, k.V)), 0.001, 1.0);
     float roughness = clamp(s.roughness - uSurfaceBoost.y, 0.02, 1.0);
-    k.a = max(roughness * roughness, 0.0016);
+    // Bumps smaller than a pixel turn into roughness instead of sparkling
+    vec3 nx = dFdx(N), ny = dFdy(N);
+    float spread = min((dot(nx, nx) + dot(ny, ny)) * 0.5, 0.18);
+    k.a = max(sqrt(roughness * roughness * roughness * roughness + spread * spread), 0.0016);
     float coatRoughness = clamp(s.clearcoatRoughness, 0.02, 1.0);
     k.coatA = max(coatRoughness * coatRoughness, 0.0016);
 
@@ -359,29 +403,42 @@ vec3 ShadeSurface(SurfaceData s, vec3 worldPos) {
     vec3 aoTint = mix(uAOColor * 0.6, vec3(1.0), ao);
 
     float shadow = mix(1.0, SunShadow(worldPos, N), uShadowStrength);
-    vec3 c = OneLight(s, k, uSunDir, uSunColor * uSunIntensity * PI, shadow, 0.0);
+    // The sun is a disk, not a point: on a mirror it shows as one
+    float sharp = k.a, sharpCoat = k.coatA;
+    k.a = max(k.a, uSunShape.x * 0.12);
+    k.coatA = max(k.coatA, uSunShape.x * 0.12);
+    OneLight(s, k, uSunDir, uSunColor * uSunIntensity * PI, shadow, 0.0, body, shine);
+    body += s.albedo * vec3(1.15, 1.25, 0.55) * uSunColor * uSunIntensity * (s.through * shadow);
+    k.a = sharp;
+    k.coatA = sharpCoat;
 
     // Soft light from sky and ground, tinted in the shade
     vec3 sky = mix(uGroundBounceColor, uSkyAmbientColor, 0.5 + 0.5 * N.y);
+    sky = mix(vec3(Luma(sky)), sky, 0.62); // Light from everywhere is never as colorful as the sky itself
+    // Without cel shading the light is the real sky around this normal, clouds and sunset included
+    float real = 1.0 - smoothstep(0.0, 0.10, uShadingBlend);
+    if (real > 0.0) sky = mix(sky, (textureLod(uEnvCube, N, 5.0).rgb * 0.8 + Luma(textureLod(uEnvCube, vec3(0.0, 1.0, 0.0), 5.0).rgb) * 0.2) * uEnvironmentIntensity, real);
     float shade = 1.0 - clamp(dot(N, uSunDir), 0.0, 1.0) * shadow;
-    vec3 ambient = uAmbientColor + uBounceIntensity * sky + uWaterBounceColor * uWaterBounce + uShadowColor * 0.30 * shade;
+    vec3 ambient = uAmbientColor + uBounceIntensity * sky + uWaterBounceColor * uWaterBounce * 0.5 + uShadowColor * 0.12 * shade;
     vec3 Fr = F_SchlickRoughness(k.f0, k.ndv, roughness);
-    c += k.diffuse * (1.0 - Fr * k.tightness) * ambient * aoTint;
+    body += k.diffuse * (1.0 - Fr * k.tightness) * ambient * aoTint;
 
     // Reflections of the sky, and only as much as this material allows
     vec3 R = reflect(-k.V, N);
     float horizon = clamp(1.0 + dot(R, N), 0.0, 1.0);
     vec2 brdf = EnvironmentBrdf(roughness, k.ndv);
     vec3 strength = (k.f0 * brdf.x + brdf.y * mix(1.0, uFresnelBoost, 0.5)) * k.tightness * s.specular * uSurfaceBoost.x;
+    strength *= 1.0 + k.f0 * (1.0 / max(brdf.x + brdf.y, 0.05) - 1.0) * s.metallic; // Rough metal keeps its brightness
     float specularAo = clamp(pow(k.ndv + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
-    vec3 image = max(max(strength.r, strength.g), strength.b) > 0.0015 ? Reflection(R, roughness) : vec3(0.0);
+    vec3 image = max(max(strength.r, strength.g), strength.b) > 0.0015 ? mix(Reflection(R, roughness), gNearby.rgb, gNearby.a * MirrorSharp(roughness)) : vec3(0.0);
     vec3 mirrored = image * strength * specularAo * horizon;
     if (s.clearcoat > 0.0) {
         float fc = (0.04 + 0.96 * Pow5(1.0 - k.ndv)) * s.clearcoat * uSurfaceBoost.x;
-        c *= 1.0 - fc;
-        mirrored = mirrored * (1.0 - fc) + Reflection(R, coatRoughness) * fc * specularAo;
+        body *= 1.0 - fc;
+        shine *= 1.0 - fc * 0.5;
+        mirrored = mirrored * (1.0 - fc) + mix(Reflection(R, coatRoughness), gNearby.rgb, gNearby.a * MirrorSharp(coatRoughness)) * fc * specularAo;
     }
-    c += mirrored;
+    shine += mirrored;
 
     for (int i = 0; i < uLightCounts.x; ++i) {
         Lamp l = uLamps[i];
@@ -399,13 +456,19 @@ vec3 ShadeSurface(SurfaceData s, vec3 worldPos) {
         if (reach <= 0.0005) continue;
         if (l.params.z > 0.5) reach *= LampVisible(worldPos + N * 0.006, delta);
         float wrap = l.color.a == 3.0 ? clamp(l.axisX.w / max(0.01, dist), 0.0, 1.0) : 0.0;
-        c += OneLight(s, k, D, l.color.rgb * reach * PI, 1.0, wrap);
+        OneLight(s, k, D, l.color.rgb * reach * PI, 1.0, wrap, body, shine);
     }
 
     float rim = pow(1.0 - k.ndv, max(1.0, uRimPower));
-    c += uRimColor * uRimStrength * rim * mix(0.12, 1.0, k.tightness) * (0.35 + 0.65 * shadow);
-    if (s.caustics > 0.5) c += s.albedo * Caustics(worldPos, N, shadow);
-    return c + s.emissive;
+    shine += uRimColor * uRimStrength * rim * mix(0.12, 1.0, k.tightness) * (0.35 + 0.65 * shadow);
+    if (s.caustics > 0.5) body += s.albedo * Caustics(worldPos, N, shadow);
+    body += s.emissive;
+}
+
+vec3 ShadeSurface(SurfaceData s, vec3 worldPos) {
+    vec3 body, shine;
+    ShadeParts(s, worldPos, body, shine);
+    return body + shine;
 }
 
 vec3 ApplyAtmosphere(vec3 c, vec3 worldPos) {

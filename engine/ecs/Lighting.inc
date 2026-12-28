@@ -2,7 +2,7 @@
 FIELD(glm::vec3, skyZenithColor, SkyZenithColor, 1, 0, 1, Rgb(0x0a34cd))
 FIELD(glm::vec3, skyMidColor, SkyMidColor, 1, 0, 1, Rgb(0x0784ff))
 FIELD(glm::vec3, skyHorizonColor, SkyHorizonColor, 1, 0, 1, Rgb(0x81e7ff))
-FIELD(glm::vec3, groundColor, GroundColor, 1, 0, 1, Rgb(0x72cba2))
+FIELD(glm::vec3, groundColor, GroundColor, 1, 0, 1, Rgb(0x6fb56a))
 FIELD(float, skyCurve, SkyCurve, 1, .1, 5, float(1.1))
 FIELD(std::string, skyboxTexture, SkyboxTexture, 1, 0, 1, "")
 FIELD(bool, cloudsEnabled, CloudsEnabled, 1, 0, 1, true)

@@ -126,6 +126,9 @@ void PopulateAnimeScene(World& w) {
     w.Registry().get<VfxSystemComponent>(slash).presetPath = "assets/vfx/anime_slash.vfx.json";
 }
 
+// The "Natural" preset: afternoon sun, real sky light. Lighting Studio offers the others with one click.
+void UseRealisticLight(World& w) { w.Registry().get<LightingComponent>(w.GetLighting()) = BuiltinLighting(7); }
+
 void PopulatePhysicsScene(World& w, SceneCamera& camera) {
     w.ResetEmpty();
     const entt::entity ws = w.GetWorkspace();
@@ -154,6 +157,7 @@ void PopulatePhysicsScene(World& w, SceneCamera& camera) {
             AddPart(w, "Block", stack, {13 + (static_cast<float>(x) - offset) * kBlock, (static_cast<float>(row) + 0.5f) * kBlock, -4 + (static_cast<float>(z) - offset) * kBlock}, glm::vec3(kBlock), color, false);
         }
     }
+    UseRealisticLight(w);
     AddScript(w, "Launcher", kLauncherScript);
     w.UpdateTransforms();
     camera.position = {0.0f, 7.0f, 17.0f};
@@ -165,16 +169,12 @@ void PopulatePhysicsScene(World& w, SceneCamera& camera) {
 
 void PopulateBaseplateScene(World& w) {
     w.ResetEmpty();
-    const entt::entity baseplate = AddPart(w, "Baseplate", w.GetWorkspace(), {0, -0.5f, 0}, {80, 1, 80}, Rgb(0x78bd38), true);
+    const entt::entity baseplate = AddPart(w, "Baseplate", w.GetWorkspace(), {0, -0.5f, 0}, {80, 1, 80}, Rgb(0x5d7d38), true);
     w.Registry().get<PartComponent>(baseplate).locked = true;
     w.Registry().get<PartComponent>(baseplate).receiveCaustics = false;
-    w.Registry().get<PartComponent>(baseplate).surfaceType = "Grass";
-    w.Registry().get<PartComponent>(baseplate).macroVariation = .85f;
-    w.Registry().get<PartComponent>(baseplate).glossiness = .18f;
-    w.Registry().get<PartComponent>(baseplate).reflectivity = .035f;
-    w.Registry().get<PartComponent>(baseplate).fresnelStrength = .05f;
-    w.Registry().get<PartComponent>(baseplate).specularStrength = .07f;
+    ApplyMaterial(w.Registry().get<PartComponent>(baseplate), FindMaterial("Grass"));
     ToggleAero(w);
+    UseRealisticLight(w);
     AddScript(w, "Main", kStarterScript);
     w.UpdateTransforms();
 }

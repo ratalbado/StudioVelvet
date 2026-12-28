@@ -1,4 +1,5 @@
 #include "engine/scene/SceneSerializer.hpp"
+#include "engine/ecs/Materials.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -341,9 +342,18 @@ void ApplyInstanceProperty(World& world, entt::entity e, const std::string& key,
 #undef FIELD
     }
     if (auto* c = reg.try_get<PartComponent>(e); c && key == "part") {
+        const JsonValue* oldSurface = o.Get("material") ? nullptr : o.Get("surfaceType");
+        if (oldSurface) { // Before materials: SurfaceType, Glossiness and Reflectivity
+            ApplyMaterial(*c, FindMaterial(oldSurface->AsStr("Standard")));
+            float gloss = 1.0f - c->roughness;
+            Read(o, "glossiness", gloss);
+            if (c->material == "Plastic") c->roughness = std::clamp(1.0f - gloss, 0.0f, 1.0f);
+        }
 #define FIELD(T,m,N,g,l,h,d) Read(o, #m, c->m);
 #include "engine/ecs/Surface.inc"
 #undef FIELD
+        if (oldSurface) c->specularStrength = c->normalStrength = 1.0f; // These meant something else
+        if (!IsMaterialName(c->material)) c->material = "Plastic";
         Read(o, "color", c->color);
         Read(o, "customVertPath", c->customVertPath);
         Read(o, "customFragPath", c->customFragPath);

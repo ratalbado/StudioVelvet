@@ -15,7 +15,7 @@ enum class Action {
     ToolSelect, ToolMove, ToolScale, ToolRotate, ToggleSpace, ToggleCollisions, RotateSelection, TiltSelection, DragRotate, DragTilt,
     Undo, Redo, Cut, Copy, Paste, PasteInto, Duplicate, Delete, SelectAll, Group, Ungroup, Rename,
     FocusSelection,
-    Play, Stop, Save, SaveAs, CommandPalette, Settings, ReloadUi,
+    Play, Stop, Save, SaveAs, CommandPalette, Settings, ReloadUi, Performance,
     Count
 };
 

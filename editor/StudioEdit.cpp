@@ -143,6 +143,7 @@ void StudioApp::RunAction(Action action) {
         case Action::CommandPalette:   m_openPalette = true; break;
         case Action::Settings:         m_showSettings = !m_showSettings; break;
         case Action::ReloadUi:         m_ui.ReloadAll(ActiveWorld()); break;
+        case Action::Performance:      m_showPerformance = !m_showPerformance; break;
         case Action::DragRotate: case Action::DragTilt: case Action::Count: break; // See UpdateSurfaceDrag
     }
 }

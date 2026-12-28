@@ -43,6 +43,7 @@ constexpr ActionInfo kActions[] = {
     {"CommandPalette",   "Quick insert / commands",  "Studio", {kCtrl | kShift | ImGuiKey_P, 0}, true, false},
     {"Settings",         "Settings",                 "Studio", {kCtrl | ImGuiKey_Comma, 0}, false, false},
     {"ReloadUi",         "Reload game UI",           "Studio", {kCtrl | kShift | ImGuiKey_R, 0}, false, false},
+    {"Performance",      "Performance numbers",      "View",  {ImGuiKey_F3, 0}, true, false},
 };
 static_assert(std::size(kActions) == static_cast<size_t>(Action::Count));
 

@@ -5,6 +5,8 @@
 #include <string>
 
 #include "engine/core/Log.hpp"
+#include "engine/render/RenderStats.hpp"
+#include "engine/render/ShaderLib.hpp"
 
 namespace velvet {
 
@@ -92,38 +94,6 @@ void main() {
 )GLSL";
 
 #include "Grading.inl"
-GLuint CompilePostShader(const char* vertSrc, const char* fragSrc) {
-    auto compile = [](GLenum type, const char* src) -> GLuint {
-        GLuint s = glCreateShader(type);
-        glShaderSource(s, 1, &src, nullptr);
-        glCompileShader(s);
-        GLint ok = 0;
-        glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
-        if (!ok) {
-            char log[512];
-            glGetShaderInfoLog(s, sizeof(log), nullptr, log);
-            Logger::Error(std::string("Bloom shader compile error: ") + log);
-            glDeleteShader(s);
-            return 0;
-        }
-        return s;
-    };
-    GLuint vs = compile(GL_VERTEX_SHADER, vertSrc);
-    GLuint fs = compile(GL_FRAGMENT_SHADER, fragSrc);
-    if (!vs || !fs) {
-        if (vs) glDeleteShader(vs);
-        if (fs) glDeleteShader(fs);
-        return 0;
-    }
-    GLuint prog = glCreateProgram();
-    glAttachShader(prog, vs);
-    glAttachShader(prog, fs);
-    glLinkProgram(prog);
-    glDeleteShader(vs);
-    glDeleteShader(fs);
-    return prog;
-}
-
 } // namespace
 
 Framebuffer::~Framebuffer() {
@@ -134,19 +104,16 @@ Framebuffer::~Framebuffer() {
 void Framebuffer::EnsurePostShaders() {
     if (m_quadVao != 0) return;
     glGenVertexArrays(1, &m_quadVao);
-    m_brightDownProg = CompilePostShader(kFullscreenVertSrc, kBrightDownFragSrc);
-    m_kawaseDownProg = CompilePostShader(kFullscreenVertSrc, kKawaseDownFragSrc);
-    m_kawaseUpProg   = CompilePostShader(kFullscreenVertSrc, kKawaseUpFragSrc);
-    m_rayProg=CompilePostShader(kFullscreenVertSrc,kRays);
-    m_compositeProg  = CompilePostShader(kFullscreenVertSrc, kCompositeFragSrc);
+    m_brightDown.Compile(kFullscreenVertSrc, kBrightDownFragSrc, "BloomStart");
+    m_blurDown.Compile(kFullscreenVertSrc, kKawaseDownFragSrc, "BloomDown");
+    m_blurUp.Compile(kFullscreenVertSrc, kKawaseUpFragSrc, "BloomUp");
+    m_rays.Compile(kFullscreenVertSrc, kRays, "GodRays");
+    m_composite.Compile(kFullscreenVertSrc, kCompositeFragSrc, "Grading");
+    m_smooth.Compile(kFullscreenVertSrc, kSmoothFrag, "Edges");
 }
 
 void Framebuffer::DestroyPostShaders() {
-    if(m_rayProg){ glDeleteProgram(m_rayProg); m_rayProg=0; }
-    if (m_compositeProg)  { glDeleteProgram(m_compositeProg);  m_compositeProg = 0; }
-    if (m_kawaseUpProg)   { glDeleteProgram(m_kawaseUpProg);   m_kawaseUpProg = 0; }
-    if (m_kawaseDownProg) { glDeleteProgram(m_kawaseDownProg); m_kawaseDownProg = 0; }
-    if (m_brightDownProg) { glDeleteProgram(m_brightDownProg); m_brightDownProg = 0; }
+    for (Shader* s : {&m_brightDown, &m_blurDown, &m_blurUp, &m_rays, &m_composite, &m_smooth}) s->Destroy();
     if (m_quadVao)        { glDeleteVertexArrays(1, &m_quadVao); m_quadVao = 0; }
 }
 
@@ -169,6 +136,9 @@ void Framebuffer::Resize(int width, int height, float renderScale) {
 }
 
 void Framebuffer::Destroy() {
+    if (m_smoothTex) { glDeleteTextures(1, &m_smoothTex); m_smoothTex = 0; }
+    if (m_smoothFbo) { glDeleteFramebuffers(1, &m_smoothFbo); m_smoothFbo = 0; }
+    m_smoothW = m_smoothH = 0;
     if(m_rayTex){ glDeleteTextures(1,&m_rayTex); m_rayTex=0; }
     if(m_rayFbo){ glDeleteFramebuffers(1,&m_rayFbo); m_rayFbo=0; }
     if (m_displayTex)   { glDeleteTextures(1, &m_displayTex);     m_displayTex = 0; }
@@ -322,7 +292,7 @@ void Framebuffer::ResolvePostProcess(
     int swapchainW,
     int swapchainH
 ) {
-    if (!m_fbo || !m_compositeProg) return;
+    if (!m_fbo || !m_composite) return;
 
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
@@ -335,7 +305,7 @@ void Framebuffer::ResolvePostProcess(
     const glm::vec4 clip=vp*glm::vec4(l.sunDirection,0);
     const glm::vec2 sun=glm::vec2(clip)*(.5f/std::max(.0001f,clip.w))+.5f;
     const bool visible=l.sunEnabled && l.sunIntensity>0 && clip.w>0 && sun.x>=0 && sun.x<=1 && sun.y>=0 && sun.y<=1;
-    bool shafts=visible && quality>=2 && m_rayProg && l.godRaysEnabled && l.godRaysIntensity>0.f;
+    bool shafts=visible && quality>=2 && m_rays && l.godRaysEnabled && l.godRaysIntensity>0.f;
     if(shafts){
         int w=std::max(1,m_width/4),h=std::max(1,m_height/4);
         if(!m_rayFbo){
@@ -351,15 +321,16 @@ void Framebuffer::ResolvePostProcess(
         }
         glBindFramebuffer(GL_FRAMEBUFFER,m_rayFbo);
         glViewport(0,0,w,h);
-        glUseProgram(m_rayProg);
+        m_rays.Use();
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D,m_depthTex);
-        glUniform1i(glGetUniformLocation(m_rayProg,"depthMap"),0);
-        glUniform2f(glGetUniformLocation(m_rayProg,"sun"),sun.x,sun.y);
-        glUniform1f(glGetUniformLocation(m_rayProg,"density"),l.godRaysDensity);
-        glUniform1f(glGetUniformLocation(m_rayProg,"decay"),l.godRaysDecay);
-        glUniform1i(glGetUniformLocation(m_rayProg,"taps"),quality==3?16:9);
-        glDrawArrays(GL_TRIANGLES,0,3);
+        m_rays.Set("depthMap", 0);
+        m_rays.Set("sun", glm::vec2(sun.x,sun.y));
+        m_rays.Set("density", l.godRaysDensity);
+        m_rays.Set("decay", l.godRaysDecay);
+        m_rays.Set("taps", quality==3?16:9);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        FrameStats().Draw(1);
     }
 
     // Dual-Kawase Bloom pyramid (skipped cleanly when BloomEnabled == false)
@@ -369,100 +340,116 @@ void Framebuffer::ResolvePostProcess(
         // 1. Bright extract + Downsample -> Mip 0 (1/2 res)
         glBindFramebuffer(GL_FRAMEBUFFER, m_bloomFbo[0]);
         glViewport(0, 0, m_bloomW[0], m_bloomH[0]);
-        glUseProgram(m_brightDownProg);
+        m_brightDown.Use();
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, m_hdrColorTex);
-        glUniform1i(glGetUniformLocation(m_brightDownProg, "uSrcTex"), 0);
-        glUniform2f(glGetUniformLocation(m_brightDownProg, "uTexelSize"), 1.0f / m_width, 1.0f / m_height);
-        glUniform1f(glGetUniformLocation(m_brightDownProg, "uThreshold"), bloomThreshold);
+        m_brightDown.Set("uSrcTex", 0);
+        m_brightDown.Set("uTexelSize", glm::vec2(1.0f / m_width, 1.0f / m_height));
+        m_brightDown.Set("uThreshold", bloomThreshold);
         glDrawArrays(GL_TRIANGLES, 0, 3);
+        FrameStats().Draw(1);
 
         // 2. Downsample Mip 0 -> 1 -> 2
-        glUseProgram(m_kawaseDownProg);
-        glUniform1i(glGetUniformLocation(m_kawaseDownProg, "uSrcTex"), 0);
+        m_blurDown.Use();
+        m_blurDown.Set("uSrcTex", 0);
         for (int i = 1; i < kBloomLevels; ++i) {
             glBindFramebuffer(GL_FRAMEBUFFER, m_bloomFbo[i]);
             glViewport(0, 0, m_bloomW[i], m_bloomH[i]);
             glBindTexture(GL_TEXTURE_2D, m_bloomTex[i - 1]);
-            glUniform2f(glGetUniformLocation(m_kawaseDownProg, "uTexelSize"),
-                        radius / m_bloomW[i - 1], radius / m_bloomH[i - 1]);
+            m_blurDown.Set("uTexelSize", glm::vec2(radius / m_bloomW[i - 1], radius / m_bloomH[i - 1]));
             glDrawArrays(GL_TRIANGLES, 0, 3);
+            FrameStats().Draw(1);
         }
 
         // 3. Upsample Mip 2 -> 1 -> 0 with additive accumulation
         glEnable(GL_BLEND);
         glBlendFunc(GL_ONE, GL_ONE);
-        glUseProgram(m_kawaseUpProg);
-        glUniform1i(glGetUniformLocation(m_kawaseUpProg, "uSrcTex"), 0);
+        m_blurUp.Use();
+        m_blurUp.Set("uSrcTex", 0);
         for (int i = kBloomLevels - 1; i >= 1; --i) {
             glBindFramebuffer(GL_FRAMEBUFFER, m_bloomFbo[i - 1]);
             glViewport(0, 0, m_bloomW[i - 1], m_bloomH[i - 1]);
             glBindTexture(GL_TEXTURE_2D, m_bloomTex[i]);
-            glUniform2f(glGetUniformLocation(m_kawaseUpProg, "uTexelSize"),
-                        radius / m_bloomW[i], radius / m_bloomH[i]);
+            m_blurUp.Set("uTexelSize", glm::vec2(radius / m_bloomW[i], radius / m_bloomH[i]));
             glDrawArrays(GL_TRIANGLES, 0, 3);
+            FrameStats().Draw(1);
         }
         glDisable(GL_BLEND);
     }
 
     // 4. Final Composite + Anime HDR Tone Map
-    if (outputToSwapchain) {
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        glViewport(0, 0, std::max(1, swapchainW), std::max(1, swapchainH));
-    } else {
-        glBindFramebuffer(GL_FRAMEBUFFER, m_displayFbo);
-        glViewport(0, 0, m_displayW, m_displayH);
+    const int outW = std::max(1, outputToSwapchain ? swapchainW : m_displayW), outH = std::max(1, outputToSwapchain ? swapchainH : m_displayH);
+    const GLuint target = outputToSwapchain ? 0 : m_displayFbo;
+    const bool smooth = quality > 0 && m_smooth;
+    if (smooth && (outW != m_smoothW || outH != m_smoothH)) {
+        if (!m_smoothFbo) glGenFramebuffers(1, &m_smoothFbo);
+        if (!m_smoothTex) glGenTextures(1, &m_smoothTex);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, m_smoothTex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, outW, outH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        for (const GLenum f : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, f, GL_LINEAR);
+        for (const GLenum a : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, a, GL_CLAMP_TO_EDGE);
+        glBindFramebuffer(GL_FRAMEBUFFER, m_smoothFbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_smoothTex, 0);
+        m_smoothW = outW;
+        m_smoothH = outH;
     }
+    glBindFramebuffer(GL_FRAMEBUFFER, smooth ? m_smoothFbo : target);
+    glViewport(0, 0, outW, outH);
 
-    glUseProgram(m_compositeProg);
+    m_composite.Use();
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, m_hdrColorTex);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, m_bloomTex[0]);
-    glUniform1i(glGetUniformLocation(m_compositeProg, "uHdrTex"), 0);
-    glUniform1i(glGetUniformLocation(m_compositeProg, "uBloomTex"), 1);
-    glUniform1i(glGetUniformLocation(m_compositeProg, "uBloomEnabled"), bloomEnabled ? 1 : 0);
-    glUniform1f(glGetUniformLocation(m_compositeProg, "uBloomIntensity"), bloomIntensity);
-    auto loc=[&](const char* name){return glGetUniformLocation(m_compositeProg,name);};
+    m_composite.Set("uHdrTex", 0);
+    m_composite.Set("uBloomTex", 1);
+    m_composite.Set("uBloomEnabled", bloomEnabled ? 1 : 0);
+    m_composite.Set("uBloomIntensity", bloomIntensity);
     glActiveTexture(GL_TEXTURE2);
     glBindTexture(GL_TEXTURE_2D,m_rayTex);
-    glUniform1i(loc("rays"),2);
+    m_composite.Set("rays", 2);
     glActiveTexture(GL_TEXTURE3);
     glBindTexture(GL_TEXTURE_2D,m_depthTex);
-    glUniform1i(loc("depthMap"),3);
-    glUniform1f(loc("shafts"),shafts?l.godRaysIntensity*l.godRaysWeight:0.f);
-    glUniform1f(loc("flare"),visible && l.lensFlareEnabled && quality>0?l.lensFlareIntensity:0.f);
-    glUniform2f(loc("sun"),sun.x,sun.y);
-    glUniform1f(loc("time"),seconds);
-    glUniform1i(loc("op"),l.toneMapping=="None"?5:l.toneMapping=="Reinhard"?1:l.toneMapping=="ACES Filmic"?2:l.toneMapping=="AgX"?3:l.toneMapping=="Neutral"?4:0);
-    glUniform1f(loc("glintThreshold"),l.glintThreshold);
-    glUniform1f(loc("glintPower"),l.sparklesEnabled && quality>=2?l.glintIntensity:0.f);
-    glUniform1f(loc("aoStrength"),l.aoEnabled && quality>=2?l.aoStrength:0.f);
-    glUniform1f(loc("aoRadius"),l.aoRadius);
-    glUniform3fv(loc("aoColor"),1,&l.aoColor.x);
-    const auto invVP=glm::inverse(vp);
-    glUniformMatrix4fv(loc("invVP"),1,GL_FALSE,&invVP[0][0]);
-    glUniform1f(loc("Sharpen"),quality>0?l.sharpen:0.f);
-    glUniform1f(loc("ChromaticAberration"),quality>0 && l.chromaticEnabled?l.chromaticAberration:0.f);
-    glUniform1f(loc("Exposure"),l.exposure);
-    glUniform1f(loc("Contrast"),l.contrast);
-    glUniform1f(loc("Brightness"),l.brightness);
-    glUniform1f(loc("Saturation"),l.saturation);
-    glUniform1f(loc("Vibrance"),l.vibrance);
-    glUniform1f(loc("Temperature"),l.temperature);
-    glUniform1f(loc("Tint"),l.tint);
-    glUniform1f(loc("VignetteIntensity"),l.vignetteIntensity);
-    glUniform1f(loc("VignetteSmoothness"),l.vignetteSmoothness);
-    glUniform1f(loc("UnderwaterWaveIntensity"),l.underwaterWaveIntensity);
-    glUniform3fv(loc("Midtones"),1,&l.midtones.x);
-    glUniform3fv(loc("Highlights"),1,&l.highlights.x);
-    glUniform3fv(loc("Shadows"),1,&l.shadows.x);
-    glUniform3fv(loc("SunColor"),1,&l.sunColor.x);
-    glUniform3fv(loc("BloomTint"),1,&l.bloomTint.x);
-    glUniform3fv(loc("GodRaysColor"),1,&l.godRaysColor.x);
-    glUniform3fv(loc("VignetteColor"),1,&l.vignetteColor.x);
-    glUniform3fv(loc("ColorFilter"),1,&l.colorFilter.x);
+    m_composite.Set("depthMap", 3);
+    m_composite.Set("shafts", shafts?l.godRaysIntensity*l.godRaysWeight:0.f);
+    m_composite.Set("flare", visible && l.lensFlareEnabled && quality>0?l.lensFlareIntensity:0.f);
+    m_composite.Set("sun", glm::vec2(sun.x,sun.y));
+    m_composite.Set("time", seconds);
+    m_composite.Set("op", l.toneMapping=="None"?5:l.toneMapping=="Reinhard"?1:l.toneMapping=="ACES Filmic"?2:l.toneMapping=="AgX"?3:l.toneMapping=="Neutral"?4:0);
+    m_composite.Set("glintThreshold", l.glintThreshold);
+    m_composite.Set("glintPower", l.sparklesEnabled && quality>=2?l.glintIntensity:0.f);
+    m_composite.Set("Sharpen", quality>0?l.sharpen:0.f);
+    m_composite.Set("ChromaticAberration", quality>0 && l.chromaticEnabled?l.chromaticAberration:0.f);
+    m_composite.Set("Exposure", l.exposure);
+    m_composite.Set("Contrast", l.contrast);
+    m_composite.Set("Brightness", l.brightness);
+    m_composite.Set("Saturation", l.saturation);
+    m_composite.Set("Vibrance", l.vibrance);
+    m_composite.Set("Temperature", l.temperature);
+    m_composite.Set("Tint", l.tint);
+    m_composite.Set("VignetteIntensity", l.vignetteIntensity);
+    m_composite.Set("VignetteSmoothness", l.vignetteSmoothness);
+    m_composite.Set("UnderwaterWaveIntensity", l.underwaterWaveIntensity);
+    m_composite.Set("Midtones", l.midtones);
+    m_composite.Set("Highlights", l.highlights);
+    m_composite.Set("Shadows", l.shadows);
+    m_composite.Set("SunColor", shaderlib::Lin(l.sunColor));
+    m_composite.Set("BloomTint", shaderlib::Lin(l.bloomTint));
+    m_composite.Set("GodRaysColor", shaderlib::Lin(l.godRaysColor));
+    m_composite.Set("VignetteColor", l.vignetteColor);
+    m_composite.Set("ColorFilter", l.colorFilter);
     glDrawArrays(GL_TRIANGLES, 0, 3);
+    FrameStats().Draw(1);
+    if (smooth) {
+        glBindFramebuffer(GL_FRAMEBUFFER, target);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, m_smoothTex);
+        m_smooth.Use();
+        m_smooth.Set("image", 0);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        FrameStats().Draw(1);
+    }
 
     glActiveTexture(GL_TEXTURE0);
     glBindVertexArray(0);
