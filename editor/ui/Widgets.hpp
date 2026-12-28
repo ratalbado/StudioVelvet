@@ -26,7 +26,7 @@ struct UiFonts {
 
 enum class Icon {
     None,
-    Game, Workspace, Lighting, SoundService, StarterGui, Folder, Part, MeshPart, Vfx, Sound, ScreenGui, Script, // Instance classes
+    Game, Workspace, Lighting, SoundService, StarterGui, ReplicatedStorage, ServerStorage, Folder, Part, MeshPart, Vfx, Sound, ScreenGui, Script, ModuleScript, // Instance classes
     Select, Move, Scale, Rotate, Collisions, Snap, World, Local,
     Undo, Redo, Cut, Copy, Paste, Duplicate, Delete, Group, Ungroup, Rename,
     Play, Stop, Pause, Save, Open, Export, Plus, Close, Search, Settings, Palette, Picture, Keyboard, People, Link, Leave,

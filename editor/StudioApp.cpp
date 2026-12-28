@@ -129,6 +129,7 @@ void StudioApp::EnterPlayMode() {
 
     m_physics.Start(m_playWorld);
     m_audio.StartPlayOnStartSounds(m_playWorld);
+    m_lua.SetIsStudio(true);
     m_lua.Start(m_playWorld, &m_physics, &m_anim, &m_vfx, &m_audio, &m_ui, &m_input, m_window, &m_playGraphics, &m_playCamera);
 }
 

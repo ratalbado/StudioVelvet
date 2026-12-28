@@ -165,11 +165,11 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
         return
     end
 
-    if input.UserInputType == "Keyboard" then
-        if input.KeyCode == "One" then CastSlash()
-        elseif input.KeyCode == "Two" then CastBurst()
-        elseif input.KeyCode == "Three" then CastHeal()
-        elseif input.KeyCode == "Tab" and not menuOpen then
+    if input.UserInputType == Enum.UserInputType.Keyboard then
+        if input.KeyCode == Enum.KeyCode.One then CastSlash()
+        elseif input.KeyCode == Enum.KeyCode.Two then CastBurst()
+        elseif input.KeyCode == Enum.KeyCode.Three then CastHeal()
+        elseif input.KeyCode == Enum.KeyCode.Tab and not menuOpen then
             if UserInputService.MouseBehavior == "Default" then
                 UserInputService.MouseBehavior = "LockCenter"
                 hud:SetText("mouse-mode-hint", "LOCKED (ESC/TAB unlock)")
@@ -178,7 +178,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
                 hud:SetText("mouse-mode-hint", "TAB: Lock Camera")
             end
         end
-    elseif input.UserInputType == "MouseButton1" and not menuOpen then
+    elseif input.UserInputType == Enum.UserInputType.MouseButton1 and not menuOpen then
         CastSlash()
     end
 end)
@@ -231,6 +231,111 @@ RunService.Heartbeat:Connect(function(dt)
 end)
 )LUA";
 
+constexpr const char* kDefaultShockwaveSlamScript =
+R"LUA(-- Phase 8B Demo: Press [E] for Anime Shockwave Slam!
+-- Uses TweenService, Debris, CollectionService, Workspace:GetPartBoundsInRadius, task.wait & VfxService.
+local UserInputService  = game:GetService("UserInputService")
+local TweenService      = game:GetService("TweenService")
+local Debris            = game:GetService("Debris")
+local CollectionService = game:GetService("CollectionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VfxService        = game:GetService("VfxService")
+local SoundService      = game:GetService("SoundService")
+local Lighting          = game:GetService("Lighting")
+
+local hero = workspace:FindFirstChild("AnimeHero")
+local ringTemplate = ReplicatedStorage:FindFirstChild("ShockwaveRingTemplate")
+local SLAM_RADIUS = 14.0
+local lastSlam = -10.0
+
+local function SpawnRing(origin, startColor, endColor, maxDiameter, duration, delaySec)
+    local ring = ringTemplate and ringTemplate:Clone() or Instance.new("Part")
+    ring.Name = "ShockwaveRing"
+    ring.Anchored = true
+    ring.CanCollide = false
+    ring.Color = startColor
+    ring.Transparency = 0.15
+    ring.Size = Vector3.new(1.5, 0.28, 1.5)
+    ring.CFrame = CFrame.new(origin + Vector3.new(0, 0.25, 0))
+    ring.Parent = workspace
+
+    local tw = TweenService:Create(
+        ring,
+        TweenInfo.new(duration, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out, 0, false, delaySec),
+        {
+            Size = Vector3.new(maxDiameter, 0.08, maxDiameter),
+            Transparency = 1.0,
+            Color = endColor,
+            CFrame = CFrame.new(origin + Vector3.new(0, 0.65, 0)) * CFrame.Angles(0, math.rad(135), 0),
+        }
+    )
+    tw:Play()
+    Debris:AddItem(ring, duration + delaySec + 0.1)
+end
+
+local function TriggerShockwaveSlam()
+    local now = os.clock()
+    if now - lastSlam < 1.0 then return end
+    lastSlam = now
+
+    local origin = hero and hero.Position or Vector3.new(0, 0.5, 0)
+    if hero then hero:PlayAnimation("Attack", 0.08, 1.35, false) end
+    task.wait(0.10)
+
+    SpawnRing(origin, Color3.fromHex("#38e8ff"), Color3.fromHex("#7c4dff"), SLAM_RADIUS * 1.9, 0.55, 0.0)
+    SpawnRing(origin, Color3.fromHex("#ff4fd8"), Color3.fromHex("#ffe066"), SLAM_RADIUS * 1.3, 0.45, 0.06)
+
+    TweenService:Create(
+        Lighting,
+        TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, true),
+        { BloomIntensity = 1.45 }
+    ):Play()
+
+    local boom = VfxService:SpawnPreset("ImpactExplosion", CFrame.new(origin + Vector3.new(0, 0.5, 0)))
+    if boom then
+        boom:SetParam("SlashColor", Color3.fromRGB(80, 225, 255))
+        boom:SetParam("GlowPower", 5.0)
+        Debris:AddItem(boom, 2.5)
+    end
+    SoundService:PlayOneShot("assets/audio/impact_boom.wav", 1.0, 0.92, origin)
+
+    local overlap = OverlapParams.new()
+    overlap.FilterType = Enum.RaycastFilterType.Exclude
+    local ignore = {}
+    if hero then table.insert(ignore, hero) end
+    local bp = workspace:FindFirstChild("Baseplate")
+    if bp then table.insert(ignore, bp) end
+    overlap.FilterDescendantsInstances = ignore
+
+    local hits = workspace:GetPartBoundsInRadius(origin, SLAM_RADIUS, overlap)
+    local launched = 0
+    for _, part in hits do
+        if CollectionService:HasTag(part, "Enemy") then
+            launched += 1
+            TweenService:Create(
+                part,
+                TweenInfo.new(0.22, Enum.EasingStyle.Sine, Enum.EasingDirection.Out, 0, true),
+                { Color = Color3.fromRGB(255, 255, 255) }
+            ):Play()
+            local delta = part.Position - origin
+            local horiz = Vector3.new(delta.X, 0, delta.Z)
+            local dir = (horiz.Magnitude > 0.01) and horiz.Unit or Vector3.xAxis
+            local volume = part.Size.X * part.Size.Y * part.Size.Z
+            part:ApplyImpulse((dir * 14.0 + Vector3.new(0, 18.0, 0)) * (volume * 1000.0))
+        end
+    end
+    print(string.format("[ShockwaveSlam] Launched %d tagged Enemy part(s)!", launched))
+end
+
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == Enum.KeyCode.E then
+        TriggerShockwaveSlam()
+    end
+end)
+print("[ShockwaveSlam] Press [E] to unleash Anime Shockwave Slam!")
+)LUA";
+
 } // namespace
 
 World::World() {
@@ -253,11 +358,13 @@ void World::ResetEmpty() {
         return e;
     };
 
-    m_dataModel    = makeService("game",         ClassType::DataModel);
-    m_workspace    = makeService("Workspace",    ClassType::Workspace);
-    m_lighting     = makeService("Lighting",     ClassType::Lighting);
-    m_soundService = makeService("SoundService", ClassType::SoundService);
-    m_starterGui   = makeService("StarterGui",   ClassType::StarterGui);
+    m_dataModel         = makeService("game",              ClassType::DataModel);
+    m_workspace         = makeService("Workspace",         ClassType::Workspace);
+    m_lighting          = makeService("Lighting",          ClassType::Lighting);
+    m_soundService      = makeService("SoundService",      ClassType::SoundService);
+    m_starterGui        = makeService("StarterGui",        ClassType::StarterGui);
+    m_replicatedStorage = makeService("ReplicatedStorage", ClassType::ReplicatedStorage);
+    m_serverStorage     = makeService("ServerStorage",     ClassType::ServerStorage);
 
     m_registry.emplace<LightingComponent>(m_lighting);
     m_registry.emplace<SoundServiceComponent>(m_soundService);
@@ -266,6 +373,8 @@ void World::ResetEmpty() {
     AppendChild(m_dataModel, m_lighting);
     AppendChild(m_dataModel, m_soundService);
     AppendChild(m_dataModel, m_starterGui);
+    AppendChild(m_dataModel, m_replicatedStorage);
+    AppendChild(m_dataModel, m_serverStorage);
 }
 
 void World::AssignUuid(entt::entity entity, uint64_t uuid) {
@@ -400,6 +509,40 @@ void World::PopulateDefaultScene() {
         m_registry.get<PhysicsBodyComponent>(pillarR).anchored = true;
     }
 
+    // Tagged "Enemy" target dummies around the arena for Phase 8B Shockwave Slam!
+    const glm::vec3 enemyPositions[] = {
+        {-3.5f, 1.0f, -4.5f},
+        { 0.0f, 1.0f, -6.0f},
+        { 3.5f, 1.0f, -4.5f},
+        {-4.2f, 1.0f, -1.0f},
+        { 4.2f, 1.0f, -1.0f},
+    };
+    for (int i = 0; i < 5; ++i) {
+        entt::entity enemy = CreateInstance(ClassType::Part, "EnemyDummy" + std::to_string(i + 1), m_workspace);
+        auto& tr = m_registry.get<TransformComponent>(enemy);
+        tr.position = enemyPositions[i];
+        tr.size = glm::vec3(1.2f, 2.0f, 1.2f);
+        m_registry.get<PartComponent>(enemy).color = glm::vec3(0.92f, 0.24f, 0.42f);
+        auto& phys = m_registry.get<PhysicsBodyComponent>(enemy);
+        phys.anchored = false;
+        phys.friction = 0.5f;
+        phys.restitution = 0.25f;
+        m_registry.emplace<TagsComponent>(enemy, TagsComponent{{"Enemy"}});
+    }
+
+    // ReplicatedStorage template prefab for Shockwave Slam rings
+    entt::entity ringTemplate = CreateInstance(ClassType::Part, "ShockwaveRingTemplate", m_replicatedStorage);
+    {
+        auto& tr = m_registry.get<TransformComponent>(ringTemplate);
+        tr.size = glm::vec3(1.5f, 0.28f, 1.5f);
+        auto& pc = m_registry.get<PartComponent>(ringTemplate);
+        pc.color = glm::vec3(0.22f, 0.91f, 1.0f);
+        pc.transparency = 0.15f;
+        auto& phys = m_registry.get<PhysicsBodyComponent>(ringTemplate);
+        phys.anchored = true;
+        phys.canCollide = false;
+    }
+
     // Scripts
     entt::entity hudScript = CreateInstance(ClassType::Script, "HudCombatScript", m_workspace);
     m_registry.get<ScriptComponent>(hudScript).source = kDefaultHudCombatScript;
@@ -408,6 +551,9 @@ void World::PopulateDefaultScene() {
     m_registry.get<ScriptComponent>(dayScript).source = kDefaultDayCycleScript;
     m_registry.get<ScriptComponent>(dayScript).enabled = false;
     ToggleAero(*this);
+
+    entt::entity slamScript = CreateInstance(ClassType::Script, "ShockwaveSlamScript", m_workspace);
+    m_registry.get<ScriptComponent>(slamScript).source = kDefaultShockwaveSlamScript;
 
     UpdateTransforms();
 }
@@ -449,6 +595,10 @@ entt::entity World::CreateInstance(ClassType type, const std::string& name, entt
         ScriptComponent sc;
         sc.source = "-- New Luau Script\nprint(\"Hello from \" .. script.Name)\n";
         m_registry.emplace<ScriptComponent>(e, std::move(sc));
+    } else if (type == ClassType::ModuleScript) {
+        ScriptComponent sc;
+        sc.source = "-- New Luau ModuleScript\nlocal module = {}\n\nreturn module\n";
+        m_registry.emplace<ScriptComponent>(e, std::move(sc));
     }
 
     m_registry.emplace<TransformComponent>(e, tr);
@@ -470,8 +620,9 @@ entt::entity World::CreateInstanceByClassName(std::string_view className, entt::
     if (className == "VfxSystem") return CreateInstance(ClassType::VfxSystem, "VfxSystem", parent);
     if (className == "Sound")     return CreateInstance(ClassType::Sound, "Sound", parent);
     if (className == "ScreenGui") return CreateInstance(ClassType::ScreenGui, "ScreenGui", parent);
-    if (className == "Script")    return CreateInstance(ClassType::Script, "Script", parent);
-    if (className == "Folder")    return CreateInstance(ClassType::Folder, "Folder", parent);
+    if (className == "Script")       return CreateInstance(ClassType::Script, "Script", parent);
+    if (className == "ModuleScript") return CreateInstance(ClassType::ModuleScript, "ModuleScript", parent);
+    if (className == "Folder")       return CreateInstance(ClassType::Folder, "Folder", parent);
     return entt::null;
 }
 
@@ -602,6 +753,8 @@ entt::entity World::CloneEntity(entt::entity source, entt::entity newParent) {
     if (auto* sg   = m_registry.try_get<ScreenGuiComponent>(source))   m_registry.emplace<ScreenGuiComponent>(dst, *sg);
     if (auto* phys = m_registry.try_get<PhysicsBodyComponent>(source)) m_registry.emplace<PhysicsBodyComponent>(dst, *phys);
     if (auto* sc   = m_registry.try_get<ScriptComponent>(source))      m_registry.emplace<ScriptComponent>(dst, *sc);
+    if (auto* attr = m_registry.try_get<AttributesComponent>(source))  m_registry.emplace<AttributesComponent>(dst, *attr);
+    if (auto* tags = m_registry.try_get<TagsComponent>(source))        m_registry.emplace<TagsComponent>(dst, *tags);
 
     if (newParent != entt::null && IsValid(newParent)) AppendChild(newParent, dst);
     for (entt::entity child : GetChildren(source)) CloneEntity(child, dst);
@@ -621,6 +774,28 @@ entt::entity World::FindFirstChild(entt::entity parent, std::string_view name, b
     return entt::null;
 }
 
+entt::entity World::FindFirstChildOfClass(entt::entity parent, std::string_view className) const {
+    if (!IsValid(parent)) return entt::null;
+    const auto& hp = m_registry.get<HierarchyComponent>(parent);
+    for (entt::entity c = hp.firstChild; c != entt::null; c = m_registry.get<HierarchyComponent>(c).nextSibling) {
+        if (ClassTypeToString(m_registry.get<InstanceComponent>(c).classType) == className) return c;
+    }
+    return entt::null;
+}
+
+entt::entity World::FindFirstChildWhichIsA(entt::entity parent, std::string_view className, bool recursive) const {
+    if (!IsValid(parent)) return entt::null;
+    const auto& hp = m_registry.get<HierarchyComponent>(parent);
+    for (entt::entity c = hp.firstChild; c != entt::null; c = m_registry.get<HierarchyComponent>(c).nextSibling) {
+        if (IsClassA(m_registry.get<InstanceComponent>(c).classType, className)) return c;
+        if (recursive) {
+            entt::entity found = FindFirstChildWhichIsA(c, className, true);
+            if (found != entt::null) return found;
+        }
+    }
+    return entt::null;
+}
+
 std::vector<entt::entity> World::GetChildren(entt::entity parent) const {
     std::vector<entt::entity> out;
     if (!IsValid(parent)) return out;
@@ -628,6 +803,36 @@ std::vector<entt::entity> World::GetChildren(entt::entity parent) const {
     out.reserve(hp.childCount);
     for (entt::entity c = hp.firstChild; c != entt::null; c = m_registry.get<HierarchyComponent>(c).nextSibling) {
         out.push_back(c);
+    }
+    return out;
+}
+
+std::vector<entt::entity> World::GetDescendants(entt::entity parent) const {
+    std::vector<entt::entity> out;
+    if (!IsValid(parent)) return out;
+    auto collect = [&](auto&& self, entt::entity node) -> void {
+        const auto& hp = m_registry.get<HierarchyComponent>(node);
+        for (entt::entity c = hp.firstChild; c != entt::null; c = m_registry.get<HierarchyComponent>(c).nextSibling) {
+            out.push_back(c);
+            self(self, c);
+        }
+    };
+    collect(collect, parent);
+    return out;
+}
+
+std::string World::GetFullName(entt::entity entity) const {
+    if (!IsValid(entity)) return "";
+    std::vector<std::string> parts;
+    for (entt::entity curr = entity; curr != entt::null && IsValid(curr);
+         curr = m_registry.get<HierarchyComponent>(curr).parent) {
+        if (curr == m_dataModel && !parts.empty()) break;
+        parts.push_back(m_registry.get<InstanceComponent>(curr).name);
+    }
+    std::string out;
+    for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
+        if (!out.empty()) out += '.';
+        out += *it;
     }
     return out;
 }
@@ -741,13 +946,17 @@ void World::CloneTo(World& dst) const {
         if (const auto* lc   = m_registry.try_get<LightingComponent>(srcEnt))    dst.m_registry.emplace<LightingComponent>(dstEnt, *lc);
         if (const auto* ss   = m_registry.try_get<SoundServiceComponent>(srcEnt))dst.m_registry.emplace<SoundServiceComponent>(dstEnt, *ss);
         if (const auto* sc   = m_registry.try_get<ScriptComponent>(srcEnt))      dst.m_registry.emplace<ScriptComponent>(dstEnt, *sc);
+        if (const auto* attr = m_registry.try_get<AttributesComponent>(srcEnt))  dst.m_registry.emplace<AttributesComponent>(dstEnt, *attr);
+        if (const auto* tags = m_registry.try_get<TagsComponent>(srcEnt))        dst.m_registry.emplace<TagsComponent>(dstEnt, *tags);
     }
 
-    dst.m_dataModel    = mapEnt(m_dataModel);
-    dst.m_workspace    = mapEnt(m_workspace);
-    dst.m_lighting     = mapEnt(m_lighting);
-    dst.m_soundService = mapEnt(m_soundService);
-    dst.m_starterGui   = mapEnt(m_starterGui);
+    dst.m_dataModel         = mapEnt(m_dataModel);
+    dst.m_workspace         = mapEnt(m_workspace);
+    dst.m_lighting          = mapEnt(m_lighting);
+    dst.m_soundService      = mapEnt(m_soundService);
+    dst.m_starterGui        = mapEnt(m_starterGui);
+    dst.m_replicatedStorage = mapEnt(m_replicatedStorage);
+    dst.m_serverStorage     = mapEnt(m_serverStorage);
     dst.UpdateTransforms();
 }
 

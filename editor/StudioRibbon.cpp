@@ -10,6 +10,7 @@
 
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
+#include "engine/project/AiContext.hpp"
 
 namespace lego {
 
@@ -24,6 +25,7 @@ constexpr InsertableClass kClasses[] = {
     {ClassType::EmissiveLight, "EmissiveLight", "Soft spherical emitter"},
     {ClassType::SpotLight, "SpotLight", "A cone along local -Z"},
     {ClassType::Script, "Script", "Luau code"},
+    {ClassType::ModuleScript, "ModuleScript", "Reusable Luau module loaded via require()"},
     {ClassType::Folder, "Folder", "Keeps things together"},
     {ClassType::VfxSystem, "VfxSystem", "Particles and effects"},
     {ClassType::Sound, "Sound", "Music or a 3D sound"},
@@ -144,6 +146,14 @@ void StudioApp::DrawMainMenu() {
     DrawCollabMenu();
     if (ImGui::BeginMenu("Layout")) {
         if (ImGui::MenuItem("Reset Studio Dock Layout")) m_dockLayoutBuilt = false;
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Help")) {
+        if (ImGui::MenuItem("Copy AI Prompt")) {
+            ImGui::SetClipboardText(kAiContextMarkdown);
+            ShowPill("AI Prompt copied to clipboard!");
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copies AI_CONTEXT.md so any AI chat can write Roblox Luau for this engine");
         ImGui::EndMenu();
     }
 
@@ -433,6 +443,7 @@ void StudioApp::DrawCommandPalette() {
         rows.push_back({Keybinds::Info(a).label, m_keys.Text(a), Icon::None, 0, [this, a] { RunAction(a); }});
     }
     if (kShowThemeMenus) for (const Theme& t : ThemeManager::Presets()) rows.push_back({"Theme: " + t.name, "", Icon::Palette, 0, [this, t] { m_themes.Use(t); m_appearanceChanged = m_settingsChanged = true; }});
+    rows.push_back({"Help: Copy AI Prompt", "", Icon::Copy, 0, [this] { ImGui::SetClipboardText(kAiContextMarkdown); ShowPill("AI Prompt copied to clipboard!"); }});
     if (!m_isPlaying && !IsGuest() && !m_paletteText.empty()) for (const std::string& path : m_project.ListScenes()) rows.push_back({"Open " + path, "", Icon::File, 0, [this, path] { OpenSceneGuarded(path); }});
     std::erase_if(rows, [&](const Row& r) { return !ContainsText(r.text, m_paletteText); });
 

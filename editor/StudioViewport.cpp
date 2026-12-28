@@ -60,6 +60,13 @@ static void DrawBoxLines(ImDrawList* draw, const glm::mat4& viewProj, ImVec2 min
 // -----------------------------------------------------------------------------
 
 void StudioApp::UpdateCameraInput(bool lockedCursor) {
+    // Once a Play Mode script drives workspace.CurrentCamera, yield camera & RMB completely to the game.
+    if (m_isPlaying && m_scriptMovedCamera) {
+        m_isFlying = false;
+        m_panning = false;
+        return;
+    }
+
     const ImGuiIO& io = ImGui::GetIO();
     auto down = [](ImGuiKey key) { return ImGui::IsKeyDown(key) ? 1.0f : 0.0f; };
 

@@ -238,6 +238,7 @@ add_library(LegoEngineCore STATIC
     engine/game/GameManifest.cpp
     engine/input/InputService.hpp
     engine/input/InputService.cpp
+    engine/project/AiContext.hpp
     engine/project/Project.hpp
     engine/project/Project.cpp
     engine/physics/PhysicsWorld.hpp
@@ -261,6 +262,12 @@ add_library(LegoEngineCore STATIC
     engine/scene/SceneSerializer.cpp
     engine/script/LuaEngine.hpp
     engine/script/LuaEngine.cpp
+    engine/scripting/EnumRegistry.hpp
+    engine/scripting/EnumRegistry.cpp
+    engine/scripting/TaskScheduler.hpp
+    engine/scripting/TaskScheduler.cpp
+    engine/scripting/TweenService.hpp
+    engine/scripting/TweenService.cpp
 )
 target_include_directories(LegoEngineCore
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}
@@ -401,4 +408,13 @@ if(LEGO_LIGHTING_TESTS)
     target_link_libraries(LightingSmoke PRIVATE LegoEngineCore)
     target_compile_definitions(LightingSmoke PRIVATE LEGO_EDITOR=0)
     add_test(NAME LightingSmoke COMMAND LightingSmoke)
+endif()
+
+# ------------------------------------------------------------------------------
+# Headless Runtime Verification Tests: LegoRuntimeTests
+# ------------------------------------------------------------------------------
+add_executable(LegoRuntimeTests tests/phase8a_test_runner.cpp)
+target_link_libraries(LegoRuntimeTests PRIVATE LegoEngineCore)
+if(MSVC)
+    target_compile_options(LegoRuntimeTests PRIVATE /W3 /utf-8)
 endif()

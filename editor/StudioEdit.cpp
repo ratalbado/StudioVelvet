@@ -171,7 +171,8 @@ void StudioApp::Select(entt::entity entity) {
     World& w = ActiveWorld();
     if (!w.IsValid(entity)) { m_selection.Clear(); return; }
     m_selection.Set(w.GetUuid(entity));
-    if (w.Registry().get<InstanceComponent>(entity).classType == ClassType::Script) { m_activeScript = entity; m_activeFile = -1; }
+    const ClassType cls = w.Registry().get<InstanceComponent>(entity).classType;
+    if (cls == ClassType::Script || cls == ClassType::ModuleScript) { m_activeScript = entity; m_activeFile = -1; }
 }
 
 const CollabUser* StudioApp::AnyLockedByTeammate(const std::vector<entt::entity>& roots) const {

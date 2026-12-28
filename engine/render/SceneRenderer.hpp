@@ -69,6 +69,8 @@ private:
     GLuint GetOrLoadCustomProgram(const std::string& vertPath, const std::string& fragPath);
 
     void InitShadowMap();
+    void InitPrimitiveShapes();
+    void DrawPartShape(int shape) const;
     glm::mat4 ComputeLightSpaceMatrix(const LightingComponent& lighting, const glm::vec3& cameraPos) const;
     void UploadSkinningUniforms(GLuint program, const CustomMeshDraw& mesh, bool isCustomMesh) const;
     void RenderShadowPass(World& world, const glm::mat4& lightSpace);
@@ -81,8 +83,7 @@ private:
         float elapsedTime
     ) const;
 
-    GLuint m_sky=0, m_lights=0, m_panorama=0, m_ball=0, m_ballBuffer=0;
-    GLsizei m_ballCount=0;
+    GLuint m_sky=0, m_lights=0, m_panorama=0;
     int m_lightCount=0;
     GLuint m_waterNoise=0, m_cloudAtlas=0, m_detail=0;
     GLuint m_opaqueColor=0, m_opaqueDepth=0;
@@ -98,12 +99,21 @@ private:
     GLuint m_gridProgram    = 0;
     GLuint m_lineProgram    = 0;
 
-    GLuint m_cubeVao     = 0;
-    GLuint m_cubeVbo     = 0;
-    GLuint m_gridVao     = 0;
-    GLuint m_gridVbo     = 0;
-    GLuint m_wireCubeVao = 0;
-    GLuint m_wireCubeVbo = 0;
+    GLuint  m_cubeVao        = 0;
+    GLuint  m_cubeVbo        = 0;
+    GLuint  m_sphereVao      = 0;
+    GLuint  m_sphereVbo      = 0;
+    GLsizei m_sphereVerts    = 0;
+    GLuint  m_cylinderVao    = 0;
+    GLuint  m_cylinderVbo    = 0;
+    GLsizei m_cylinderVerts  = 0;
+    GLuint  m_wedgeVao       = 0;
+    GLuint  m_wedgeVbo       = 0;
+    GLsizei m_wedgeVerts     = 0;
+    GLuint  m_gridVao        = 0;
+    GLuint  m_gridVbo        = 0;
+    GLuint  m_wireCubeVao    = 0;
+    GLuint  m_wireCubeVbo    = 0;
 
     GLuint m_whiteTex  = 0;
     GLuint m_shadowFbo = 0;

@@ -201,6 +201,138 @@ std::string AssetFolderForFile(const fs::path& file) {
     return "assets";
 }
 
+namespace {
+
+std::string ToLowerStr(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+const std::vector<const char*>& ExtensionsForKind(AssetKind kind) {
+    static const std::vector<const char*> kShader  = {".vert", ".frag", ".glsl"};
+    static const std::vector<const char*> kModel   = {".glb", ".gltf"};
+    static const std::vector<const char*> kAudio   = {".wav", ".mp3", ".ogg", ".flac"};
+    static const std::vector<const char*> kUi      = {".rml"};
+    static const std::vector<const char*> kScript  = {".lua", ".luau"};
+    static const std::vector<const char*> kTexture = {".png", ".jpg", ".jpeg", ".tga", ".bmp"};
+    static const std::vector<const char*> kVfx     = {".vfx.json"};
+    switch (kind) {
+        case AssetKind::Shader:    return kShader;
+        case AssetKind::Model:     return kModel;
+        case AssetKind::Audio:     return kAudio;
+        case AssetKind::Ui:        return kUi;
+        case AssetKind::Script:    return kScript;
+        case AssetKind::Texture:   return kTexture;
+        case AssetKind::VfxPreset: return kVfx;
+    }
+    return kAudio;
+}
+
+bool MatchesKindExtension(const std::string& lowerName, AssetKind kind) {
+    for (const char* ext : ExtensionsForKind(kind)) {
+        if (lowerName.ends_with(ext)) return true;
+    }
+    return false;
+}
+
+std::string StripAssetExtension(const std::string& filename) {
+    const std::string low = ToLowerStr(filename);
+    if (low.ends_with(".vfx.json"))   return filename.substr(0, filename.size() - 9);
+    if (low.ends_with(".scene.json")) return filename.substr(0, filename.size() - 11);
+    const size_t dot = filename.rfind('.');
+    return (dot != std::string::npos && dot > 0) ? filename.substr(0, dot) : filename;
+}
+
+} // namespace
+
+std::string AssetDisplayName(const std::string& path) {
+    if (path.empty()) return "None";
+    if (path == "__procedural_hero__") return "Built-in Hero";
+    if (path == "__preset_anime_slash__" || path == "AnimeSlash") return "Built-in AnimeSlash";
+    if (path == "__preset_impact_explosion__" || path == "ImpactExplosion") return "Built-in ImpactExplosion";
+    const std::string file = PathToUtf8(PathFromUtf8(path).filename());
+    return StripAssetExtension(file);
+}
+
+std::string ResolveAssetPath(const std::string& nameOrPath, AssetKind kind) {
+    if (nameOrPath.empty() || IsBuiltInAsset(nameOrPath)) return nameOrPath;
+    if (kind == AssetKind::VfxPreset && (nameOrPath == "AnimeSlash" || nameOrPath == "ImpactExplosion")) {
+        return nameOrPath;
+    }
+
+    std::error_code ec;
+    const fs::path direct = PathFromUtf8(nameOrPath);
+    if (fs::is_regular_file(direct, ec)) return nameOrPath;
+
+    const fs::path cwd = fs::current_path(ec);
+    if (ec) return nameOrPath;
+
+    const fs::path kindDir = cwd / AssetFolder(kind);
+    const auto& exts = ExtensionsForKind(kind);
+
+    // 1. Direct lookup inside AssetFolder(kind) with or without extension (e.g. "anime_slash" -> "assets/audio/anime_slash.wav")
+    if (fs::is_regular_file(kindDir / direct, ec)) {
+        return PathToUtf8((fs::path(AssetFolder(kind)) / direct).lexically_normal());
+    }
+    for (const char* ext : exts) {
+        const fs::path candidate = kindDir / PathFromUtf8(nameOrPath + ext);
+        if (fs::is_regular_file(candidate, ec)) {
+            return PathToUtf8((fs::path(AssetFolder(kind)) / PathFromUtf8(nameOrPath + ext)).lexically_normal());
+        }
+    }
+
+    // 2. Recursive case-insensitive filename or stem match inside AssetFolder(kind), then assets/
+    const std::string needle = ToLowerStr(StripAssetExtension(PathToUtf8(direct.filename())));
+    const std::string needleFile = ToLowerStr(PathToUtf8(direct.filename()));
+    const fs::path searchDirs[] = { kindDir, cwd / "assets" };
+    for (const fs::path& dir : searchDirs) {
+        if (!fs::is_directory(dir, ec)) continue;
+        fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code entryEc;
+            if (!it->is_regular_file(entryEc)) continue;
+            const std::string fname = PathToUtf8(it->path().filename());
+            const std::string lowerFname = ToLowerStr(fname);
+            if (!MatchesKindExtension(lowerFname, kind)) continue;
+            if (lowerFname == needleFile || ToLowerStr(StripAssetExtension(fname)) == needle) {
+                std::string rel = PathToUtf8(it->path().lexically_relative(cwd));
+                std::replace(rel.begin(), rel.end(), '\\', '/');
+                return rel;
+            }
+        }
+    }
+
+    return nameOrPath;
+}
+
+std::vector<std::string> ListProjectAssets(const fs::path& projectRoot, AssetKind kind) {
+    std::vector<std::string> results;
+    if (projectRoot.empty()) return results;
+    std::error_code ec;
+    const fs::path searchDirs[] = { projectRoot / AssetFolder(kind), projectRoot / "assets" };
+    for (size_t i = 0; i < 2; ++i) {
+        if (i == 1 && kind == AssetKind::Script) break;
+        const fs::path& dir = searchDirs[i];
+        if (!fs::is_directory(dir, ec)) continue;
+        fs::recursive_directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code entryEc;
+            if (!it->is_regular_file(entryEc)) continue;
+            const std::string fname = PathToUtf8(it->path().filename());
+            if (!MatchesKindExtension(ToLowerStr(fname), kind)) continue;
+            std::string rel = PathToUtf8(it->path().lexically_relative(projectRoot));
+            std::replace(rel.begin(), rel.end(), '\\', '/');
+            if (std::find(results.begin(), results.end(), rel) == results.end()) {
+                results.push_back(std::move(rel));
+            }
+        }
+    }
+    std::sort(results.begin(), results.end(), [](const std::string& a, const std::string& b) {
+        return ToLowerStr(AssetDisplayName(a)) < ToLowerStr(AssetDisplayName(b));
+    });
+    return results;
+}
+
 void ForEachAssetPath(World& world, entt::entity e, const AssetPathVisitor& visit) {
     auto& reg = world.Registry();
     if (auto* c = reg.try_get<PartComponent>(e)) {

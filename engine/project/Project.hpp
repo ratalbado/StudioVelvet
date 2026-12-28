@@ -71,6 +71,16 @@ enum class AssetKind { Shader, Model, Audio, Ui, Script, Texture, VfxPreset };
 const char* AssetFolder(AssetKind kind);
 std::string AssetFolderForFile(const std::filesystem::path& file); // Picked by extension, for imports
 
+// Resolves a bare asset name ("anime_slash", "mgr_sword_slash", "hero") or relative path
+// inside the active working directory / project folder without requiring folder prefixes or extensions.
+std::string ResolveAssetPath(const std::string& nameOrPath, AssetKind kind);
+
+// Friendly short name for UI display ("assets/audio/anime_slash.wav" -> "anime_slash").
+std::string AssetDisplayName(const std::string& path);
+
+// Lists all matching project-relative assets of `kind` under `projectRoot`, sorted cleanly.
+std::vector<std::string> ListProjectAssets(const std::filesystem::path& projectRoot, AssetKind kind);
+
 using AssetPathVisitor = std::function<void(std::string& path, AssetKind kind)>;
 void ForEachAssetPath(World& world, entt::entity entity, const AssetPathVisitor& visit);
 

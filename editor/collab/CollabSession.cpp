@@ -243,7 +243,7 @@ void CollabSession::Update(const CollabLocalState& local, float dt) {
     std::unordered_set<uint64_t> wanted;
     auto want = [&](uint64_t id) {
         const entt::entity e = m_world.FindByUuid(id);
-        const bool shared = e != entt::null && (e == m_world.GetDataModel() || e == m_world.GetWorkspace() || e == m_world.GetStarterGui());
+        const bool shared = e != entt::null && (e == m_world.GetDataModel() || e == m_world.GetWorkspace() || e == m_world.GetStarterGui() || e == m_world.GetReplicatedStorage() || e == m_world.GetServerStorage());
         if (id != 0 && !shared && wants.size() < kMaxLocks && wanted.insert(id).second) wants.push_back(id);
     };
     want(m_local.selected);

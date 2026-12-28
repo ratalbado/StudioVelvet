@@ -125,6 +125,7 @@ private:
     void DrawLightingStudio();
     void DrawPropertyRows(World& w, entt::entity entity);
     void DrawVfxInspector(World& w, entt::entity entity, VfxSystemComponent& vfx);
+    bool DrawAssetPicker(std::string& value, AssetKind kind, bool allowBuiltIns = false);
     template <typename C, typename T, typename Draw> bool PropertyRow(const char* label, T C::*member, Draw&& draw);
     bool BeginPropertyRow(const char* label, bool mixed = false);
     bool EndPropertyRow(bool canReset, const char* label); // True if the reset button was pressed
@@ -185,6 +186,8 @@ private:
     void InsertAsset(const std::string& path);
     std::string ImportFile(const std::filesystem::path& source, const std::string& folder); // Returns the new path
     void ImportFiles(const std::vector<std::filesystem::path>& files);
+    void ImportSfxIntoSoundService(const std::vector<std::filesystem::path>& files);
+    bool ApplyAssetToEntity(entt::entity entity, const std::string& path);
     int  LoadTextFile(const std::string& path); // Index into m_openFiles, -1 on failure
     bool SaveTextFile(OpenTextFile& file);
     bool SaveAllFiles();

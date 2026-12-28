@@ -10,6 +10,7 @@
 
 #include "engine/core/Json.hpp"
 #include "engine/core/Log.hpp"
+#include "engine/project/Project.hpp"
 
 namespace lego {
 
@@ -313,7 +314,8 @@ bool LoadVfxPresetFile(const std::string& path, VfxSystemComponent& outSys) {
         return true;
     }
 
-    std::ifstream in(path, std::ios::binary);
+    const std::string resolved = ResolveAssetPath(path, AssetKind::VfxPreset);
+    std::ifstream in(resolved, std::ios::binary);
     if (!in) {
         Logger::Error("Could not open VFX preset: " + path);
         return false;
@@ -321,11 +323,11 @@ bool LoadVfxPresetFile(const std::string& path, VfxSystemComponent& outSys) {
     std::ostringstream ss;
     ss << in.rdbuf();
     if (!DeserializeVfxSystemFromJson(ss.str(), outSys)) {
-        Logger::Error("Invalid VFX preset JSON: " + path);
+        Logger::Error("Invalid VFX preset JSON: " + resolved);
         return false;
     }
-    outSys.presetPath = path;
-    Logger::Info("Loaded VFX preset: " + path);
+    outSys.presetPath = resolved;
+    Logger::Info("Loaded VFX preset: " + resolved);
     return true;
 }
 

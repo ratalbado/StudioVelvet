@@ -110,15 +110,18 @@ Icon IconFor(ClassType type) {
         case ClassType::DataModel:    return Icon::Game;
         case ClassType::Workspace:    return Icon::Workspace;
         case ClassType::Lighting:     return Icon::Lighting;
-        case ClassType::SoundService: return Icon::SoundService;
-        case ClassType::StarterGui:   return Icon::StarterGui;
-        case ClassType::Folder:       return Icon::Folder;
+        case ClassType::SoundService:      return Icon::SoundService;
+        case ClassType::StarterGui:        return Icon::StarterGui;
+        case ClassType::ReplicatedStorage: return Icon::ReplicatedStorage;
+        case ClassType::ServerStorage:     return Icon::ServerStorage;
+        case ClassType::Folder:            return Icon::Folder;
         case ClassType::Part:         return Icon::Part;
         case ClassType::MeshPart:     return Icon::MeshPart;
         case ClassType::VfxSystem:    return Icon::Vfx;
         case ClassType::Sound:        return Icon::Sound;
         case ClassType::ScreenGui:    return Icon::ScreenGui;
         case ClassType::Script:       return Icon::Script;
+        case ClassType::ModuleScript: return Icon::ModuleScript;
     }
     return Icon::File;
 }
@@ -129,15 +132,18 @@ ImVec4 IconColor(ClassType type, bool light) {
         case ClassType::DataModel:    c = {0.70f, 0.75f, 0.85f, 1.0f}; break;
         case ClassType::Workspace:    c = {0.36f, 0.80f, 0.52f, 1.0f}; break;
         case ClassType::Lighting:     c = {1.00f, 0.80f, 0.30f, 1.0f}; break;
-        case ClassType::SoundService: c = {0.38f, 0.86f, 0.70f, 1.0f}; break;
-        case ClassType::StarterGui:   c = {0.94f, 0.52f, 0.82f, 1.0f}; break;
-        case ClassType::Folder:       c = {0.96f, 0.76f, 0.36f, 1.0f}; break;
+        case ClassType::SoundService:      c = {0.38f, 0.86f, 0.70f, 1.0f}; break;
+        case ClassType::StarterGui:        c = {0.94f, 0.52f, 0.82f, 1.0f}; break;
+        case ClassType::ReplicatedStorage: c = {0.42f, 0.84f, 0.96f, 1.0f}; break;
+        case ClassType::ServerStorage:     c = {0.62f, 0.74f, 0.96f, 1.0f}; break;
+        case ClassType::Folder:            c = {0.96f, 0.76f, 0.36f, 1.0f}; break;
         case ClassType::Part:         c = {0.38f, 0.70f, 0.98f, 1.0f}; break;
         case ClassType::MeshPart:     c = {0.32f, 0.86f, 0.80f, 1.0f}; break;
         case ClassType::VfxSystem:    c = {1.00f, 0.55f, 0.26f, 1.0f}; break;
         case ClassType::Sound:        c = {0.52f, 0.90f, 0.56f, 1.0f}; break;
         case ClassType::ScreenGui:    c = {0.96f, 0.62f, 0.86f, 1.0f}; break;
         case ClassType::Script:       c = {0.72f, 0.58f, 0.98f, 1.0f}; break;
+        case ClassType::ModuleScript: c = {0.46f, 0.72f, 1.00f, 1.0f}; break;
     }
     return light ? ImVec4(c.x * 0.68f, c.y * 0.68f, c.z * 0.72f, 1.0f) : c;
 }
@@ -190,6 +196,8 @@ void DrawIcon(ImDrawList* draw, Icon icon, ImVec2 center, float size, ImU32 colo
             break;
         case Icon::SoundService: line(3, 6.5f, 3, 9.5f); line(5.5f, 4, 5.5f, 12); line(8, 2, 8, 14); line(10.5f, 5, 10.5f, 11); line(13, 6.8f, 13, 9.2f); break;
         case Icon::StarterGui: case Icon::Layout: rect(2, 3, 14, 13, 1.5f, icon == Icon::StarterGui); line(2, 6, 14, 6); line(6.2f, 6, 6.2f, 13); break;
+        case Icon::ReplicatedStorage: rect(2.2f, 2.6f, 10.6f, 10.4f, 1.4f, true); rect(5.4f, 5.6f, 13.8f, 13.4f, 1.4f, true); break;
+        case Icon::ServerStorage: rect(2.4f, 2.2f, 13.6f, 6.0f, 1.0f, true); rect(2.4f, 6.8f, 13.6f, 10.4f, 1.0f, true); rect(2.4f, 11.2f, 13.6f, 14.4f, 1.0f, true); dot(4.4f, 4.1f, 0.7f); dot(4.4f, 8.6f, 0.7f); dot(4.4f, 12.8f, 0.7f); break;
         case Icon::Folder: case Icon::Open:
             path({{2, 13}, {2, 3.5f}, {6, 3.5f}, {7.5f, 5.3f}, {14, 5.3f}, {14, 13}}, true, true);
             if (icon == Icon::Open) path({{8, 11.6f}, {8, 7.6f}, {6.2f, 9.4f}}, false), line(8, 7.6f, 9.8f, 9.4f);
@@ -205,6 +213,7 @@ void DrawIcon(ImDrawList* draw, Icon icon, ImVec2 center, float size, ImU32 colo
         case Icon::Sound: line(6, 11.8f, 6, 3.2f); line(6, 3.2f, 12.6f, 2); line(12.6f, 2, 12.6f, 10.4f); line(6, 5.4f, 12.6f, 4.2f); dot(4.4f, 12, 2.0f); dot(11, 10.7f, 2.0f); break;
         case Icon::ScreenGui: rect(1.8f, 2.6f, 14.2f, 11, 1.4f, true); line(5.5f, 13.6f, 10.5f, 13.6f); line(8, 11, 8, 13.6f); rect(4, 5, 8, 7.6f, 0.5f); line(10, 5.4f, 12, 5.4f); break;
         case Icon::Script: path({{3.5f, 1.8f}, {12.5f, 1.8f}, {12.5f, 14.2f}, {3.5f, 14.2f}}, true, true); line(5.6f, 5, 10.4f, 5); line(5.6f, 8, 10.4f, 8); line(5.6f, 11, 8.6f, 11); break;
+        case Icon::ModuleScript: path({{3.0f, 2.0f}, {13.0f, 2.0f}, {13.0f, 14.0f}, {3.0f, 14.0f}}, true, true); path({{8, 4.4f}, {11.2f, 6.2f}, {11.2f, 9.8f}, {8, 11.6f}, {4.8f, 9.8f}, {4.8f, 6.2f}}, true, true); line(8, 8.0f, 8, 11.6f); line(4.8f, 6.2f, 8, 8.0f); line(11.2f, 6.2f, 8, 8.0f); break;
         case Icon::Select: path({{3.5f, 1.8f}, {3.5f, 12.8f}, {6.4f, 10.2f}, {8.4f, 14.2f}, {10.4f, 13.2f}, {8.5f, 9.4f}, {12.3f, 9.2f}}, true); break;
         case Icon::Move:
             line(8, 3, 8, 13); line(3, 8, 13, 8);

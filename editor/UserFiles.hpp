@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "engine/project/Project.hpp"
+
 namespace lego {
 
 // %APPDATA%/LegoStudio on Windows, ~/.config/LegoStudio elsewhere. Set LEGO_STUDIO_CONFIG_DIR to override.
@@ -60,6 +62,8 @@ bool HasFileDialogs();
 std::filesystem::path PickFolder(const char* title);
 std::filesystem::path PickProjectFile();
 std::vector<std::filesystem::path> PickFilesToImport();
+std::vector<std::filesystem::path> PickAudioFilesToImport();
+std::filesystem::path PickAssetFile(AssetKind kind);
 std::filesystem::path PickPictureFile();
 std::filesystem::path PickFontFile();
 std::filesystem::path PickThemeFile();

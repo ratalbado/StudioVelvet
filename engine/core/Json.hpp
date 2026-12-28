@@ -42,6 +42,9 @@ struct JsonValue {
     float AsFloat(float fallback) const {
         return kind == Kind::Number ? static_cast<float>(num) : fallback;
     }
+    double AsDouble(double fallback) const {
+        return kind == Kind::Number ? num : fallback;
+    }
     int AsInt(int fallback) const {
         if (kind != Kind::Number || !(num >= -2147483648.0 && num <= 2147483647.0)) return fallback;
         return static_cast<int>(num);
@@ -250,10 +253,17 @@ private:
     }
 };
 
-// Shortest text that reads back as exactly the same float. JSON has no NaN/Infinity, so those become 0.
+// Shortest text that reads back as exactly the same float/double. JSON has no NaN/Infinity, so those become 0.
 inline std::string JsonNumber(float v) {
     if (!std::isfinite(v)) return "0";
     char buf[32];
+    const auto result = std::to_chars(buf, buf + sizeof(buf), v);
+    return std::string(buf, result.ptr);
+}
+
+inline std::string JsonNumber(double v) {
+    if (!std::isfinite(v)) return "0";
+    char buf[48];
     const auto result = std::to_chars(buf, buf + sizeof(buf), v);
     return std::string(buf, result.ptr);
 }
