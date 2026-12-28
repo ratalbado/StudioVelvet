@@ -2,7 +2,7 @@
 
 #include <iostream>
 
-namespace lego {
+namespace velvet {
 
 std::mutex Logger::s_mutex;
 std::vector<LogEntry> Logger::s_entries;
@@ -18,13 +18,13 @@ void Logger::Log(LogLevel level, std::string_view message) {
 
     switch (level) {
         case LogLevel::Info:
-            std::cout << "[INFO] " << message << '\n';
+            std::cout << "[Velvet] " << message << '\n';
             break;
         case LogLevel::Warning:
-            std::cout << "[WARN] " << message << '\n';
+            std::cout << "[Velvet] Warning: " << message << '\n';
             break;
         case LogLevel::Error:
-            std::cerr << "[ERROR] " << message << '\n';
+            std::cerr << "[Velvet] Error: " << message << '\n';
             break;
     }
 }
@@ -43,4 +43,4 @@ void Logger::Clear() {
     s_entries.clear();
 }
 
-} // namespace lego
+} // namespace velvet

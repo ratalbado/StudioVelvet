@@ -13,7 +13,7 @@
 #include "engine/ecs/World.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 
-namespace lego {
+namespace velvet {
 
 // Draw info provided by AnimationManager for .glb / procedural skinned MeshParts.
 struct CustomMeshDraw {
@@ -124,4 +124,4 @@ private:
     GraphicsSettings m_graphics;
 };
 
-} // namespace lego
+} // namespace velvet

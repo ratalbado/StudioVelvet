@@ -5,7 +5,7 @@
 #include "engine/core/Json.hpp"
 #include "engine/core/Paths.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -184,4 +184,4 @@ bool Keybinds::Save(const std::filesystem::path& file) const {
     return WriteFileAtomic(file, os.str());
 }
 
-} // namespace lego
+} // namespace velvet

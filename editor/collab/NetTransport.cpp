@@ -3,7 +3,7 @@
 #include <chrono>
 #include <utility>
 
-namespace lego {
+namespace velvet {
 
 void NetTransport::Send(PeerId peer, Bytes data, NetChannel channel) {
     if (data.empty() || data.size() > kMaxMessage) return;
@@ -120,4 +120,4 @@ void NetTransport::Clear() {
     m_stats.clear();
 }
 
-} // namespace lego
+} // namespace velvet

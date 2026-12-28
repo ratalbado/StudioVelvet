@@ -8,7 +8,7 @@
 #include <GLFW/glfw3.h>
 #include <glm/glm.hpp>
 
-namespace lego {
+namespace velvet {
 
 enum class MouseBehavior : uint8_t {
     Default    = 0, // Free cursor for HUD & menus
@@ -75,4 +75,4 @@ private:
     std::vector<MouseDeltaEvent> m_mouseDeltas;
 };
 
-} // namespace lego
+} // namespace velvet

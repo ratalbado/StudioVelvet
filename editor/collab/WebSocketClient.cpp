@@ -16,7 +16,7 @@
     #include <winhttp.h>
 #endif
 
-namespace lego {
+namespace velvet {
 
 #ifdef _WIN32
 
@@ -115,7 +115,7 @@ struct WebSocketClient::Impl {
         std::wstring path(parts.lpszUrlPath, parts.dwUrlPathLength);
         path.append(parts.lpszExtraInfo, parts.dwExtraInfoLength);
 
-        session = WinHttpOpen(L"LegoStudio", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+        session = WinHttpOpen(L"StudioVelvet", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
         if (!session) return Fail("Could not start networking", GetLastError());
         WinHttpSetTimeouts(session, 10000, 10000, 15000, 15000);
         connection = WinHttpConnect(session, server.c_str(), parts.nPort, 0);
@@ -272,4 +272,4 @@ void WebSocketClient::SendText(const std::string& text) {
     m_impl->SendNext();
 }
 
-} // namespace lego
+} // namespace velvet

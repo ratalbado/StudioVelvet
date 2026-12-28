@@ -1,7 +1,7 @@
-# LegoEngine — AI Scripting Context (Standard Roblox Luau)
+# StudioVelvet — AI Scripting Context (Standard Roblox Luau)
 
-Write **standard Roblox Luau** for **LegoEngine** (C++20 + Luau 0.750 + Jolt Physics + Ozz Skeletal Animation + RmlUi HUD).
-All gameplay scripts run natively in a single local runtime (`LegoStudio` Play Mode & exported standalone `LegoPlayer` `.exe`).
+Write **standard Roblox Luau** for **StudioVelvet** (C++20 + Luau 0.750 + Jolt Physics + Ozz Skeletal Animation + RmlUi HUD).
+All gameplay scripts run natively in a single local runtime (`StudioVelvet` Play Mode & exported standalone `VelvetPlayer` `.exe`).
 
 ## Globals & Coroutine Scheduler
 - `game`, `workspace` (and `Workspace`), `script` (`script.Parent` works in every `Script` & `ModuleScript`), `shared`, `_G`
@@ -61,7 +61,7 @@ All gameplay scripts run natively in a single local runtime (`LegoStudio` Play M
 - `TweenInfo` (`.new`, `.Time`, `.EasingStyle`, `.EasingDirection`, `.RepeatCount`, `.Reverses`, `.DelayTime`)
 - `Enum`: `EasingStyle` (`Linear`, `Sine`, `Back`, `Quad`, `Quart`, `Quint`, `Bounce`, `Elastic`, `Exponential`, `Circular`, `Cubic`), `EasingDirection` (`In`, `Out`, `InOut`), `PlaybackState` (`Begin`, `Delayed`, `Playing`, `Paused`, `Completed`, `Cancelled`), `KeyCode` (`A`–`Z`, `Zero`–`Nine`, `Space`, `LeftShift`, `RightShift`, `LeftControl`, `RightControl`, `LeftAlt`, `RightAlt`, `Tab`, `Escape`, `Return`, `Backspace`, `Up`/`Down`/`Left`/`Right`, `F1`–`F12`, `Unknown`), `UserInputType` (`Keyboard`, `MouseButton1`, `MouseButton2`, `MouseButton3`, `MouseMovement`, `MouseWheel`, `None`), `RaycastFilterType` (`Exclude`, `Include`), `PartType` (`Block`, `Ball`, `Cylinder`, `Wedge`), `MouseBehavior` (`Default`, `LockCenter`, `LockCurrentPosition`).
 
-## LegoEngine Extra Superpowers
+## StudioVelvet Extra Superpowers
 - **Physics Impulse**: `part:ApplyImpulse(Vector3)` (Jolt Physics impulse on unanchored `Part`/`MeshPart`; mass scales with volume ~1000/stud^3)
 - **VfxService (GPU Particle/Ribbon/Mesh VFX)**:
   - `local vfx = VfxService:SpawnPreset("ImpactExplosion" | "AnimeSlash" | "bare_preset_name", cframeOrPos)` (bare names auto-resolve inside `assets/vfx/`)

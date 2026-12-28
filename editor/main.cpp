@@ -1,8 +1,8 @@
 #include "editor/StudioApp.hpp"
 
-// LegoStudio [project folder or project.lego.json]
+// StudioVelvet [project folder or project.velvet.json]
 int main(int argc, char** argv) {
-    lego::StudioApp app;
+    velvet::StudioApp app;
     if (!app.Init(argc > 1 ? argv[1] : "")) {
         return 1;
     }

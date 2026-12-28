@@ -5,7 +5,7 @@ constexpr const char* looks[]={"Frutiger Aero","Frutiger Aqua (Underwater)","Ani
 template<typename T> bool DrawValue(const char* name,T& v,double low,double high){
     if constexpr(std::is_same_v<T,bool>) return EditBool(v);
     else if constexpr(std::is_same_v<T,glm::vec3>){
-        if(!strcmp(name,"SunDirection")) return ImGui::DragFloat3("##v",&v.x,.01f,-1,1);
+        if(IsDirectionField(name)) return ImGui::DragFloat3("##v",&v.x,.01f,-1,1);
         if(!strcmp(name,"Shadows")||!strcmp(name,"Midtones")||!strcmp(name,"Highlights"))
             return ImGui::ColorEdit3("##v",&v.x,ImGuiColorEditFlags_PickerHueWheel|ImGuiColorEditFlags_NoInputs);
         return EditColor(v);

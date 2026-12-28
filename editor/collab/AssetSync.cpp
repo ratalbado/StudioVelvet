@@ -14,7 +14,7 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -153,4 +153,4 @@ void AssetScanner::Run(fs::path root) {
     }
 }
 
-} // namespace lego
+} // namespace velvet

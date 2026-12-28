@@ -36,7 +36,7 @@
 #include "engine/ui/UiSystem.hpp"
 #include "engine/vfx/VfxSystem.hpp"
 
-namespace lego {
+namespace velvet {
 
 void CenterNextModal(float width);
 
@@ -385,4 +385,4 @@ private:
     float m_smoothedFps = 60.0f;
 };
 
-} // namespace lego
+} // namespace velvet

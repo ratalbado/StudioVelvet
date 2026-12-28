@@ -19,7 +19,7 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -38,7 +38,7 @@ ImU32 ToImU32(const glm::vec3& c, float alpha = 1.0f) { return ImGui::ColorConve
 fs::path SettingsFile() { return GetStudioConfigDir() / "collab.json"; }
 
 std::string OnlineServers(const std::string& fromSettings) {
-    if (const char* v = std::getenv("LEGO_STUDIO_SERVERS"); v && *v) return v;
+    if (const char* v = std::getenv("VELVET_SERVERS"); v && *v) return v;
     return fromSettings.empty() ? kOnlineServers : fromSettings;
 }
 
@@ -518,4 +518,4 @@ void StudioApp::DrawTeammates(const glm::mat4& viewProj, const ImVec2& origin, c
     draw->PopClipRect();
 }
 
-} // namespace lego
+} // namespace velvet

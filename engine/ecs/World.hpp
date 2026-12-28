@@ -11,7 +11,7 @@
 
 #include "engine/ecs/Components.hpp"
 
-namespace lego {
+namespace velvet {
 
 class World {
 public:
@@ -94,4 +94,4 @@ private:
     entt::entity m_serverStorage     = entt::null;
 };
 
-} // namespace lego
+} // namespace velvet

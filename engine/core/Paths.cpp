@@ -17,7 +17,7 @@
     #include <mach-o/dyld.h>
 #endif
 
-namespace lego {
+namespace velvet {
 
 std::filesystem::path GetExecutableDir() {
 #ifdef _WIN32
@@ -128,4 +128,4 @@ bool WriteFileAtomic(const std::filesystem::path& path, const std::string& data)
     return false;
 }
 
-} // namespace lego
+} // namespace velvet

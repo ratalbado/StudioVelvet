@@ -8,7 +8,7 @@
 
 #include <glm/glm.hpp>
 
-namespace lego {
+namespace velvet {
 
 enum class VfxRendererType : uint8_t {
     Sprite = 0, // Camera-facing or velocity-aligned stretched billboard / flipbook
@@ -523,4 +523,4 @@ inline VfxSystemComponent CreateImpactExplosionPreset() {
     return sys;
 }
 
-} // namespace lego
+} // namespace velvet

@@ -17,7 +17,7 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -407,4 +407,4 @@ bool ContainsText(const std::string& text, const std::string& word) {
     return std::search(text.begin(), text.end(), word.begin(), word.end(), same) != text.end();
 }
 
-} // namespace lego
+} // namespace velvet

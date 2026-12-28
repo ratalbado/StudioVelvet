@@ -6,12 +6,13 @@
 #include <sstream>
 
 #include "engine/core/Json.hpp"
+#include "engine/core/Legacy.hpp"
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 #include "engine/core/Uuid.hpp"
 #include "engine/vfx/VfxSerializer.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -461,7 +462,7 @@ void SceneCamera::LookAlong(const glm::vec3& direction) {
 
 std::string SerializeScene(const World& world, const SceneCamera& camera) {
     std::ostringstream os;
-    os << "{\n  \"format\": \"lego-scene\",\n  \"version\": 1,\n  \"camera\": ";
+    os << "{\n  \"format\": \"velvet-scene\",\n  \"version\": 1,\n  \"camera\": ";
     ObjectWriter(os).Field("position", camera.position).Field("yaw", camera.yawDeg)
         .Field("pitch", camera.pitchDeg).Field("fov", camera.fovDeg).End();
 
@@ -491,7 +492,7 @@ bool DeserializeScene(const std::string& json, World& world, SceneCamera& camera
     JsonParser parser(json);
     if (!parser.Parse(root)) { error = "not valid JSON"; return false; }
     const JsonValue* format = root.Get("format");
-    if (!format || format->AsStr("") != "lego-scene") { error = "not a scene file"; return false; }
+    if (!format || !legacy::IsFormat(format->AsStr(""), "velvet-scene")) { error = "not a scene file"; return false; }
     const JsonValue* version = root.Get("version");
     if (!version || version->AsInt(0) != 1) { error = "made by a newer version of the engine"; return false; }
     const JsonValue* services = root.Get("services");
@@ -545,4 +546,4 @@ bool LoadSceneFile(const std::string& path, World& world, SceneCamera& camera) {
     return true;
 }
 
-} // namespace lego
+} // namespace velvet

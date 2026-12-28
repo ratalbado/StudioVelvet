@@ -1,6 +1,6 @@
 # Lighting Studio
 
-Extract the complete Windows ZIP. Run **LegoPlayer.exe** beside **game.manifest.json** for the animated pool. In **LegoStudio.exe**, create a baseplate, open **View → Lighting** and select a look. You can also open Lighting Studio from the Lighting service in Explorer. Use the searchable Properties inspector to reset individual fields. Existing scenes retain saved values. Choose **Frutiger Aero** to apply all new defaults to an older scene.
+Extract the complete Windows ZIP. Run **VelvetPlayer.exe** beside **game.manifest.json** for the animated pool. In **StudioVelvet.exe**, create a baseplate, open **View → Lighting** and select a look. You can also open Lighting Studio from the Lighting service in Explorer. Use the searchable Properties inspector to reset individual fields. Existing scenes retain saved values. Choose **Frutiger Aero** to apply all new defaults to an older scene.
 
 New baseplates start with the FrutigerAero preset and a decorative showcase. The showcase folder contains a pool and bed, porcelain edges, six floating bubbles, a spotlight for Noir and a star emitter. The geometry has collision disabled. The showcase toggle removes the folder and its children, so move custom additions outside the folder first.
 
@@ -62,4 +62,4 @@ Water and bubbles reuse scene color and depth, copying only at active optical pa
 
 The renderer considers up to 16 enabled local lights with positive brightness and range. Local shadows use intersections with up to 12 oriented opaque bounding boxes. Mesh silhouettes are approximate. The sun uses a separate shadow map. Potato and Low skip shadows, SSAO, bloom, shafts and threshold sparkles. Medium adds a second caustic pattern and High adds color separation. Use Settings to reduce quality on slower GPUs.
 
-Configure CMake with `-DLEGO_LIGHTING_TESTS=ON`, build the LightingSmoke target and run `ctest --test-dir build -C Release -R LightingSmoke --output-on-failure` on an OpenGL 3.3 desktop. The test covers presets, invalid inputs, Luau transitions, scene serialization and all 64 preset, quality and framebuffer combinations.
+Configure CMake with `-DVELVET_LIGHTING_TESTS=ON`, build the LightingSmoke target and run `ctest --test-dir build -C Release -R LightingSmoke --output-on-failure` on an OpenGL 3.3 desktop. The test covers presets, invalid inputs, Luau transitions, scene serialization and all 64 preset, quality and framebuffer combinations.

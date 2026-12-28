@@ -20,7 +20,7 @@ struct _ENetEvent;
 struct _ENetHost;
 struct _ENetPeer;
 
-namespace lego {
+namespace velvet {
 
 struct UdpAddress {
     uint32_t host = 0; // Network byte order, like ENet
@@ -79,4 +79,4 @@ private:
     std::map<PeerId, Connection> m_connections;
 };
 
-} // namespace lego
+} // namespace velvet

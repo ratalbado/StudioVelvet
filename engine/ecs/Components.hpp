@@ -12,7 +12,7 @@
 
 #include "engine/vfx/VfxTypes.hpp"
 
-namespace lego {
+namespace velvet {
 
 enum class ClassType : uint8_t {
     DataModel,
@@ -117,6 +117,9 @@ struct TransformComponent {
 inline glm::vec3 Rgb(unsigned hex) {
     return glm::vec3(hex >> 16, (hex >> 8) & 255, hex & 255) / 255.f;
 }
+// Color fields hold 0..1 values; fields called ...Direction hold vectors.
+inline bool IsDirectionField(std::string_view name) { return name.ends_with("irection"); }
+
 struct LightComponent {
 #define FIELD(T,m,N,g,l,h,d) T m = d;
 #include "engine/ecs/Light.inc"
@@ -245,4 +248,4 @@ struct TagsComponent {
 
 struct DirtyTransformTag {};
 
-} // namespace lego
+} // namespace velvet

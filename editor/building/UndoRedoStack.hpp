@@ -15,7 +15,7 @@
 #include "engine/ecs/World.hpp"
 #include "engine/scene/SceneSerializer.hpp"
 
-namespace lego {
+namespace velvet {
 
 class UndoRedoStack {
 public:
@@ -85,4 +85,4 @@ private:
     size_t m_bytes = 0;
 };
 
-} // namespace lego
+} // namespace velvet

@@ -9,7 +9,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <cstdio>
 
-using namespace lego;
+using namespace velvet;
 #define CHECK(expr) do { if(!(expr)){std::fprintf(stderr,"Failed line %d: %s\n",__LINE__,#expr);return 1;} } while(false)
 
 int main(){

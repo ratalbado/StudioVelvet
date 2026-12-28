@@ -19,7 +19,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -384,9 +384,9 @@ void LoadDefaultSystemFonts() {
 // Custom RmlSystemInterface (Routes RmlUi logs & timing cleanly to our engine)
 // -----------------------------------------------------------------------------
 
-class LegoRmlSystemInterface final : public Rml::SystemInterface {
+class VelvetRmlSystemInterface final : public Rml::SystemInterface {
 public:
-    LegoRmlSystemInterface() : m_start(std::chrono::steady_clock::now()) {}
+    VelvetRmlSystemInterface() : m_start(std::chrono::steady_clock::now()) {}
 
     double GetElapsedTime() override {
         return std::chrono::duration<double>(std::chrono::steady_clock::now() - m_start).count();
@@ -452,7 +452,7 @@ struct CompiledRmlGeo {
     GLsizei indexCount = 0;
 };
 
-class LegoRmlRenderInterface final : public Rml::RenderInterface {
+class VelvetRmlRenderInterface final : public Rml::RenderInterface {
 public:
     bool Init() {
         auto compile = [](GLenum type, const char* src) -> GLuint {
@@ -719,8 +719,8 @@ struct LoadedScreenGui {
 // -----------------------------------------------------------------------------
 
 struct UiSystem::Impl {
-    LegoRmlSystemInterface sysInterface;
-    LegoRmlRenderInterface renderInterface;
+    VelvetRmlSystemInterface sysInterface;
+    VelvetRmlRenderInterface renderInterface;
     Rml::Context* context = nullptr;
     bool initialized = false;
 
@@ -803,7 +803,7 @@ bool UiSystem::Init() {
 
     LoadDefaultSystemFonts();
 
-    m_impl->context = Rml::CreateContext("LegoHudContext", Rml::Vector2i(960, 540));
+    m_impl->context = Rml::CreateContext("VelvetHudContext", Rml::Vector2i(960, 540));
     if (!m_impl->context) {
         Logger::Error("Failed to create RmlUi context!");
         Rml::Shutdown();
@@ -1031,4 +1031,4 @@ std::vector<UiCallbackEvent> UiSystem::ConsumeUiEvents() {
     return out;
 }
 
-} // namespace lego
+} // namespace velvet

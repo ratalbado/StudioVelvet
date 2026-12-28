@@ -4,7 +4,7 @@
 
 #include <glm/glm.hpp>
 
-namespace lego {
+namespace velvet {
 
 // The Studio camera. Input adds to a movement that Update() plays out over the next few frames,
 // so scrolling, panning and flying glide instead of jumping.
@@ -39,4 +39,4 @@ private:
     std::optional<glm::vec3> m_goal;                    // FocusOn
 };
 
-} // namespace lego
+} // namespace velvet

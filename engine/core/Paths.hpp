@@ -4,7 +4,7 @@
 #include <optional>
 #include <string>
 
-namespace lego {
+namespace velvet {
 
 // Folder that holds the running .exe (independent of the current directory).
 std::filesystem::path GetExecutableDir();
@@ -25,4 +25,4 @@ bool ReadFile(const std::filesystem::path& path, std::string& out);
 bool RenameFile(const std::filesystem::path& from, const std::filesystem::path& to);
 bool WriteFileAtomic(const std::filesystem::path& path, const std::string& data);
 
-} // namespace lego
+} // namespace velvet

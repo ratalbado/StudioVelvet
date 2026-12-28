@@ -24,7 +24,7 @@
 #include "engine/ui/UiSystem.hpp"
 #include "engine/vfx/VfxSystem.hpp"
 
-namespace lego {
+namespace velvet {
 
 enum class SignalKind : uint8_t {
     Heartbeat,
@@ -239,4 +239,4 @@ private:
     std::chrono::steady_clock::time_point m_startTime{};
 };
 
-} // namespace lego
+} // namespace velvet

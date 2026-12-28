@@ -7,7 +7,7 @@
 #include "engine/core/Uuid.hpp"
 #include "engine/project/Project.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -226,4 +226,4 @@ SceneOps SceneSync::DescribeSubtree(const World& world, uint64_t uuid) {
     return ops;
 }
 
-} // namespace lego
+} // namespace velvet

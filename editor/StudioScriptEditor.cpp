@@ -11,7 +11,7 @@
 #include "editor/ui/CodeColors.hpp"
 #include "engine/core/Log.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -219,4 +219,4 @@ void StudioApp::DrawOutputConsolePanel() {
     ImGui::End();
 }
 
-} // namespace lego
+} // namespace velvet

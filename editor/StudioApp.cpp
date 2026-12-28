@@ -14,7 +14,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -48,7 +48,7 @@ bool StudioApp::Init(const std::string& projectToOpen) {
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
 #endif
 
-    m_window = glfwCreateWindow(1440, 860, "Lego Studio", nullptr, nullptr);
+    m_window = glfwCreateWindow(1440, 860, "StudioVelvet", nullptr, nullptr);
     if (!m_window) { Logger::Error("Failed to create GLFW window"); glfwTerminate(); return false; }
 
     SizeWindow(m_window);
@@ -260,7 +260,7 @@ void StudioApp::Run() {
 
             DrawMainMenu();
             DrawRibbon();
-            const ImGuiID dockspaceId = ImGui::GetID("LegoStudioDocks");
+            const ImGuiID dockspaceId = ImGui::GetID("StudioVelvetDocks");
             if (!m_dockLayoutBuilt) {
                 const ImGuiDockNode* saved = std::exchange(m_firstLayout, false) ? ImGui::DockBuilderGetNode(dockspaceId) : nullptr;
                 if (saved && saved->IsSplitNode()) m_dockLayoutBuilt = true; // As it was left last time
@@ -334,4 +334,4 @@ void StudioApp::Shutdown() {
     glfwTerminate();
 }
 
-} // namespace lego
+} // namespace velvet

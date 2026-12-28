@@ -1,7 +1,7 @@
 #pragma once
 
 // Every keyboard shortcut of Studio. Changed in Settings > Keybinds and kept in
-// %APPDATA%/LegoStudio/keybinds.json.
+// %APPDATA%/StudioVelvet/keybinds.json.
 
 #include <array>
 #include <filesystem>
@@ -9,7 +9,7 @@
 
 #include <imgui.h>
 
-namespace lego {
+namespace velvet {
 
 enum class Action {
     ToolSelect, ToolMove, ToolScale, ToolRotate, ToggleSpace, ToggleCollisions, RotateSelection, TiltSelection, DragRotate, DragTilt,
@@ -57,4 +57,4 @@ private:
     std::array<Chords, static_cast<size_t>(kCount)> m_chords{};
 };
 
-} // namespace lego
+} // namespace velvet

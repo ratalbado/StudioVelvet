@@ -5,7 +5,7 @@
 #include <string_view>
 #include <vector>
 
-namespace lego {
+namespace velvet {
 
 enum class LogLevel {
     Info,
@@ -34,4 +34,4 @@ private:
     static std::vector<LogEntry> s_entries;
 };
 
-} // namespace lego
+} // namespace velvet

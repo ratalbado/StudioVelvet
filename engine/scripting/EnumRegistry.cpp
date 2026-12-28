@@ -6,13 +6,13 @@
 
 #include <lualib.h>
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
-constexpr const char* kMtEnums    = "Lego.Enums";
-constexpr const char* kMtEnum     = "Lego.Enum";
-constexpr const char* kMtEnumItem = "Lego.EnumItem";
+constexpr const char* kMtEnums    = "Velvet.Enums";
+constexpr const char* kMtEnum     = "Velvet.Enum";
+constexpr const char* kMtEnumItem = "Velvet.EnumItem";
 
 struct EnumItemDef {
     const char* name;
@@ -400,4 +400,4 @@ const char* EnumItemName(EnumGroup group, int value) {
     return nullptr;
 }
 
-} // namespace lego
+} // namespace velvet

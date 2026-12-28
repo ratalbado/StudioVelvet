@@ -12,7 +12,7 @@
 
 #include "editor/collab/ByteStream.hpp"
 
-namespace lego {
+namespace velvet {
 
 class WebSocketClient {
 public:
@@ -43,4 +43,4 @@ private:
     std::shared_ptr<Impl> m_impl;
 };
 
-} // namespace lego
+} // namespace velvet

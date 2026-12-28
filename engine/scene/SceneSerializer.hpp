@@ -9,7 +9,7 @@
 
 #include "engine/ecs/World.hpp"
 
-namespace lego {
+namespace velvet {
 
 struct JsonValue;
 bool DecodeLightingPreset(const std::string& json, LightingConfig& result);
@@ -49,4 +49,4 @@ bool DeserializeScene(const std::string& json, World& world, SceneCamera& camera
 bool SaveSceneFile(const std::string& path, const World& world, const SceneCamera& camera);
 bool LoadSceneFile(const std::string& path, World& world, SceneCamera& camera);
 
-} // namespace lego
+} // namespace velvet

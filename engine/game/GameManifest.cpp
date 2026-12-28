@@ -8,7 +8,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 
-namespace lego {
+namespace velvet {
 
 bool SaveGameManifest(const std::filesystem::path& path, const GameManifest& m) {
     const GraphicsSettings& g = m.graphics;
@@ -16,7 +16,7 @@ bool SaveGameManifest(const std::filesystem::path& path, const GameManifest& m) 
 
     std::ostringstream os;
     os << "{\n"
-       << "  \"format\": \"lego-game\",\n"
+       << "  \"format\": \"velvet-game\",\n"
        << "  \"version\": 1,\n"
        << "  \"gameName\": " << JsonEscape(m.gameName) << ",\n"
        << "  \"startupScene\": " << JsonEscape(m.startupScene) << ",\n"
@@ -91,4 +91,4 @@ bool LoadGameManifest(const std::filesystem::path& path, GameManifest& out) {
     return true;
 }
 
-} // namespace lego
+} // namespace velvet

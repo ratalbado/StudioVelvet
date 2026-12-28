@@ -17,7 +17,7 @@
 #include "engine/physics/PhysicsWorld.hpp"
 #include "engine/vfx/VfxSerializer.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -1613,4 +1613,4 @@ void VfxManager::Render(
     }
 }
 
-} // namespace lego
+} // namespace velvet

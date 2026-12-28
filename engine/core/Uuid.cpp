@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <random>
 
-namespace lego {
+namespace velvet {
 
 uint64_t GenerateUuid() {
     thread_local std::mt19937_64 engine = [] {
@@ -35,4 +35,4 @@ std::optional<uint64_t> UuidFromString(const std::string& text) {
     return value;
 }
 
-} // namespace lego
+} // namespace velvet

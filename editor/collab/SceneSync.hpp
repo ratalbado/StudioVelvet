@@ -18,7 +18,7 @@
 #include "engine/ecs/World.hpp"
 #include "engine/scene/SceneSerializer.hpp"
 
-namespace lego {
+namespace velvet {
 
 struct SceneOp {
     enum class Type : uint8_t { Create, Delete, Reparent, SetProperties };
@@ -72,4 +72,4 @@ private:
     std::vector<uint64_t> m_turn; // Instances still to check in this round
 };
 
-} // namespace lego
+} // namespace velvet

@@ -4,7 +4,7 @@
 
 #include "engine/core/Json.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -267,4 +267,4 @@ UndoRedoStack::Result UndoRedoStack::Redo(World& world, const Hooks& hooks, std:
     return done ? Result::Done : Result::Gone;
 }
 
-} // namespace lego
+} // namespace velvet

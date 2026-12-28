@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <utility>
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -179,4 +179,4 @@ void SecureLink::Receive(std::span<const uint8_t> packet, double now, Incoming& 
     }
 }
 
-} // namespace lego
+} // namespace velvet

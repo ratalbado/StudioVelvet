@@ -7,7 +7,7 @@
 
 #include "engine/core/Uuid.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -960,4 +960,4 @@ void World::CloneTo(World& dst) const {
     dst.UpdateTransforms();
 }
 
-} // namespace lego
+} // namespace velvet

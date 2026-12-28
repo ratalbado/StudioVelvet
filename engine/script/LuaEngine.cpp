@@ -21,30 +21,30 @@
 #include "engine/scripting/EnumRegistry.hpp"
 #include "engine/vfx/VfxSerializer.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
-constexpr const char* kMtVector3          = "Lego.Vector3";
-constexpr const char* kMtVector2          = "Lego.Vector2";
-constexpr const char* kMtCFrame           = "Lego.CFrame";
-constexpr const char* kMtColor3           = "Lego.Color3";
-constexpr const char* kMtTweenInfo        = "Lego.TweenInfo";
-constexpr const char* kMtTween            = "Lego.Tween";
-constexpr const char* kMtTweenService     = "Lego.TweenService";
-constexpr const char* kMtDebris           = "Lego.Debris";
-constexpr const char* kMtCollectionService = "Lego.CollectionService";
-constexpr const char* kMtRaycastParams    = "Lego.RaycastParams";
-constexpr const char* kMtOverlapParams    = "Lego.OverlapParams";
-constexpr const char* kMtInstance         = "Lego.Instance";
-constexpr const char* kMtRunService       = "Lego.RunService";
-constexpr const char* kMtVfxService       = "Lego.VfxService";
-constexpr const char* kMtUserInputService = "Lego.UserInputService";
-constexpr const char* kMtSettings         = "Lego.Settings";
-constexpr const char* kMtCamera           = "Lego.Camera";
-constexpr const char* kMtSignal           = "Lego.Signal";
-constexpr const char* kMtConnection       = "Lego.Connection";
-constexpr const char* kEngineRegKey       = "__LEGO_ENGINE_PTR";
+constexpr const char* kMtVector3          = "Velvet.Vector3";
+constexpr const char* kMtVector2          = "Velvet.Vector2";
+constexpr const char* kMtCFrame           = "Velvet.CFrame";
+constexpr const char* kMtColor3           = "Velvet.Color3";
+constexpr const char* kMtTweenInfo        = "Velvet.TweenInfo";
+constexpr const char* kMtTween            = "Velvet.Tween";
+constexpr const char* kMtTweenService     = "Velvet.TweenService";
+constexpr const char* kMtDebris           = "Velvet.Debris";
+constexpr const char* kMtCollectionService = "Velvet.CollectionService";
+constexpr const char* kMtRaycastParams    = "Velvet.RaycastParams";
+constexpr const char* kMtOverlapParams    = "Velvet.OverlapParams";
+constexpr const char* kMtInstance         = "Velvet.Instance";
+constexpr const char* kMtRunService       = "Velvet.RunService";
+constexpr const char* kMtVfxService       = "Velvet.VfxService";
+constexpr const char* kMtUserInputService = "Velvet.UserInputService";
+constexpr const char* kMtSettings         = "Velvet.Settings";
+constexpr const char* kMtCamera           = "Velvet.Camera";
+constexpr const char* kMtSignal           = "Velvet.Signal";
+constexpr const char* kMtConnection       = "Velvet.Connection";
+constexpr const char* kEngineRegKey       = "__VELVET_ENGINE_PTR";
 
 struct LuaVector3 { glm::vec3 v; };
 struct LuaVector2 { glm::vec2 v; };
@@ -2488,14 +2488,14 @@ int Workspace_Raycast(lua_State* L) {
 
 template<class T> void PushField(lua_State* L,const T& x,const char* name) {
     if constexpr(std::is_same_v<T,glm::vec3>) {
-        if (!strcmp(name,"SunDirection")) PushVector3(L,x); else PushColor3(L,x);
+        if (IsDirectionField(name)) PushVector3(L,x); else PushColor3(L,x);
     } else if constexpr(std::is_same_v<T,std::string>) lua_pushstring(L,x.c_str());
     else if constexpr(std::is_same_v<T,bool>) lua_pushboolean(L,x);
     else lua_pushnumber(L,x);
 }
 template<class T> void SetFieldValue(lua_State* L,T& x,const char* name,double lo,double hi) {
     if constexpr(std::is_same_v<T,glm::vec3>) {
-        if (!strcmp(name,"SunDirection")) {
+        if (IsDirectionField(name)) {
             auto dir=CheckVector3(L,3);
             if(glm::dot(dir,dir)>1e-9f) x=glm::normalize(dir);
         } else x=CheckColor3(L,3);
@@ -3864,7 +3864,7 @@ bool LuaEngine::Start(
     RebuildTagBuckets();
     RegisterBindings();
 
-    Logger::Info("--- Play Mode Started (Phase 8B Native C++ Roblox Services + Luau Runtime) ---");
+    Logger::Info("--- Play Mode Started (StudioVelvet " VELVET_ENGINE_VERSION ") ---");
 
     // Snapshot all enabled Scripts across DataModel before launching so mutations during startup are safe
     std::vector<entt::entity> scripts;
@@ -4099,4 +4099,4 @@ void LuaEngine::Stop() {
     m_input = nullptr; m_window = nullptr; m_graphics = nullptr; m_camera = nullptr;
 }
 
-} // namespace lego
+} // namespace velvet

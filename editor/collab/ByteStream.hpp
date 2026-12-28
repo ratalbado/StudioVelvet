@@ -13,7 +13,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
-namespace lego {
+namespace velvet {
 
 using Bytes = std::vector<uint8_t>;
 
@@ -96,4 +96,4 @@ private:
     bool m_ok = true;
 };
 
-} // namespace lego
+} // namespace velvet

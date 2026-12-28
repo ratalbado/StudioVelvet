@@ -12,7 +12,7 @@
 
 #include <glm/glm.hpp>
 
-namespace lego {
+namespace velvet {
 
 struct JsonValue {
     enum class Kind { Null, Bool, Number, String, Array, Object };
@@ -294,4 +294,4 @@ inline std::string JsonEscape(const std::string& s) {
     return out;
 }
 
-} // namespace lego
+} // namespace velvet

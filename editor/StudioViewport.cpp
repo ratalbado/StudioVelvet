@@ -12,7 +12,7 @@
 
 #include "engine/core/Log.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -642,4 +642,4 @@ void StudioApp::DrawViewportPanel(float dt) {
     ImGui::End();
 }
 
-} // namespace lego
+} // namespace velvet

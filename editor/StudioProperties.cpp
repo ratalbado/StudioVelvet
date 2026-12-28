@@ -20,11 +20,11 @@
 #include "engine/core/Json.hpp"
 #include "engine/core/Paths.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
-constexpr const char* kDragDropAssetPayload = "LEGO_ASSET_PATH";
+constexpr const char* kDragDropAssetPayload = "VELVET_ASSET_PATH";
 
 bool EditColor(glm::vec3& v) { return ImGui::ColorEdit3("##v", glm::value_ptr(v), ImGuiColorEditFlags_DisplayHex); }
 bool EditBool(bool& v) { return ToggleSwitch("##v", v); }
@@ -657,4 +657,4 @@ void StudioApp::DrawVfxInspector(World& w, entt::entity entity, VfxSystemCompone
     EndPropertyGroup();
 }
 
-} // namespace lego
+} // namespace velvet

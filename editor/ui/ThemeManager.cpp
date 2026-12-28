@@ -11,7 +11,7 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -280,4 +280,4 @@ void ThemeManager::Apply(ImGuiStyle& s, float scale) const {
     c[ImGuiCol_NavWindowingDimBg] = c[ImGuiCol_ModalWindowDimBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.45f);
 }
 
-} // namespace lego
+} // namespace velvet

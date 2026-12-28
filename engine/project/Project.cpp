@@ -8,12 +8,13 @@
 #include <sstream>
 
 #include "engine/core/Json.hpp"
+#include "engine/core/Legacy.hpp"
 #include "engine/core/Paths.hpp"
 #include "engine/core/Uuid.hpp"
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -45,7 +46,7 @@ std::string UtcTimestamp() {
 std::string SerializeProjectConfig(const ProjectConfig& c) {
     std::ostringstream os;
     os << "{\n"
-       << "  \"Format\": \"lego-project\",\n"
+       << "  \"Format\": \"velvet-project\",\n"
        << "  \"Version\": 1,\n"
        << "  \"Name\": " << JsonEscape(c.name) << ",\n"
        << "  \"ProjectId\": " << JsonEscape(c.projectId) << ",\n"
@@ -66,7 +67,7 @@ bool ParseProjectConfig(const std::string& json, ProjectConfig& out, std::string
     JsonParser parser(json);
     if (!parser.Parse(root)) { error = "it is not valid JSON"; return false; }
     const JsonValue* format = root.Get("Format");
-    if (!format || format->AsStr("") != "lego-project") { error = "it is not a Lego Studio project"; return false; }
+    if (!format || !legacy::IsFormat(format->AsStr(""), "velvet-project")) { error = "it is not a StudioVelvet project"; return false; }
     const JsonValue* version = root.Get("Version");
     if (!version || version->AsInt(0) != 1) { error = "it was made by a newer version of the engine"; return false; }
 
@@ -96,24 +97,33 @@ bool ParseProjectConfig(const std::string& json, ProjectConfig& out, std::string
     return true;
 }
 
+std::string Project::FileNameIn(const fs::path& folder) {
+    std::error_code ec;
+    if (fs::exists(folder / kFileName, ec)) return kFileName;
+    if (fs::exists(folder / legacy::kProjectFile, ec)) return legacy::kProjectFile;
+    return {};
+}
+
 bool Project::Open(const fs::path& folderOrFile, std::string& error) {
     std::error_code ec;
     fs::path folder = folderOrFile;
-    if (folder.filename() == kFileName) folder = folder.parent_path();
+    if (folder.filename() == kFileName || folder.filename() == legacy::kProjectFile) folder = folder.parent_path();
     folder = fs::canonical(folder, ec);
     if (ec) { error = "The folder does not exist: " + PathToUtf8(folderOrFile); return false; }
 
-    std::ifstream in(folder / kFileName, std::ios::binary);
-    if (!in) { error = "There is no project.lego.json in " + PathToUtf8(folder); return false; }
+    const std::string fileName = FileNameIn(folder);
+    std::ifstream in(folder / (fileName.empty() ? kFileName : fileName), std::ios::binary);
+    if (!in) { error = "There is no project.velvet.json in " + PathToUtf8(folder); return false; }
     std::ostringstream ss;
     ss << in.rdbuf();
     ProjectConfig loaded;
     std::string reason;
     if (!ParseProjectConfig(ss.str(), loaded, reason)) {
-        error = "Could not read project.lego.json: " + reason + ".";
+        error = "Could not read " + fileName + ": " + reason + ".";
         return false;
     }
     config = std::move(loaded);
+    m_fileName = fileName;
     m_root = folder;
     CreateStandardFolders(m_root);
     return true;
@@ -129,6 +139,7 @@ bool Project::Create(const fs::path& folder, ProjectConfig newConfig, std::strin
     if (newConfig.createdAt.empty()) newConfig.createdAt = UtcTimestamp();
     if (newConfig.lastOpened.empty()) newConfig.lastOpened = newConfig.createdAt;
     m_root = root;
+    m_fileName = kFileName;
     config = std::move(newConfig);
     CreateStandardFolders(m_root);
     if (!Save()) {
@@ -140,7 +151,7 @@ bool Project::Create(const fs::path& folder, ProjectConfig newConfig, std::strin
 }
 
 bool Project::Save() const {
-    return IsOpen() && WriteFileAtomic(m_root / kFileName, SerializeProjectConfig(config));
+    return IsOpen() && WriteFileAtomic(m_root / m_fileName, SerializeProjectConfig(config));
 }
 
 std::optional<fs::path> Project::ResolvePath(const std::string& relPath) const {
@@ -355,4 +366,4 @@ void ForEachAssetPath(World& world, entt::entity e, const AssetPathVisitor& visi
     }
 }
 
-} // namespace lego
+} // namespace velvet

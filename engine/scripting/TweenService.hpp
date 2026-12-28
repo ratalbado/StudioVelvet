@@ -11,7 +11,7 @@
 #include "engine/ecs/World.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 
-namespace lego {
+namespace velvet {
 
 enum class TweenPlaybackState : int {
     Begin     = 0,
@@ -133,4 +133,4 @@ private:
     std::vector<ActiveTween> m_active; // Flat contiguous array of currently Playing/Delayed tweens
 };
 
-} // namespace lego
+} // namespace velvet

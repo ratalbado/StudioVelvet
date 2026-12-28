@@ -8,7 +8,7 @@
 
 #include "engine/ecs/Components.hpp"
 
-namespace lego {
+namespace velvet {
 
 // Windows display scale times the UI Scale setting. Multiply pixel sizes by this.
 float UiScale();
@@ -55,4 +55,4 @@ bool ContainsText(const std::string& text, const std::string& word); // Upper an
 // Glides from 0 to 1 while `on`, for hover effects
 float Animate(ImGuiID id, bool on, float speed = 14.0f);
 
-} // namespace lego
+} // namespace velvet

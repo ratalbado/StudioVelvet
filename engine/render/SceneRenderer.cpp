@@ -14,7 +14,7 @@
 #include "engine/render/TextureFilter.hpp"
 #include "engine/project/Project.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -1415,4 +1415,4 @@ void SceneRenderer::RenderDebugColliders(
     }
 }
 
-} // namespace lego
+} // namespace velvet

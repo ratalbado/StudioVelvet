@@ -4,7 +4,7 @@
 
 #include "engine/vfx/VfxTypes.hpp"
 
-namespace lego {
+namespace velvet {
 
 struct JsonValue;
 
@@ -15,4 +15,4 @@ bool DeserializeVfxSystem(const JsonValue& root, VfxSystemComponent& outSys);
 bool SaveVfxPresetFile(const std::string& path, const VfxSystemComponent& sys);
 bool LoadVfxPresetFile(const std::string& path, VfxSystemComponent& outSys);
 
-} // namespace lego
+} // namespace velvet

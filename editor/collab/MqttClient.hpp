@@ -13,7 +13,7 @@
 
 #include "editor/collab/WebSocketClient.hpp"
 
-namespace lego {
+namespace velvet {
 
 class MqttClient {
 public:
@@ -49,4 +49,4 @@ private:
     std::vector<Bytes> m_received;
 };
 
-} // namespace lego
+} // namespace velvet

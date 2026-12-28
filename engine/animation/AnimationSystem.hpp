@@ -13,7 +13,7 @@
 #include "engine/ecs/World.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 
-namespace lego {
+namespace velvet {
 
 struct CustomMeshDraw;
 
@@ -63,4 +63,4 @@ private:
     std::unique_ptr<Impl> m_impl;
 };
 
-} // namespace lego
+} // namespace velvet

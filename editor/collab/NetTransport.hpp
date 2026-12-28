@@ -18,7 +18,7 @@
 
 #include "editor/collab/ByteStream.hpp"
 
-namespace lego {
+namespace velvet {
 
 using PeerId = uint32_t; // Never reused during a session
 
@@ -104,4 +104,4 @@ private:
     std::unordered_map<PeerId, std::shared_ptr<PeerStats>> m_stats;
 };
 
-} // namespace lego
+} // namespace velvet

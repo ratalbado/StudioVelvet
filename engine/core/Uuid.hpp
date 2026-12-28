@@ -4,7 +4,7 @@
 #include <optional>
 #include <string>
 
-namespace lego {
+namespace velvet {
 
 // Random and never 0. Values below kFirstRandomUuid belong to the built-in services.
 constexpr uint64_t kFirstRandomUuid = 1024;
@@ -14,4 +14,4 @@ uint64_t GenerateUuid();
 std::string UuidToString(uint64_t uuid);
 std::optional<uint64_t> UuidFromString(const std::string& text);
 
-} // namespace lego
+} // namespace velvet

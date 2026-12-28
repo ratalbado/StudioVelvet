@@ -9,7 +9,7 @@
     #include <bcrypt.h>
 #endif
 
-namespace lego {
+namespace velvet {
 
 #ifdef _WIN32
 
@@ -22,7 +22,7 @@ bool RandomBytes(void* out, size_t size) {
 }
 
 bool KeyFromCode(const std::string& code, CryptoKey& out) {
-    static constexpr char kSalt[] = "LegoStudio Team Create v2";
+    static constexpr char kSalt[] = "StudioVelvet Team Create v2";
     constexpr ULONGLONG kRounds = 300000;
     return BCRYPT_SUCCESS(BCryptDeriveKeyPBKDF2(BCRYPT_HMAC_SHA256_ALG_HANDLE, In(code.data()), static_cast<ULONG>(code.size()),
                                                 In(kSalt), sizeof(kSalt) - 1, kRounds, out.data(), static_cast<ULONG>(out.size()), 0));
@@ -91,4 +91,4 @@ std::optional<Bytes> Cipher::Open(const Nonce&, std::span<const uint8_t>) const 
 
 #endif
 
-} // namespace lego
+} // namespace velvet

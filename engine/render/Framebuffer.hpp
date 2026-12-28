@@ -7,7 +7,7 @@
 #include <glad/gl.h>
 #include <glm/glm.hpp>
 
-namespace lego {
+namespace velvet {
 
 class Framebuffer {
 public:
@@ -87,4 +87,4 @@ private:
     bool m_gameOnly = false;
 };
 
-} // namespace lego
+} // namespace velvet

@@ -8,7 +8,7 @@
 
 #include "editor/ui/ThemeManager.hpp"
 
-namespace lego {
+namespace velvet {
 
 enum class CodeLanguage { Luau, Shader, Markup, Style, Plain };
 CodeLanguage LanguageOf(const std::string& path);
@@ -17,4 +17,4 @@ CodeLanguage LanguageOf(const std::string& path);
 // Everything ordinary has ThemeColor::Text.
 void ColorCode(std::string_view code, CodeLanguage language, const std::function<void(size_t begin, size_t end, ThemeColor color)>& token);
 
-} // namespace lego
+} // namespace velvet

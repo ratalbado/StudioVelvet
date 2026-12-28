@@ -4,7 +4,7 @@
 #include <cctype>
 #include <unordered_set>
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -136,4 +136,4 @@ void ColorCode(std::string_view code, CodeLanguage language, const std::function
     emit(plain, size, ThemeColor::Text);
 }
 
-} // namespace lego
+} // namespace velvet

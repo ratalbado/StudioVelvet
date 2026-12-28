@@ -7,7 +7,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -33,7 +33,7 @@ bool TryField(uint8_t owner, const C& c, const T& value, const char* name, const
         out.fieldOffset = static_cast<uint32_t>(reinterpret_cast<const char*>(&value) - reinterpret_cast<const char*>(&c));
         out.fieldMin    = static_cast<float>(lo);
         out.fieldMax    = static_cast<float>(hi);
-        out.isDirection = std::strcmp(name, "SunDirection") == 0;
+        out.isDirection = IsDirectionField(name);
         out.updatesSun  = std::strcmp(name, "ClockTime") == 0 || std::strcmp(name, "SunAzimuth") == 0;
         return true;
     } else {
@@ -529,4 +529,4 @@ void TweenService::Clear() {
     m_slots.clear();
 }
 
-} // namespace lego
+} // namespace velvet

@@ -13,12 +13,12 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
 constexpr std::uintmax_t kMaxTextFile = 4u * 1024u * 1024u;
-constexpr const char* kDragDropAssetPayload = "LEGO_ASSET_PATH";
+constexpr const char* kDragDropAssetPayload = "VELVET_ASSET_PATH";
 
 enum class FileType { Folder, Scene, Script, Ui, Shader, Text, VfxPreset, Model, Audio, Image, Other };
 
@@ -544,7 +544,7 @@ void StudioApp::DrawAssetBrowserPanel() {
                 if (ActiveWorld().IsValid(Selected()) && ImGui::MenuItem("Assign to Selected")) ApplyAssetToEntity(Selected(), path);
                 if (type == FileType::Scene && ImGui::MenuItem("Use as Startup Scene", nullptr, isStartup)) {
                     m_project.config.startupScene = path;
-                    if (!m_project.Save()) Logger::Error("Could not save project.lego.json.");
+                    if (!m_project.Save()) Logger::Error("Could not save project.velvet.json.");
                 }
                 if (ImGui::MenuItem("Copy Name")) ImGui::SetClipboardText(AssetDisplayName(path).c_str());
                 if (ImGui::MenuItem("Copy Path")) ImGui::SetClipboardText(path.c_str());
@@ -583,4 +583,4 @@ void StudioApp::DrawAssetBrowserPanel() {
     if (!toInsert.empty()) InsertAsset(toInsert);
 }
 
-} // namespace lego
+} // namespace velvet

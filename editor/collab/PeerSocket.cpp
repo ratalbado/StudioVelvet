@@ -19,7 +19,7 @@
 #include "editor/collab/Crypto.hpp"
 #include "editor/collab/DirectTransport.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -256,4 +256,4 @@ bool PeerSocket::Idle() const {
     return std::all_of(m_host->peers, m_host->peers + m_host->peerCount, [](const ENetPeer& p) { return p.state == ENET_PEER_STATE_DISCONNECTED; });
 }
 
-} // namespace lego
+} // namespace velvet

@@ -25,17 +25,17 @@ bool Check(bool cond, const char* msg) {
 bool LoadTestFile(const char* relPath, std::string& out) {
     const std::filesystem::path candidates[] = {
         std::filesystem::path(relPath),
-        lego::GetExecutableDir() / "../.." / relPath,
-        lego::GetExecutableDir() / "../../.." / relPath
+        velvet::GetExecutableDir() / "../.." / relPath,
+        velvet::GetExecutableDir() / "../../.." / relPath
     };
     for (const auto& p : candidates) {
-        if (lego::ReadFile(p, out)) return true;
+        if (velvet::ReadFile(p, out)) return true;
     }
     return false;
 }
 
 bool RunPhase8ATests() {
-    using namespace lego;
+    using namespace velvet;
 
     std::string testSource;
     if (!Check(LoadTestFile("tests/phase8a_runtime_test.luau", testSource), "Could not read tests/phase8a_runtime_test.luau")) {
@@ -168,7 +168,7 @@ return { ready = true, waitedDt = dt }
 }
 
 bool RunPhase8BTests() {
-    using namespace lego;
+    using namespace velvet;
 
     std::string testSource;
     if (!Check(LoadTestFile("tests/phase8b_runtime_test.luau", testSource), "Could not read tests/phase8b_runtime_test.luau")) {
@@ -261,7 +261,7 @@ bool RunPhase8BTests() {
         return false;
     }
 
-    // Verify IsStudio() == false for LegoPlayer mode
+    // Verify IsStudio() == false for VelvetPlayer mode
     {
         World playerWorld;
         playerWorld.ResetEmpty();
@@ -276,7 +276,7 @@ bool RunPhase8BTests() {
         const auto* a = playerWorld.Registry().try_get<AttributesComponent>(playerWorld.GetWorkspace());
         const bool ok = a && a->values.contains("PlayerOk") && a->values.at("PlayerOk").b;
         playerLua.Stop();
-        if (!Check(ok, "RunService:IsStudio() returns false in LegoPlayer mode")) return false;
+        if (!Check(ok, "RunService:IsStudio() returns false in VelvetPlayer mode")) return false;
     }
 
     std::cout << "[PASS] Phase 8B Native C++ Roblox Services & Shockwave Slam passed.\n";
@@ -284,7 +284,7 @@ bool RunPhase8BTests() {
 }
 
 bool RunProjectVerification(const std::string& projectDir) {
-    using namespace lego;
+    using namespace velvet;
     std::error_code ec;
     const auto prevCwd = std::filesystem::current_path(ec);
     std::filesystem::current_path(PathFromUtf8(projectDir), ec);
@@ -558,12 +558,12 @@ bool RunProjectVerification(const std::string& projectDir) {
 int main(int argc, char** argv) {
     if (argc >= 3 && std::string(argv[1]) == "--verify-project") {
         const bool ok = RunProjectVerification(argv[2]);
-        lego::PhysicsWorld::ShutdownGlobal();
+        velvet::PhysicsWorld::ShutdownGlobal();
         return ok ? 0 : 1;
     }
     const bool ok8a = RunPhase8ATests();
     const bool ok8b = ok8a && RunPhase8BTests();
-    lego::PhysicsWorld::ShutdownGlobal();
+    velvet::PhysicsWorld::ShutdownGlobal();
     if (!ok8a || !ok8b) return 1;
     std::cout << "=== Phase 8A + 8B Full Luau Runtime & Services Verification: ALL CHECKS PASSED ===\n";
     return 0;

@@ -6,7 +6,7 @@
 
 #include "engine/core/Log.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -484,4 +484,4 @@ uint32_t Framebuffer::ReadEntityIdAtPixel(int x, int y) const {
     return static_cast<uint32_t>(id);
 }
 
-} // namespace lego
+} // namespace velvet

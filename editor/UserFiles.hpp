@@ -9,11 +9,13 @@
 
 #include "engine/project/Project.hpp"
 
-namespace lego {
+namespace velvet {
 
-// %APPDATA%/LegoStudio on Windows, ~/.config/LegoStudio elsewhere. Set LEGO_STUDIO_CONFIG_DIR to override.
+// %APPDATA%/StudioVelvet on Windows, ~/.config/StudioVelvet elsewhere. Set VELVET_CONFIG_DIR to override.
 std::filesystem::path GetStudioConfigDir();
-std::filesystem::path GetDefaultProjectsDir(); // Documents/LegoStudio Projects
+// Copies the settings folder of an older version. Does nothing if `to` already exists.
+bool CopyOldSettings(const std::filesystem::path& from, const std::filesystem::path& to);
+std::filesystem::path GetDefaultProjectsDir(); // Documents/StudioVelvet Projects
 
 struct RecentProject {
     std::string path; // Project folder
@@ -71,4 +73,4 @@ std::filesystem::path PickThemeSaveFile(const std::string& name);
 
 void ShowInFileManager(const std::filesystem::path& folder);
 
-} // namespace lego
+} // namespace velvet

@@ -13,7 +13,7 @@
 
 #include "editor/collab/Sha256.hpp"
 
-namespace lego {
+namespace velvet {
 
 struct AssetInfo {
     Sha256Hash hash{};
@@ -54,4 +54,4 @@ private:
     std::optional<AssetManifest> m_result;
 };
 
-} // namespace lego
+} // namespace velvet

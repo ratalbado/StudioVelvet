@@ -5,9 +5,9 @@
 
 #include "engine/core/GraphicsSettings.hpp"
 
-namespace lego {
+namespace velvet {
 
-// game.manifest.json: sits next to an exported game's .exe and tells LegoPlayer what to run.
+// game.manifest.json: sits next to an exported game's .exe and tells VelvetPlayer what to run.
 struct GameManifest {
     static constexpr const char* kFileName = "game.manifest.json";
 
@@ -23,4 +23,4 @@ bool SaveGameManifest(const std::filesystem::path& path, const GameManifest& man
 // `graphics.quality` is applied first, then any individual setting that is present overrides it.
 bool LoadGameManifest(const std::filesystem::path& path, GameManifest& out);
 
-} // namespace lego
+} // namespace velvet

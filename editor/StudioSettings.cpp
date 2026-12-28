@@ -14,7 +14,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -458,4 +458,4 @@ void StudioApp::DrawKeybindsTab() {
     if (changed && !m_keys.Save(KeybindsPath())) m_rebindNote = "Could not save keybinds.json.";
 }
 
-} // namespace lego
+} // namespace velvet

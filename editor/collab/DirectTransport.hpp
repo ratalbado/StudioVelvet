@@ -6,7 +6,7 @@
 
 #include "editor/collab/NetTransport.hpp"
 
-namespace lego {
+namespace velvet {
 
 // ENet (UDP) straight to the host's IP address. Not encrypted.
 class DirectTransport final : public NetTransport {
@@ -26,4 +26,4 @@ private:
     std::shared_ptr<Impl> m_impl;
 };
 
-} // namespace lego
+} // namespace velvet

@@ -13,7 +13,7 @@
 
 #include <imgui.h>
 
-namespace lego {
+namespace velvet {
 
 enum class FitMode { Cover, Stretch, Tile };
 
@@ -82,4 +82,4 @@ private:
     std::vector<std::shared_ptr<Job>> m_old; // Cancelled, still finishing
 };
 
-} // namespace lego
+} // namespace velvet

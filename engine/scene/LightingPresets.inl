@@ -71,7 +71,7 @@ template<class T> bool ReadSetting(const JsonValue& o,const char* name,T& value,
         if(j->kind!=K::Array || j->arr.size()!=3) return false;
         for(auto& n:j->arr) if(n.kind!=K::Number || !std::isfinite(float(n.num))) return false;
         value=j->AsVec3(value);
-        if(std::string_view(name)!="sunDirection") value=glm::clamp(value,0.f,1.f);
+        if(!IsDirectionField(name)) value=glm::clamp(value,0.f,1.f);
         else if(!std::isfinite(glm::dot(value,value))) return false;
     } else if constexpr(std::is_same_v<T,bool>){
         if(j->kind!=K::Bool) return false;

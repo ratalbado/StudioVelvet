@@ -14,7 +14,7 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -81,8 +81,8 @@ bool StudioApp::OpenProject(const fs::path& folderOrFile) {
     m_ui.Init(); // Now, so it finds the project's own font
 
     m_project.config.lastOpened = UtcTimestamp();
-    m_project.config.engineVersion = LEGO_ENGINE_VERSION;
-    if (!m_project.Save()) Logger::Warn("Could not update project.lego.json. Is the folder read-only?");
+    m_project.config.engineVersion = VELVET_ENGINE_VERSION;
+    if (!m_project.Save()) Logger::Warn("Could not update project.velvet.json. Is the folder read-only?");
     if (!m_openingTeamCopy) m_recent.Add(m_project.Root(), m_project.config.name);
 
     m_showColliders = m_project.config.templateName == "Physics Sandbox";
@@ -93,7 +93,7 @@ bool StudioApp::OpenProject(const fs::path& folderOrFile) {
     m_exportResult = GameExportResult{};
 
     m_lastAutosaveTime = glfwGetTime();
-    glfwSetWindowTitle(m_window, (m_project.config.name + (m_openingTeamCopy ? " (Team Create)" : "") + " - Lego Studio").c_str());
+    glfwSetWindowTitle(m_window, ("StudioVelvet \xE2\x80\x94 " + m_project.config.name + (m_openingTeamCopy ? " (Team Create)" : "")).c_str());
     if (m_openingTeamCopy) return true; // The scene comes from the host
 
     const std::vector<std::string> scenes = m_project.ListScenes();
@@ -273,9 +273,9 @@ void StudioApp::DrawHub() {
     if (!open) { ImGui::End(); return; }
 
     ImGui::PushFont(m_fonts.bold, m_fontSize * 2.0f);
-    ImGui::TextUnformatted("Lego Studio");
+    ImGui::TextUnformatted("StudioVelvet");
     ImGui::PopFont();
-    ImGui::TextDisabled("Version %s", LEGO_ENGINE_VERSION);
+    ImGui::TextDisabled("Version %s", VELVET_ENGINE_VERSION);
     ImGui::Dummy(Scaled(0, 10));
 
     const ImVec2 bigButton = Scaled(200, 36);
@@ -307,7 +307,7 @@ void StudioApp::DrawHub() {
 
     CenterNextModal(560.0f);
     if (ImGui::BeginPopupModal("Open Project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::InputTextWithHint("##Path", "/path/to/project.lego.json", &m_openProjectPath);
+        ImGui::InputTextWithHint("##Path", "/path/to/project.velvet.json", &m_openProjectPath);
         if (ImGui::Button("Open", Scaled(110, 0))) { toOpen = PathFromUtf8(m_openProjectPath); ImGui::CloseCurrentPopup(); }
         ImGui::SameLine();
         if (ImGui::Button("Cancel", Scaled(110, 0))) ImGui::CloseCurrentPopup();
@@ -416,4 +416,4 @@ void StudioApp::DrawNewProjectModal() {
     ImGui::EndPopup();
 }
 
-} // namespace lego
+} // namespace velvet

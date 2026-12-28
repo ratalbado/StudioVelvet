@@ -11,7 +11,7 @@
 
 #include "editor/collab/ByteStream.hpp"
 
-namespace lego {
+namespace velvet {
 
 using CryptoKey = std::array<uint8_t, 32>;
 
@@ -39,4 +39,4 @@ private:
     void* m_key = nullptr;
 };
 
-} // namespace lego
+} // namespace velvet

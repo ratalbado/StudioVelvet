@@ -6,7 +6,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -245,4 +245,4 @@ OrientedBox PullFace(const OrientedBox& box, int axis, float sign, float pull, b
     return result;
 }
 
-} // namespace lego
+} // namespace velvet

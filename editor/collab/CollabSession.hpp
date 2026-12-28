@@ -21,7 +21,7 @@
 #include "editor/collab/SceneSync.hpp"
 #include "engine/project/Project.hpp"
 
-namespace lego {
+namespace velvet {
 
 using UserId = uint32_t; // The host is always 1
 
@@ -211,4 +211,4 @@ private:
     std::unordered_map<UserId, Bytes> m_liveOf; // Host: newest live state of each teammate, to pass on
 };
 
-} // namespace lego
+} // namespace velvet

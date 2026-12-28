@@ -10,7 +10,7 @@
 #include "engine/core/Json.hpp"
 #include "engine/core/Log.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -406,4 +406,4 @@ void StudioApp::FocusSelected() {
     }
 }
 
-} // namespace lego
+} // namespace velvet

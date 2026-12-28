@@ -9,11 +9,11 @@
 
 #include "engine/core/Log.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
-constexpr const char* kDragDropEntityPayload = "LEGO_ENTITY_ID";
-constexpr const char* kDragDropAssetPayload  = "LEGO_ASSET_PATH";
+constexpr const char* kDragDropEntityPayload = "VELVET_ENTITY_ID";
+constexpr const char* kDragDropAssetPayload  = "VELVET_ASSET_PATH";
 }
 
 void StudioApp::CollectExplorerRows(entt::entity entity, int depth, std::vector<ExplorerRow>& rows) {
@@ -276,4 +276,4 @@ void StudioApp::DrawInstanceMenu(entt::entity entity) {
     if (w.Registry().all_of<ScriptComponent>(entity) && ImGui::MenuItem("Open in Script Editor")) { m_activeScript = entity; m_activeFile = -1; m_focusScriptEditor = true; }
 }
 
-} // namespace lego
+} // namespace velvet

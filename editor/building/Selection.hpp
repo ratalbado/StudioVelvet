@@ -9,7 +9,7 @@
 
 #include "engine/ecs/World.hpp"
 
-namespace lego {
+namespace velvet {
 
 class Selection {
 public:
@@ -81,4 +81,4 @@ private:
     size_t m_version = 0;
 };
 
-} // namespace lego
+} // namespace velvet

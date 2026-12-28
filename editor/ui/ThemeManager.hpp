@@ -1,7 +1,7 @@
 #pragma once
 
 // How Studio looks: colors, rounding, spacing and see-through panels. Six themes are built in; your
-// own are .theme.json files in %APPDATA%/LegoStudio/themes.
+// own are .theme.json files in %APPDATA%/StudioVelvet/themes.
 
 #include <array>
 #include <filesystem>
@@ -10,7 +10,7 @@
 
 #include <imgui.h>
 
-namespace lego {
+namespace velvet {
 
 // The theme and wallpaper menus are not finished: true shows them (Theme tab, two Settings tabs, palette)
 inline constexpr bool kShowThemeMenus = false;
@@ -69,4 +69,4 @@ private:
 ImVec4 Mix(const ImVec4& a, const ImVec4& b, float t);
 ImVec4 WithAlpha(ImVec4 color, float alpha);
 
-} // namespace lego
+} // namespace velvet

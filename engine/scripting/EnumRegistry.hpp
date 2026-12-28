@@ -5,7 +5,7 @@
 
 #include <lua.h>
 
-namespace lego {
+namespace velvet {
 
 enum class EnumGroup : uint16_t {
     EasingStyle = 0,
@@ -19,7 +19,7 @@ enum class EnumGroup : uint16_t {
     Count
 };
 
-// Registers metatables (`Lego.Enums`, `Lego.Enum`, `Lego.EnumItem`) and the global `Enum` object.
+// Registers metatables (`Velvet.Enums`, `Velvet.Enum`, `Velvet.EnumItem`) and the global `Enum` object.
 void RegisterEnumRegistry(lua_State* L);
 
 // Pushes an EnumItem userdata for (group, value). Falls back to first item in group if value not found.
@@ -37,4 +37,4 @@ bool TryGetAnyEnumItem(lua_State* L, int idx, EnumGroup& outGroup, int& outValue
 // Returns the canonical name of (group, value), or nullptr if unknown.
 const char* EnumItemName(EnumGroup group, int value);
 
-} // namespace lego
+} // namespace velvet

@@ -5,7 +5,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
-namespace lego {
+namespace velvet {
 
 glm::vec3 EditorCamera::GetForward() const {
     float yaw = glm::radians(yawDeg);
@@ -84,4 +84,4 @@ void EditorCamera::Update(float dt) {
     }
 }
 
-} // namespace lego
+} // namespace velvet

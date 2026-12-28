@@ -14,7 +14,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/project/Project.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -468,4 +468,4 @@ void AudioEngine::Update(World& world) {
     );
 }
 
-} // namespace lego
+} // namespace velvet

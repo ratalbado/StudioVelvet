@@ -6,7 +6,7 @@
 
 #include "editor/collab/NetTransport.hpp"
 
-namespace lego {
+namespace velvet {
 
 // Online sessions with a join code. No server of our own: the Studios find each other through public
 // ones (see OnlineConfig.hpp) and then open a direct connection between the two PCs, without touching
@@ -30,4 +30,4 @@ private:
     void Run(std::string servers, std::string code, bool host);
 };
 
-} // namespace lego
+} // namespace velvet

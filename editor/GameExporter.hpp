@@ -9,13 +9,13 @@
 #include "engine/game/GameManifest.hpp"
 #include "engine/scene/SceneSerializer.hpp"
 
-namespace lego {
+namespace velvet {
 
 struct GameExportOptions {
     GameManifest manifest;                // startupScene is where the scene is written in the export
     std::string  outputDir;               // UTF-8
     std::filesystem::path projectDir;     // Folder that asset paths are relative to
-    std::filesystem::path playerExe;      // Compiled LegoPlayer
+    std::filesystem::path playerExe;      // Compiled VelvetPlayer
     bool includeAllAssets = false;        // Copy all of assets/, not just what the scene refers to
 };
 
@@ -37,4 +37,4 @@ GameExportResult ExportGame(const World& scene, const SceneCamera& camera, const
 
 bool LaunchExportedGame(const std::filesystem::path& gameExe);
 
-} // namespace lego
+} // namespace velvet

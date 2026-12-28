@@ -10,7 +10,7 @@
 
 #include "engine/ecs/World.hpp"
 
-namespace lego {
+namespace velvet {
 
 struct RaycastHit {
     entt::entity entity = entt::null;
@@ -115,4 +115,4 @@ private:
     std::unique_ptr<Impl> m_impl;
 };
 
-} // namespace lego
+} // namespace velvet

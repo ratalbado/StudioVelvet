@@ -15,7 +15,7 @@
     #include <netinet/in.h>
 #endif
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -210,4 +210,4 @@ std::vector<std::string> DirectTransport::LocalAddresses() {
     return addresses;
 }
 
-} // namespace lego
+} // namespace velvet

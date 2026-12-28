@@ -12,7 +12,7 @@
 #include "engine/core/Paths.hpp"
 #include "engine/project/AiContext.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -153,7 +153,13 @@ void StudioApp::DrawMainMenu() {
             ImGui::SetClipboardText(kAiContextMarkdown);
             ShowPill("AI Prompt copied to clipboard!");
         }
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copies AI_CONTEXT.md so any AI chat can write Roblox Luau for this engine");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Copies AI_CONTEXT.md so any AI chat can write Roblox Luau for StudioVelvet");
+        ImGui::Separator();
+        if (ImGui::BeginMenu("About StudioVelvet")) {
+            ImGui::TextUnformatted("StudioVelvet " VELVET_ENGINE_VERSION);
+            ImGui::TextDisabled("Make a game, script it in Luau, export it as one program.");
+            ImGui::EndMenu();
+        }
         ImGui::EndMenu();
     }
 
@@ -476,4 +482,4 @@ void StudioApp::DrawCommandPalette() {
     if (run && !close) run();
 }
 
-} // namespace lego
+} // namespace velvet

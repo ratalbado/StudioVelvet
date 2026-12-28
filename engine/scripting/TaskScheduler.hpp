@@ -8,7 +8,7 @@
 
 #include <lua.h>
 
-namespace lego {
+namespace velvet {
 
 // Fast C++20 coroutine scheduler for Luau (Roblox-compatible `task` library + Signal:Wait + WaitForChild).
 // Uses an O(log N) min-heap timer queue, an end-of-frame deferred queue, and a recycled worker thread pool
@@ -171,4 +171,4 @@ private:
     std::function<void(lua_State*)> m_cancelHook;
 };
 
-} // namespace lego
+} // namespace velvet

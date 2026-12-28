@@ -2,7 +2,7 @@
 #include <glad/gl.h>
 #include <algorithm>
 #include <cstring>
-namespace lego {
+namespace velvet {
 // Call only on color/detail textures with a complete mip chain.
 inline void FilterSurfaceTexture(float requested=8.f){
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);

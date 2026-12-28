@@ -35,7 +35,7 @@
 
 #include "engine/core/Log.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -835,4 +835,4 @@ void PhysicsWorld::GatherDebugBoxes(const World& world, std::vector<DebugCollide
     }
 }
 
-} // namespace lego
+} // namespace velvet

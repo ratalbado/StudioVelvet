@@ -10,7 +10,7 @@
 
 #include "engine/ecs/World.hpp"
 
-namespace lego {
+namespace velvet {
 
 // Generates the four small .wav files of the default scene in <projectRoot>/assets/audio, if missing.
 void WriteStarterAudioFiles(const std::filesystem::path& projectRoot);
@@ -61,4 +61,4 @@ private:
     std::unique_ptr<Impl> m_impl;
 };
 
-} // namespace lego
+} // namespace velvet

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -190,4 +190,4 @@ std::vector<MouseDeltaEvent> InputService::ConsumeMouseDeltas() {
     return out;
 }
 
-} // namespace lego
+} // namespace velvet

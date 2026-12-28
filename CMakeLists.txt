@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(LegoEngine VERSION 0.6.0 LANGUAGES C CXX)
+project(StudioVelvet VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -183,7 +183,7 @@ set(FREETYPE_FOUND TRUE CACHE BOOL "" FORCE)
 set(FREETYPE_LIBRARIES Freetype::Freetype CACHE STRING "" FORCE)
 set(FREETYPE_INCLUDE_DIRS "${freetype_SOURCE_DIR}/include" CACHE PATH "" FORCE)
 
-# Phase 6B: ENet (reliable UDP) for Team Create. Linked to LegoStudio only, never to exported games.
+# Phase 6B: ENet (reliable UDP) for Team Create. Linked to StudioVelvet only, never to exported games.
 FetchContent_Declare(
     enet
     GIT_REPOSITORY https://github.com/lsalzman/enet.git
@@ -219,12 +219,13 @@ target_include_directories(imguizmo PUBLIC ${imguizmo_SOURCE_DIR})
 target_link_libraries(imguizmo PUBLIC imgui)
 
 # ------------------------------------------------------------------------------
-# Runtime Library: LegoEngineCore (ZERO Editor / ImGui dependencies)
+# Runtime Library: VelvetEngineCore (ZERO Editor / ImGui dependencies)
 # ------------------------------------------------------------------------------
-add_library(LegoEngineCore STATIC
+add_library(VelvetEngineCore STATIC
     engine/core/GraphicsSettings.hpp
     engine/core/GraphicsSettings.cpp
     engine/core/Json.hpp
+    engine/core/Legacy.hpp
     engine/core/Log.hpp
     engine/core/Log.cpp
     engine/core/Paths.hpp
@@ -254,10 +255,18 @@ add_library(LegoEngineCore STATIC
     engine/audio/AudioEngine.cpp
     engine/ui/UiSystem.hpp
     engine/ui/UiSystem.cpp
+    engine/render/Frustum.hpp
+    engine/render/RenderStats.hpp
+    engine/render/Shader.hpp
+    engine/render/Shader.cpp
+    engine/render/ShaderLib.hpp
+    engine/render/ShaderLib.cpp
     engine/render/Framebuffer.hpp
     engine/render/Framebuffer.cpp
     engine/render/SceneRenderer.hpp
     engine/render/SceneRenderer.cpp
+    engine/terrain/TerrainRenderer.hpp
+    engine/terrain/TerrainRenderer.cpp
     engine/scene/SceneSerializer.hpp
     engine/scene/SceneSerializer.cpp
     engine/script/LuaEngine.hpp
@@ -269,11 +278,11 @@ add_library(LegoEngineCore STATIC
     engine/scripting/TweenService.hpp
     engine/scripting/TweenService.cpp
 )
-target_include_directories(LegoEngineCore
+target_include_directories(VelvetEngineCore
     PUBLIC  ${CMAKE_CURRENT_SOURCE_DIR}
     PRIVATE ${cgltf_SOURCE_DIR} ${stb_SOURCE_DIR} ${miniaudio_dep_SOURCE_DIR}
 )
-target_link_libraries(LegoEngineCore
+target_link_libraries(VelvetEngineCore
     PUBLIC
         glfw
         glad
@@ -292,40 +301,40 @@ target_link_libraries(LegoEngineCore
         Threads::Threads
 )
 if(UNIX AND NOT APPLE)
-    target_link_libraries(LegoEngineCore PRIVATE dl m)
+    target_link_libraries(VelvetEngineCore PRIVATE dl m)
 elseif(APPLE)
-    target_link_libraries(LegoEngineCore PRIVATE "-framework CoreAudio" "-framework AudioToolbox" "-framework CoreFoundation")
+    target_link_libraries(VelvetEngineCore PRIVATE "-framework CoreAudio" "-framework AudioToolbox" "-framework CoreFoundation")
 endif()
 
-target_compile_definitions(LegoEngineCore PUBLIC GLFW_INCLUDE_NONE RMLUI_STATIC_LIB LEGO_ENGINE_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(VelvetEngineCore PUBLIC GLFW_INCLUDE_NONE RMLUI_STATIC_LIB VELVET_ENGINE_VERSION="${PROJECT_VERSION}")
 
 if(WIN32)
-    target_compile_definitions(LegoEngineCore PUBLIC NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(VelvetEngineCore PUBLIC NOMINMAX _CRT_SECURE_NO_WARNINGS)
 endif()
 if(MSVC)
-    target_compile_options(LegoEngineCore PRIVATE /W3 /utf-8)
+    target_compile_options(VelvetEngineCore PRIVATE /W3 /utf-8)
 else()
-    target_compile_options(LegoEngineCore PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_compile_options(VelvetEngineCore PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
 # ------------------------------------------------------------------------------
-# Standalone Game Runtime: LegoPlayer (Zero ImGui / Zero Editor Bloat)
+# Standalone Game Runtime: VelvetPlayer (Zero ImGui / Zero Editor Bloat)
 # "File > Export Game..." copies and renames this .exe for every exported game.
 # ------------------------------------------------------------------------------
-add_executable(LegoPlayer player/player_main.cpp)
-target_link_libraries(LegoPlayer PRIVATE LegoEngineCore)
-target_compile_definitions(LegoPlayer PRIVATE LEGO_EDITOR=0)
+add_executable(VelvetPlayer player/player_main.cpp)
+target_link_libraries(VelvetPlayer PRIVATE VelvetEngineCore)
+target_compile_definitions(VelvetPlayer PRIVATE VELVET_EDITOR=0)
 if(MSVC)
-    target_compile_options(LegoPlayer PRIVATE /W3 /utf-8)
+    target_compile_options(VelvetPlayer PRIVATE /W3 /utf-8)
     # A game window without a console window behind it (still uses the portable main())
-    set_target_properties(LegoPlayer PROPERTIES WIN32_EXECUTABLE TRUE)
-    target_link_options(LegoPlayer PRIVATE /ENTRY:mainCRTStartup)
+    set_target_properties(VelvetPlayer PROPERTIES WIN32_EXECUTABLE TRUE)
+    target_link_options(VelvetPlayer PRIVATE /ENTRY:mainCRTStartup)
 endif()
 
 # ------------------------------------------------------------------------------
-# Editor Executable: LegoStudio
+# Editor Executable: StudioVelvet
 # ------------------------------------------------------------------------------
-add_executable(LegoStudio
+add_executable(StudioVelvet
     editor/building/BuildTools.hpp
     editor/building/BuildTools.cpp
     editor/building/Keybinds.hpp
@@ -390,31 +399,31 @@ add_executable(LegoStudio
     editor/UserFiles.cpp
     editor/main.cpp
 )
-target_link_libraries(LegoStudio PRIVATE LegoEngineCore imgui imguizmo enet)
-target_include_directories(LegoStudio PRIVATE ${enet_SOURCE_DIR}/include ${stb_SOURCE_DIR})
+target_link_libraries(StudioVelvet PRIVATE VelvetEngineCore imgui imguizmo enet)
+target_include_directories(StudioVelvet PRIVATE ${enet_SOURCE_DIR}/include ${stb_SOURCE_DIR})
 if(WIN32)
-    target_link_libraries(LegoStudio PRIVATE ws2_32 winmm winhttp bcrypt)
+    target_link_libraries(StudioVelvet PRIVATE ws2_32 winmm winhttp bcrypt)
 endif()
-target_compile_definitions(LegoStudio PRIVATE LEGO_EDITOR=1)
-add_dependencies(LegoStudio LegoPlayer) # Export Game needs an up-to-date LegoPlayer beside it
+target_compile_definitions(StudioVelvet PRIVATE VELVET_EDITOR=1)
+add_dependencies(StudioVelvet VelvetPlayer) # Export Game needs an up-to-date VelvetPlayer beside it
 if(MSVC)
-    target_compile_options(LegoStudio PRIVATE /W3 /utf-8)
+    target_compile_options(StudioVelvet PRIVATE /W3 /utf-8)
 endif()
 
-option(LEGO_LIGHTING_TESTS "Build OpenGL lighting integration tests" OFF)
-if(LEGO_LIGHTING_TESTS)
+option(VELVET_LIGHTING_TESTS "Build OpenGL lighting integration tests" OFF)
+if(VELVET_LIGHTING_TESTS)
     enable_testing()
     add_executable(LightingSmoke tests/LightingSmoke.cpp)
-    target_link_libraries(LightingSmoke PRIVATE LegoEngineCore)
-    target_compile_definitions(LightingSmoke PRIVATE LEGO_EDITOR=0)
+    target_link_libraries(LightingSmoke PRIVATE VelvetEngineCore)
+    target_compile_definitions(LightingSmoke PRIVATE VELVET_EDITOR=0)
     add_test(NAME LightingSmoke COMMAND LightingSmoke)
 endif()
 
 # ------------------------------------------------------------------------------
-# Headless Runtime Verification Tests: LegoRuntimeTests
+# Headless Runtime Verification Tests: VelvetRuntimeTests
 # ------------------------------------------------------------------------------
-add_executable(LegoRuntimeTests tests/phase8a_test_runner.cpp)
-target_link_libraries(LegoRuntimeTests PRIVATE LegoEngineCore)
+add_executable(VelvetRuntimeTests tests/phase8a_test_runner.cpp)
+target_link_libraries(VelvetRuntimeTests PRIVATE VelvetEngineCore)
 if(MSVC)
-    target_compile_options(LegoRuntimeTests PRIVATE /W3 /utf-8)
+    target_compile_options(VelvetRuntimeTests PRIVATE /W3 /utf-8)
 endif()

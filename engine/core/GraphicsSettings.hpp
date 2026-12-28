@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace lego {
+namespace velvet {
 
 enum class GraphicsQuality : uint8_t { Potato, Low, Medium, High };
 
@@ -34,4 +34,4 @@ struct GraphicsSettings {
     bool operator==(const GraphicsSettings&) const = default;
 };
 
-} // namespace lego
+} // namespace velvet

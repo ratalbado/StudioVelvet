@@ -9,7 +9,7 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -221,4 +221,4 @@ bool CreateProject(Project& project, const fs::path& folder, const std::string& 
     return true;
 }
 
-} // namespace lego
+} // namespace velvet

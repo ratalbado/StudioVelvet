@@ -1,7 +1,7 @@
 #pragma once
 #include "engine/ecs/World.hpp"
 
-namespace lego {
+namespace velvet {
 // Only remove a helper we can identify by its tagged child, never an unrelated folder.
 inline entt::entity AeroGroup(World& w) {
     for(auto e:w.GetChildren(w.GetWorkspace())){
@@ -62,4 +62,4 @@ inline void ToggleAero(World& w) {
     fx.emitters.push_back(star);
     w.UpdateTransforms();
 }
-} // namespace lego
+} // namespace velvet

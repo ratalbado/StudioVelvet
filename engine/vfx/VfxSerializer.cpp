@@ -12,7 +12,7 @@
 #include "engine/core/Log.hpp"
 #include "engine/project/Project.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -331,4 +331,4 @@ bool LoadVfxPresetFile(const std::string& path, VfxSystemComponent& outSys) {
     return true;
 }
 
-} // namespace lego
+} // namespace velvet

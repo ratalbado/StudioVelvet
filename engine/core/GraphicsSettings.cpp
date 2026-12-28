@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cctype>
 
-namespace lego {
+namespace velvet {
 
 const char* GraphicsQualityToString(GraphicsQuality quality) {
     switch (quality) {
@@ -50,4 +50,4 @@ void GraphicsSettings::Clamp() {
     maxParticles = std::clamp(maxParticles, 0, kMaxParticleLimit);
 }
 
-} // namespace lego
+} // namespace velvet

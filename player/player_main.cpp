@@ -1,4 +1,4 @@
-// LegoPlayer: the standalone runtime behind every exported game. No editor, no ImGui.
+// VelvetPlayer: the standalone runtime behind every exported game. No editor, no ImGui.
 // Reads game.manifest.json next to the .exe and starts its scene straight in Play Mode.
 
 #include <algorithm>
@@ -30,16 +30,16 @@ float g_scrollDeltaY = 0.0f;
 
 // There is no console window, so startup problems need a visible message.
 int Fail(const std::string& message) {
-    lego::Logger::Error(message);
+    velvet::Logger::Error(message);
 #ifdef _WIN32
-    MessageBoxW(nullptr, lego::PathFromUtf8(message).c_str(), L"Could not start the game", MB_OK | MB_ICONERROR);
+    MessageBoxW(nullptr, velvet::PathFromUtf8(message).c_str(), L"Could not start the game", MB_OK | MB_ICONERROR);
 #endif
     glfwTerminate();
     return 1;
 }
 
 // Switches between a window and borderless fullscreen, remembering where the window was.
-void ApplyDisplaySettings(GLFWwindow* window, const lego::GraphicsSettings& settings) {
+void ApplyDisplaySettings(GLFWwindow* window, const velvet::GraphicsSettings& settings) {
     static int x = 0, y = 0, w = 0, h = 0;
     const bool isFullscreen = glfwGetWindowMonitor(window) != nullptr;
     if (settings.fullscreen != isFullscreen) {
@@ -61,15 +61,15 @@ void ApplyDisplaySettings(GLFWwindow* window, const lego::GraphicsSettings& sett
 int main() {
     // Asset paths are relative to the game folder, wherever the .exe was started from
     std::error_code ec;
-    std::filesystem::current_path(lego::GetExecutableDir(), ec);
+    std::filesystem::current_path(velvet::GetExecutableDir(), ec);
 
-    lego::GameManifest manifest;
-    lego::World world;
-    lego::SceneCamera camera;
-    if (!lego::LoadGameManifest(lego::GameManifest::kFileName, manifest)) {
+    velvet::GameManifest manifest;
+    velvet::World world;
+    velvet::SceneCamera camera;
+    if (!velvet::LoadGameManifest(velvet::GameManifest::kFileName, manifest)) {
         return Fail("game.manifest.json is missing or damaged. Keep it in the same folder as the game.");
     }
-    if (!lego::LoadSceneFile(manifest.startupScene, world, camera)) {
+    if (!velvet::LoadSceneFile(manifest.startupScene, world, camera)) {
         return Fail("The game's first scene could not be loaded: " + manifest.startupScene);
     }
 
@@ -89,28 +89,28 @@ int main() {
     glfwSetScrollCallback(window, [](GLFWwindow*, double, double y) { g_scrollDeltaY += static_cast<float>(y); });
     if (!gladLoadGL(glfwGetProcAddress)) return Fail("Could not load OpenGL 3.3.");
 
-    lego::GraphicsSettings settings = manifest.graphics;
-    lego::GraphicsSettings applied  = settings;
+    velvet::GraphicsSettings settings = manifest.graphics;
+    velvet::GraphicsSettings applied  = settings;
     ApplyDisplaySettings(window, settings);
 
-    lego::SceneRenderer renderer;
-    lego::VfxManager vfx;
-    lego::AudioEngine audio;
-    lego::UiSystem ui;
-    lego::InputService input;
-    lego::AnimationManager anim;
-    lego::PhysicsWorld physics;
-    lego::LuaEngine lua;
-    lego::Framebuffer sceneFbo;
+    velvet::SceneRenderer renderer;
+    velvet::VfxManager vfx;
+    velvet::AudioEngine audio;
+    velvet::UiSystem ui;
+    velvet::InputService input;
+    velvet::AnimationManager anim;
+    velvet::PhysicsWorld physics;
+    velvet::LuaEngine lua;
+    velvet::Framebuffer sceneFbo;
     sceneFbo.SetGameOnly(true);
     if (!renderer.Init() || !vfx.Init()) return Fail("Could not set up the graphics shaders.");
     audio.Init();
     ui.Init();
 
-    renderer.SetMeshDrawProvider([&](const lego::World& w, entt::entity e, lego::CustomMeshDraw& out) {
+    renderer.SetMeshDrawProvider([&](const velvet::World& w, entt::entity e, velvet::CustomMeshDraw& out) {
         return anim.FillMeshDraw(w, e, out);
     });
-    physics.SetMeshColliderProvider([&](const lego::World& w, entt::entity e, lego::MeshColliderData& out) {
+    physics.SetMeshColliderProvider([&](const velvet::World& w, entt::entity e, velvet::MeshColliderData& out) {
         return anim.FillMeshCollider(w, e, out);
     });
 
@@ -142,7 +142,7 @@ int main() {
 
         // Input -> scripts
         bool uiConsumed = false;
-        if (input.GetMouseBehavior() == lego::MouseBehavior::Default) {
+        if (input.GetMouseBehavior() == velvet::MouseBehavior::Default) {
             double mx = 0.0, my = 0.0;
             glfwGetCursorPos(window, &mx, &my);
             uiConsumed = ui.ProcessPointer(
@@ -208,7 +208,7 @@ int main() {
     sceneFbo.Destroy();
     renderer.Shutdown();
     glfwDestroyWindow(window);
-    lego::PhysicsWorld::ShutdownGlobal();
+    velvet::PhysicsWorld::ShutdownGlobal();
     glfwTerminate();
     return 0;
 }

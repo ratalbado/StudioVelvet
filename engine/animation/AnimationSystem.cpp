@@ -41,7 +41,7 @@
 #include "engine/render/SceneRenderer.hpp"
 #include "engine/render/TextureFilter.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -1209,4 +1209,4 @@ bool AnimationManager::GetMeshBounds(const World& world, entt::entity e, glm::ve
     return true;
 }
 
-} // namespace lego
+} // namespace velvet

@@ -14,7 +14,7 @@
 #include "editor/collab/SecureLink.hpp"
 #include "engine/core/Log.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -592,7 +592,7 @@ void OnlineTransport::Run(std::string servers, std::string code, bool host) {
         return;
     }
     const CryptoKey room = DeriveKey(key, "room");
-    net.room = "legostudio/" + Hex(room.data(), 16);
+    net.room = "studiovelvet/" + Hex(room.data(), 16);
     net.hello = std::make_unique<Cipher>(DeriveKey(key, "hello"));
     net.sessionKey = DeriveKey(key, "session");
 
@@ -621,4 +621,4 @@ void OnlineTransport::Run(std::string servers, std::string code, bool host) {
     else net.SayGoodbye(m_stopReason);
 }
 
-} // namespace lego
+} // namespace velvet

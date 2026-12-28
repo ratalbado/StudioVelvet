@@ -13,7 +13,7 @@
 
 #include "engine/ecs/World.hpp"
 
-namespace lego {
+namespace velvet {
 
 struct Ray { glm::vec3 origin{0.0f}, direction{0.0f, 0.0f, -1.0f}; }; // Unit length
 
@@ -67,4 +67,4 @@ OrientedBox PullFace(const OrientedBox& box, int axis, float sign, float pull, b
 
 float SnapTo(float value, float step); // Step 0 = off
 
-} // namespace lego
+} // namespace velvet

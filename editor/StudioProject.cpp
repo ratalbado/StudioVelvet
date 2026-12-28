@@ -11,7 +11,7 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -214,8 +214,8 @@ void StudioApp::DrawExportModal() {
         config.defaultWindowWidth  = m.windowWidth;
         config.defaultWindowHeight = m.windowHeight;
         config.defaultQuality = m.graphics.quality;
-        if (m_project.Save()) Logger::Info("Saved the export settings to project.lego.json.");
-        else Logger::Error("Could not save project.lego.json.");
+        if (m_project.Save()) Logger::Info("Saved the export settings to project.velvet.json.");
+        else Logger::Error("Could not save project.velvet.json.");
     }
     ImGui::SameLine();
     if (ImGui::Button("Close", Scaled(110, 0))) ImGui::CloseCurrentPopup();
@@ -240,9 +240,9 @@ void StudioApp::RunExport() {
     m_export.projectDir = m_project.Root();
     SaveAllFiles(); // Scripts and HUD files still open in the editor
 #ifdef _WIN32
-    m_export.playerExe = GetExecutableDir() / "LegoPlayer.exe";
+    m_export.playerExe = GetExecutableDir() / "VelvetPlayer.exe";
 #else
-    m_export.playerExe = GetExecutableDir() / "LegoPlayer";
+    m_export.playerExe = GetExecutableDir() / "VelvetPlayer";
 #endif
 
     if (m_exportScene.empty()) {
@@ -266,4 +266,4 @@ void StudioApp::RunExport() {
     }
 }
 
-} // namespace lego
+} // namespace velvet

@@ -11,7 +11,7 @@
 #include "engine/ecs/World.hpp"
 #include "engine/vfx/VfxTypes.hpp"
 
-namespace lego {
+namespace velvet {
 
 class PhysicsWorld;
 class AnimationManager;
@@ -74,4 +74,4 @@ private:
     std::unique_ptr<Impl> m_impl;
 };
 
-} // namespace lego
+} // namespace velvet

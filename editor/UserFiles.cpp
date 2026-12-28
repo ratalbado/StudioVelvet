@@ -6,6 +6,7 @@
 
 #include "editor/GameExporter.hpp"
 #include "engine/core/Json.hpp"
+#include "engine/core/Legacy.hpp"
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 #include "engine/project/Project.hpp"
@@ -26,7 +27,7 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -93,21 +94,44 @@ fs::path HomeDir() {
 
 } // namespace
 
+bool CopyOldSettings(const fs::path& from, const fs::path& to) {
+    std::error_code ec;
+    if (fs::exists(to, ec) || !fs::is_directory(from, ec)) return false;
+    // Copy to a temporary name first, so a crash half way does not leave half of the settings.
+    fs::path temp = to;
+    temp += ".copying";
+    fs::remove_all(temp, ec);
+    fs::copy(from, temp, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+    if (!ec) fs::rename(temp, to, ec);
+    if (!ec) return true;
+    std::error_code ignored;
+    fs::remove_all(temp, ignored);
+    Logger::Warn("Could not take over the settings of the older version: " + ec.message());
+    return false;
+}
+
 fs::path GetStudioConfigDir() {
+    static const fs::path dir = [] {
 #ifdef _WIN32
-    if (const wchar_t* dir = _wgetenv(L"LEGO_STUDIO_CONFIG_DIR"); dir && *dir) return fs::absolute(dir);
-    return KnownFolder(FOLDERID_RoamingAppData) / "LegoStudio";
+        if (const wchar_t* set = _wgetenv(L"VELVET_CONFIG_DIR"); set && *set) return fs::absolute(set);
+        const fs::path parent = KnownFolder(FOLDERID_RoamingAppData);
 #else
-    if (const char* dir = std::getenv("LEGO_STUDIO_CONFIG_DIR"); dir && *dir) return fs::absolute(dir);
-    return HomeDir() / ".config" / "LegoStudio";
+        if (const char* set = std::getenv("VELVET_CONFIG_DIR"); set && *set) return fs::absolute(set);
+        const fs::path parent = HomeDir() / ".config";
 #endif
+        // First start after the rename: bring settings, recent projects, shortcuts and themes along.
+        if (CopyOldSettings(parent / legacy::kSettingsFolder, parent / "StudioVelvet"))
+            Logger::Info("Copied your settings and recent projects from the older version.");
+        return parent / "StudioVelvet";
+    }();
+    return dir;
 }
 
 fs::path GetDefaultProjectsDir() {
 #ifdef _WIN32
-    return KnownFolder(FOLDERID_Documents) / "LegoStudio Projects";
+    return KnownFolder(FOLDERID_Documents) / "StudioVelvet Projects";
 #else
-    return HomeDir() / "LegoStudio Projects";
+    return HomeDir() / "StudioVelvet Projects";
 #endif
 }
 
@@ -128,8 +152,7 @@ void RecentProjects::Load() {
         if (auto* j = entry.Get("path")) p.path = j->AsStr("");
         if (auto* j = entry.Get("name")) p.name = j->AsStr("");
         if (auto* j = entry.Get("lastOpened")) p.lastOpened = j->AsStr("");
-        std::error_code ec;
-        p.missing = !fs::exists(PathFromUtf8(p.path) / Project::kFileName, ec);
+        p.missing = Project::FileNameIn(PathFromUtf8(p.path)).empty();
         if (!p.path.empty() && m_items.size() < kMaxRecent) m_items.push_back(std::move(p));
     }
 }
@@ -207,7 +230,7 @@ fs::path PickFolder(const char* title) {
 }
 
 fs::path PickProjectFile() {
-    const COMDLG_FILTERSPEC filter{L"Lego Studio project (project.lego.json)", L"project.lego.json"};
+    const COMDLG_FILTERSPEC filter{L"StudioVelvet project", L"project.velvet.json;project.lego.json"};
     const auto picked = RunOpenDialog(L"Open Project", FOS_FILEMUSTEXIST, &filter);
     return picked.empty() ? fs::path() : picked.front();
 }
@@ -299,4 +322,4 @@ void ShowInFileManager(const fs::path& folder) {
 
 #endif
 
-} // namespace lego
+} // namespace velvet

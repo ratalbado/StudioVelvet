@@ -6,7 +6,7 @@
 
 #include "editor/collab/Crypto.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -145,4 +145,4 @@ void MqttClient::Pump(double now) {
     }
 }
 
-} // namespace lego
+} // namespace velvet

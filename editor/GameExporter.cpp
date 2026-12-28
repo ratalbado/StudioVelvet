@@ -20,7 +20,7 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -247,7 +247,7 @@ GameExportResult ExportGame(const World& scene, const SceneCamera& camera, const
         if (fileName.empty()) throw std::runtime_error("Enter a game name.");
         if (options.outputDir.empty()) throw std::runtime_error("Enter an output folder.");
         if (!IsFile(options.playerExe)) {
-            throw std::runtime_error("LegoPlayer was not found next to LegoStudio. Build it first: cmake --build build --config Release --target LegoPlayer");
+            throw std::runtime_error("VelvetPlayer was not found next to StudioVelvet. Build it first: cmake --build build --config Release --target VelvetPlayer");
         }
 
         const fs::path project = fs::canonical(options.projectDir);
@@ -330,4 +330,4 @@ bool LaunchExportedGame(const fs::path& gameExe) {
 #endif
 }
 
-} // namespace lego
+} // namespace velvet

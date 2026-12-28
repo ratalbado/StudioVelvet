@@ -8,11 +8,11 @@
 
 #include "engine/core/Log.hpp"
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
-constexpr const char* kSchedulerRegKey = "__LEGO_TASK_SCHEDULER_PTR";
+constexpr const char* kSchedulerRegKey = "__VELVET_TASK_SCHEDULER_PTR";
 constexpr double      kTimeEpsilon     = 1e-9;
 
 void SetTableFn(lua_State* L, int tableIdx, const char* name, lua_CFunction fn) {
@@ -621,4 +621,4 @@ int TaskScheduler::Lua_TaskCancel(lua_State* L) {
     return 0;
 }
 
-} // namespace lego
+} // namespace velvet

@@ -30,7 +30,7 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -311,4 +311,4 @@ size_t AnimatedBackgrounds::Bytes() const {
     return bytes;
 }
 
-} // namespace lego
+} // namespace velvet

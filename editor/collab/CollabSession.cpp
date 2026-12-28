@@ -12,11 +12,11 @@
 
 namespace fs = std::filesystem;
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
-constexpr uint32_t kProtocol = 3; // Change when messages change
+constexpr uint32_t kProtocol = 4; // Change when messages change
 constexpr size_t kMaxLocks = 1000;   // Per user. A larger selection locks this many.
 constexpr size_t kMaxDrags = 8;      // Shown to teammates while they move. The rest follows on release.
 constexpr size_t kChunkSize = 32 * 1024;
@@ -84,7 +84,7 @@ const char* Explain(NetCloseReason reason, bool wasConnected, bool online) {
         case NetCloseReason::HostStopped:     return "The host ended the session.";
         case NetCloseReason::Kicked:          return "The host removed you from the session.";
         case NetCloseReason::WrongPassword:   return "Wrong room password.";
-        case NetCloseReason::WrongVersion:    return "The host uses a different version of Lego Studio. Both need the same one.";
+        case NetCloseReason::WrongVersion:    return "The host uses a different version of StudioVelvet. Both need the same one.";
         case NetCloseReason::RoomFull:        return "The session is full.";
         case NetCloseReason::BadData:         return "The connection was closed because of unexpected data. Use the same Studio version on both PCs.";
         case NetCloseReason::AddressNotFound: return "That address was not found. Check the IP.";
@@ -93,7 +93,7 @@ const char* Explain(NetCloseReason reason, bool wasConnected, bool online) {
         case NetCloseReason::Lost:            break;
     }
     if (wasConnected) return "The connection was lost.";
-    return online ? "The host did not answer. They may have lost their internet connection. Try again in a moment." : "No answer. Check the IP and port, and that the host's firewall allows Lego Studio.";
+    return online ? "The host did not answer. They may have lost their internet connection. Try again in a moment." : "No answer. Check the IP and port, and that the host's firewall allows StudioVelvet.";
 }
 
 } // namespace
@@ -220,7 +220,7 @@ void CollabSession::Update(const CollabLocalState& local, float dt) {
 
     for (auto it = m_peers.begin(); IsHost() && it != m_peers.end(); ++it) {
         if (it->second.stage == Stage::Greeting && m_now - it->second.since > 20.0) {
-            m_net->Close(it->first, NetCloseReason::WrongVersion); // Not a Lego Studio
+            m_net->Close(it->first, NetCloseReason::WrongVersion); // Not a StudioVelvet
             it->second.since = m_now;
         }
     }
@@ -282,7 +282,7 @@ void CollabSession::HandleEvent(NetEvent& event) {
         std::random_device random;
         for (int i = 0; i < 16; ++i) peer.nonce += static_cast<char>(random());
         ByteWriter w = Message(Msg::Hello);
-        w.Number(kProtocol).Text(LEGO_ENGINE_VERSION).Text(peer.nonce);
+        w.Number(kProtocol).Text(VELVET_ENGINE_VERSION).Text(peer.nonce);
         m_net->Send(event.peer, w.Take());
         return;
     }
@@ -341,7 +341,7 @@ bool CollabSession::HandleHostMessage(PeerId id, Peer& peer, ByteReader& in) {
         if (type != static_cast<uint8_t>(Msg::JoinRequest) || peer.user != 0) return false;
         const auto protocol = in.Number<uint32_t>();
         const std::string version = in.Text(64);
-        if (protocol != kProtocol || version != LEGO_ENGINE_VERSION) { m_net->Close(id, NetCloseReason::WrongVersion); return true; }
+        if (protocol != kProtocol || version != VELVET_ENGINE_VERSION) { m_net->Close(id, NetCloseReason::WrongVersion); return true; }
         const std::string proof = in.Text(64);
         CollabUser user;
         user.name = CleanText(in.Text(256), 32);
@@ -527,14 +527,14 @@ bool CollabSession::HandleClientMessage(PeerId id, Peer& peer, ByteReader& in) {
         case Msg::Hello: {
             const auto protocol = in.Number<uint32_t>();
             const std::string version = in.Text(64);
-            if (protocol != kProtocol || version != LEGO_ENGINE_VERSION) {
-                End("The host uses Lego Studio " + CleanText(version, 20) + ", this is " LEGO_ENGINE_VERSION ". Both need the same version.");
+            if (protocol != kProtocol || version != VELVET_ENGINE_VERSION) {
+                End("The host uses StudioVelvet " + CleanText(version, 20) + ", this is " VELVET_ENGINE_VERSION ". Both need the same version.");
                 return true;
             }
             const std::string nonce = in.Text(64);
             if (!in.Ok() || peer.stage != Stage::Greeting) return false;
             ByteWriter w = Message(Msg::JoinRequest);
-            w.Number(kProtocol).Text(LEGO_ENGINE_VERSION).Text(PasswordProof(nonce, m_password)).Text(m_userName).Vec3(m_color);
+            w.Number(kProtocol).Text(VELVET_ENGINE_VERSION).Text(PasswordProof(nonce, m_password)).Text(m_userName).Vec3(m_color);
             m_net->Send(id, w.Take());
             return true;
         }
@@ -1076,4 +1076,4 @@ void CollabSession::SendFiles() {
     }
 }
 
-} // namespace lego
+} // namespace velvet

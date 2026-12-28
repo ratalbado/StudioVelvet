@@ -6,7 +6,7 @@
 #include "engine/project/Project.hpp"
 #include "engine/scene/SceneSerializer.hpp"
 
-namespace lego {
+namespace velvet {
 
 enum class ProjectTemplate { EmptyBaseplate, AnimeAction, PhysicsSandbox };
 
@@ -27,9 +27,9 @@ inline constexpr ProjectTemplateInfo kProjectTemplates[] = {
 // Fills `world` with a baseplate, lighting and a starter script. Also used for "New Scene".
 void PopulateBaseplateScene(World& world);
 
-// Creates the folder, project.lego.json, the first scene and the template's assets, and leaves
+// Creates the folder, project.velvet.json, the first scene and the template's assets, and leaves
 // `project` open. Refuses a folder that already has files in it.
 bool CreateProject(Project& project, const std::filesystem::path& folder, const std::string& name,
                    const ProjectTemplateInfo& info, std::string& error);
 
-} // namespace lego
+} // namespace velvet

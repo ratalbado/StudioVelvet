@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-namespace lego {
+namespace velvet {
 
 using Sha256Hash = std::array<uint8_t, 32>;
 
@@ -26,4 +26,4 @@ private:
     uint64_t m_total = 0;
 };
 
-} // namespace lego
+} // namespace velvet

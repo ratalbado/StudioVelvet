@@ -14,7 +14,7 @@
 #include "editor/collab/Crypto.hpp"
 #include "editor/collab/NetTransport.hpp"
 
-namespace lego {
+namespace velvet {
 
 class SecureLink {
 public:
@@ -66,4 +66,4 @@ private:
     std::optional<uint32_t> m_pong; // A ping to answer
 };
 
-} // namespace lego
+} // namespace velvet

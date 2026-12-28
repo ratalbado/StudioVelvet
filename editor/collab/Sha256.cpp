@@ -4,7 +4,7 @@
 #include <bit>
 #include <cstring>
 
-namespace lego {
+namespace velvet {
 
 namespace {
 
@@ -80,4 +80,4 @@ Sha256Hash Sha256::Finish() {
     return hash;
 }
 
-} // namespace lego
+} // namespace velvet
