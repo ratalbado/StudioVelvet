@@ -657,8 +657,8 @@ void StudioApp::DrawViewportPanel(float dt) {
     m_viewportFbo.Unbind();
 
     // 2. Dual-Kawase HDR Bloom + Tone-Mapping -> Display Texture (RGBA8)
-    const auto& lc = world.GetLightingSettings();
-    m_viewportFbo.ResolvePostProcess(lc, m_appliedGraphics, drawn*view, nowSec, false);
+    m_viewportFbo.UseSky(m_renderer.SkyCube());
+    m_viewportFbo.ResolvePostProcess(m_renderer.UsedLighting(), m_appliedGraphics, drawn*view, nowSec, false);
 
     // 3. RmlUi Game HUD Overlay (AFTER Bloom/Tonemapping, BEFORE Dear ImGui!)
     m_ui.Update(world, vpW, vpH);

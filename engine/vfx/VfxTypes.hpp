@@ -16,7 +16,7 @@ namespace velvet {
 
 enum class VfxRendererType : uint8_t {
     Sprite = 0, // Billboard, velocity-stretched streak or flipbook
-    Mesh   = 1, // Instanced 3D mesh (.glb or built-in __slash_arc__ / __shard__ / __rune__ / __sphere__ / __cube__)
+    Mesh   = 1, // Instanced 3D mesh (.glb or built-in __slash_arc__ / __shard__ / __rune__ / __sphere__ / __cube__ / __leaf__)
     Ribbon = 2, // Trail behind the emitter or a bone
     Ring   = 3, // Expanding shockwave, cylinder or cone
     Beam   = 4  // Lightning or energy beam between two points
@@ -52,7 +52,7 @@ enum class VfxSubEmitterTrigger : uint8_t {
 };
 
 enum class VfxFacing : uint8_t { Camera = 0, Fixed = 1 }; // Fixed: lies flat, turned by its rotation
-enum class VfxPath : uint8_t { None = 0, Swing = 1, Spiral = 2 }; // Moves where a layer spawns
+enum class VfxPath : uint8_t { None = 0, Swing = 1, Spiral = 2, Waves = 3 }; // Moves where a layer spawns
 enum class VfxLitStyle : uint8_t { Scene = 0, Pbr = 1, Cel = 2, Iridescent = 3 }; // Scene = as Lighting.ShadingBlend says
 
 // ------------------------------------------------------------- parameters ---
@@ -381,7 +381,7 @@ struct VfxEmitterConfig {
     bool operator==(const VfxEmitterConfig&) const = default;
 };
 
-inline constexpr const char* kVfxShapeNames[] = {"Soft Glow", "Spark", "Ring Pulse", "Smoke Puff", "Star", "Sphere / Bubble", "Fire", "Magic Circle", "Swirl", "Solid"};
+inline constexpr const char* kVfxShapeNames[] = {"Soft Glow", "Spark", "Ring Pulse", "Smoke Puff", "Star", "Sphere / Bubble", "Fire", "Magic Circle", "Swirl", "Solid", "Lens Disc", "Flame"};
 inline constexpr int kVfxMaxLayerParticles = 32768;
 
 // EnTT Component attached to ClassType::VfxSystem entities (snapshot-safe for Play/Stop!)
@@ -396,6 +396,15 @@ struct VfxSystemComponent {
     float duration    = 3.0f;
     float prewarm     = 0.0f;  // Seconds already simulated when it first appears
     uint32_t seed     = 0;     // 0 = different for every Instance
+
+    // Change the whole effect at once, whatever its layers are. 1 = as it was made
+    float     sizeScale    = 1.0f; // Everything about it, also how far and how fast it flies
+    float     speedScale   = 1.0f; // How fast its time runs
+    float     amountScale  = 1.0f; // How many particles, ribbons and lightning bolts
+    float     brightness   = 1.0f;
+    glm::vec3 tint         {1.0f}; // sRGB. Colors turn into this one, white-hot and gray parts stay as they are
+    float     tintStrength = 0.0f; // 0 = the original colors, 1 = all of them changed
+    float     placeHeight  = 0.0f; // Studs above the ground where Studio puts it. 0 = like the built-in effect it comes from
 
     // Farther than lodNear, fewer particles spawn, down to lodMinRate at lodFar
     float lodNear     = 60.0f;
@@ -415,13 +424,18 @@ struct VfxSystemComponent {
 // Built-in presets (VfxPresets.cpp), usable by name without any file
 // -----------------------------------------------------------------------------
 
+enum class VfxCategory : uint8_t { Fire, Magic, Combat, Water, Nature, Light, Count };
+inline constexpr const char* kVfxCategoryNames[] = {"Fire & Explosions", "Magic", "Combat", "Water & Bubbles", "Nature & Weather", "Light & Glow"};
+
 struct VfxBuiltinPreset {
     const char* name;        // "SoapBubbles". In a project, assets/vfx/SoapBubbles.vfx.json replaces it
-    const char* title;
+    const char* title;       // "Soap Bubbles"
+    VfxCategory category;
+    float height;            // Studs above the ground where it looks right
     VfxSystemComponent (*create)();
 };
 const std::vector<VfxBuiltinPreset>& VfxBuiltinPresets();
-const VfxBuiltinPreset* FindVfxBuiltinPreset(const std::string& nameOrPath); // Any case, also "__preset_..." names. Null if there is none
+const VfxBuiltinPreset* FindVfxBuiltinPreset(const std::string& nameOrPath); // Any case, also by title and "__preset_..." names. Null if there is none
 
 VfxSystemComponent CreateAnimeSlashExplosionPreset(); // "AnimeSlash"
 VfxSystemComponent CreateImpactExplosionPreset();     // "ImpactExplosion"

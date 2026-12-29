@@ -19,6 +19,7 @@
 #include "engine/render/ShaderLib.hpp"
 #include "engine/render/SkyEnvironment.hpp"
 #include "engine/render/CloudLayer.hpp"
+#include "engine/render/UnderwaterLight.hpp"
 #include "engine/render/MaterialTextures.hpp"
 #include "engine/render/Vegetation.hpp"
 #include "engine/terrain/TerrainRenderer.hpp"
@@ -76,6 +77,9 @@ public:
     );
 
     glm::vec3 GetSkyColor(const World& world) const;
+    // The Lighting of the last frame as it was used, e.g. under water because the camera dived into a lake
+    const LightingComponent& UsedLighting() const { return m_lighting; }
+    GLuint SkyCube() const { return m_environment.ReflectionCube(); }
     TerrainRenderer& Terrain() { return m_terrain; }
 
 private:
@@ -104,7 +108,7 @@ private:
         glm::vec3 min, max;
         Instance data;
         Pass pass;
-        bool isBox, isRound, isBubble, isBush, visible; // Bush: covered in leaves by Vegetation
+        bool isBox, isRound, isBall, isBubble, isBush, visible; // Bush: covered in leaves by Vegetation
     };
     struct Draw { const Item* item; size_t offset; int count; }; // `offset` in the stream, in bytes
 
@@ -127,6 +131,7 @@ private:
     void DrawOutlines();
     void DrawGrid();
     void UseMaterial(const Shader& shader, MaterialPattern pattern);
+    bool FindWaterAbove(const World& world, const glm::vec3& camera, float& surface) const;
     void AddLake(const TerrainRenderer::Water& water);
     void DrawLake();
     void CaptureOpaque();
@@ -156,6 +161,7 @@ private:
     SkyEnvironment m_environment;
     AmbientOcclusion m_occlusion;
     CloudLayer m_clouds;
+    UnderwaterLight m_underwater;
     MaterialTextures m_materials;
     Vegetation m_vegetation;
     std::vector<Vegetation::Part> m_grassParts, m_leafParts, m_solidParts;

@@ -134,7 +134,7 @@ void main() {
 bool SameLook(const LightingComponent& a, const LightingComponent& b) {
     const auto near = [](const glm::vec3& x, const glm::vec3& y) { const glm::vec3 d = glm::abs(x - y); return std::max({d.x, d.y, d.z}) < 0.05f; };
     return near(a.cloudColor, b.cloudColor) && near(a.cloudShadowColor, b.cloudShadowColor) && near(a.sunDirection, b.sunDirection) && near(a.sunColor, b.sunColor) &&
-           std::abs(a.cloudCoverage - b.cloudCoverage) < 0.03f && std::abs(a.sunIntensity - b.sunIntensity) < 0.2f && a.cloudScale == b.cloudScale &&
+           std::abs(a.cloudCoverage - b.cloudCoverage) < 0.03f && std::abs(a.cloudBank - b.cloudBank) < 0.03f && std::abs(a.sunIntensity - b.sunIntensity) < 0.2f && a.cloudScale == b.cloudScale &&
            a.cloudAltitude == b.cloudAltitude && std::abs(a.cloudDensity - b.cloudDensity) < 0.1f;
 }
 

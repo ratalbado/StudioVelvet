@@ -15,8 +15,8 @@ void ForSubtree(const World& world, entt::entity e, Fn&& fn) {
     for (const entt::entity child : world.GetChildren(e)) if (!world.IsProtectedService(child)) ForSubtree(world, child, fn);
 }
 
-const std::string* Find(const InstanceProperties& properties, const std::string& key) {
-    for (const auto& [name, json] : properties) if (name == key) return &json;
+std::string* Find(InstanceProperties& properties, const std::string& key) {
+    for (auto& [name, json] : properties) if (name == key) return &json;
     return nullptr;
 }
 
@@ -107,8 +107,9 @@ bool UndoRedoStack::Commit(const World& world, std::vector<uint64_t> selection) 
         // Keep only what differs: smaller, and other edits to the same Instance stay
         InstanceProperties before, after;
         for (auto& [key, json] : c.after.properties) {
-            const std::string* old = Find(c.before.properties, key);
+            std::string* old = Find(c.before.properties, key);
             if (old && *old == json) continue;
+            if (old && key == "lighting") KeepLightingChanges(*old, json); // 200 settings in one property
             if (old) before.emplace_back(key, *old);
             after.emplace_back(key, std::move(json));
         }

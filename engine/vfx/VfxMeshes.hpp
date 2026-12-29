@@ -25,7 +25,7 @@ struct VfxMeshData {
     void PointOnSurface(float pick, float u, float v, glm::vec3& position, glm::vec3& normal) const;
 };
 
-inline constexpr const char* kVfxBuiltinMeshes[] = {"__slash_arc__", "__shard__", "__rune__", "__sphere__", "__cube__"};
+inline constexpr const char* kVfxBuiltinMeshes[] = {"__slash_arc__", "__shard__", "__rune__", "__sphere__", "__cube__", "__cylinder__", "__leaf__"};
 
 // Also "__quad__" and "__ring__". Empty for any other name.
 VfxMeshData BuildVfxMesh(const std::string& name);

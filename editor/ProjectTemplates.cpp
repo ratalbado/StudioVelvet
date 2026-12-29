@@ -1,5 +1,5 @@
 #include "editor/ProjectTemplates.hpp"
-#include "engine/ecs/AeroShowcase.hpp"
+#include "engine/ecs/Materials.hpp"
 
 #include "engine/audio/AudioEngine.hpp"
 #include "engine/core/Paths.hpp"
@@ -119,6 +119,7 @@ void AddScript(World& w, const char* name, const char* source) {
 
 void PopulateAnimeScene(World& w) {
     w.PopulateDefaultScene();
+    w.Registry().get<LightingComponent>(w.GetLighting()) = BuiltinLighting(0);
     AddScript(w, "FollowCamera", kFollowCameraScript);
     // Same effect as the preset file, so the inspector's Load button brings the original back
     const entt::entity hero = w.FindFirstChild(w.GetWorkspace(), "AnimeHero");
@@ -173,7 +174,6 @@ void PopulateBaseplateScene(World& w) {
     w.Registry().get<PartComponent>(baseplate).locked = true;
     w.Registry().get<PartComponent>(baseplate).receiveCaustics = false;
     ApplyMaterial(w.Registry().get<PartComponent>(baseplate), FindMaterial("Grass"));
-    ToggleAero(w);
     UseRealisticLight(w);
     AddScript(w, "Main", kStarterScript);
     w.UpdateTransforms();

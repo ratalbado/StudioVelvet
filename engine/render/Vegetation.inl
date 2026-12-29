@@ -35,46 +35,56 @@ void main() {
     vWorldPos = vStill = vSunny = vec3(0.0); vAlbedo = vec4(0.0);
     vIds = iIds;
 
+    // Blades grow in tufts: those of one tuft share its height, its color and the way it falls
+    const int kTufts = 40; // Per square meter
     uint seed = floatBitsToUint(iPlace.w);
-    vec2 at = fract(Rand(seed, 7u, 1u).xy + float(blade + 1) * vec2(0.7548776662, 0.5698402909));
+    int tuft = blade % kTufts;
+    vec4 r = Rand(seed, uint(blade), 2u), q = Rand(seed, uint(blade), 3u), k = Rand(seed, uint(tuft), 4u);
+    float turn = r.y * 6.2831853, off = sqrt(r.z);
+    vec2 out_ = vec2(cos(turn), sin(turn));
+    vec2 at = fract(Rand(seed, 7u, 1u).xy + float(tuft + 1) * vec2(0.7548776662, 0.5698402909) + out_ * off * 0.13);
     ivec2 spot = ivec2(at * 8.0);
     int bit = spot.y * 8 + spot.x;
     if (((bit < 32 ? iCovered.x >> uint(bit) : iCovered.y >> uint(bit - 32)) & 1u) != 0u) return;
     if (any(lessThan(at, iRoom.xy)) || any(greaterThan(at, iRoom.zw))) return;
 
-    vec3 root = vec3(iPlace.x + at.x, iPlace.z + dot(iGround.xy, at), iPlace.y + at.y);
-    float away = distance(root, uCamPos);
-    vec4 r = Rand(seed, uint(blade), 2u), q = Rand(seed, uint(blade), 3u);
-    vec4 tuft = textureLod(uDetail, root.xz * 0.21, 0.0);
-    float tall = iGround.z * (0.45 + 0.75 * r.x) * (0.55 + 0.9 * tuft.g) * (1.0 - smoothstep(uRing.z * 0.62, uRing.z, away));
+    vec3 root = vec3(iPlace.x + at.x, iPlace.z + dot(iGround.xy, at), iPlace.y + at.y), toEye = uCamPos - root;
+    float away = length(toEye), stands = 1.0 - smoothstep(uRing.z * 0.62, uRing.z, away);
+    vec4 patch_ = textureLod(uDetail, root.xz * 0.21, 0.0);
+    float tall = iGround.z * (0.55 + 0.75 * r.x) * (0.55 + 0.75 * patch_.g) * (0.8 + 0.4 * k.x) * stands;
     if (blade >= uKept) tall *= 1.0 - smoothstep(uRing.x * 0.72, uRing.x, away);
     if (tall < 0.012) return;
 
+    // An arch: straight out of the ground, then over to one side
     bool tip = strip == uCorners - 1;
     float t = tip ? 1.0 : float(strip / 2) * 2.0 / float(uCorners - 1);
-    float side = tip ? 0.0 : float(strip & 1) * 2.0 - 1.0;
-    float turn = r.y * 6.2831853, bend = 0.25 + 0.75 * r.z;
-    vec2 out_ = vec2(cos(turn), sin(turn)), lean = out_ * bend * 0.62 + Wind(root) * (0.35 + 0.35 * r.w);
+    float side = tip ? 0.0 : float(strip & 1) * 2.0 - 1.0, fall = k.y * 6.2831853;
+    vec2 lean = out_ * (0.15 + 0.55 * off) + vec2(cos(fall), sin(fall)) * 0.38 * k.z + (q.xw - 0.5) * 0.5 + Wind(root) * (0.35 + 0.35 * r.w);
     float reach = length(lean);
-    vec3 up = vec3(0.0, 1.0, 0.0), across = vec3(-out_.y, 0.0, out_.x);
-    vec3 p = root + vec3(lean.x, 0.0, lean.y) * tall * t * t + up * tall * t * (1.0 - 0.28 * min(reach, 1.3) * t);
-    float width = uRing.y * (0.7 + 0.6 * q.x) * (1.0 - t * t * 0.75);
-    p += across * side * width * 0.5;
-    vec3 along = normalize(vec3(lean.x, 0.0, lean.y) * 2.0 * t + up * (1.0 - 0.5 * reach * t)), face = normalize(cross(across, along));
-    if (dot(face, uCamPos - p) < 0.0) face = -face;
-    vec3 ground = normalize(vec3(-iGround.x, 1.0, -iGround.y)), normal = normalize(mix(face, ground, 0.62) + across * side * 0.30); // Rounded, and soft like the lawn as a whole
+    vec3 up = vec3(0.0, 1.0, 0.0), knee = vec3(lean.x * 0.18, 0.62, lean.y * 0.18) * tall, end = vec3(lean.x, 1.0 - 0.38 * min(reach, 1.3), lean.y) * tall;
+    vec3 p = root + knee * 2.0 * t * (1.0 - t) + end * t * t, along = normalize(knee * (1.0 - t) + (end - knee) * t + up * 0.0001);
+    // Seen from its thin side a blade would vanish, and thinner than a pixel it would flicker
+    vec3 across = vec3(-lean.y, 0.0, lean.x) / max(reach, 0.0001), wideSide = normalize(vec3(toEye.z + 0.0001, 0.0, -toEye.x));
+    across = normalize(across + wideSide * (dot(across, wideSide) < 0.0 ? -0.6 : 0.6));
+    float width = max(uRing.y * (0.7 + 0.6 * q.x), away * 2.3 / (uProjection[1][1] * uResolution.y));
+    p += across * side * width * 0.5 * (0.70 + 0.90 * t - 1.25 * t * t);
+    vec3 face = normalize(cross(across, along));
+    if (dot(face, toEye) < 0.0) face = -face;
+    vec3 ground = normalize(vec3(-iGround.x, 1.0, -iGround.y)), normal = normalize(mix(ground, face, 0.16 * t) + across * side * 0.16 * t); // Soft like the lawn as a whole
 
+    // At its root a blade is the lawn it grows out of, see LawnShade. Up in the light it gets its own color.
     vec4 wide = textureLod(uDetail, root.xz * 0.013, 0.0), mid = textureLod(uDetail, root.xz * 0.11, 0.0);
-    float tone = (wide.r - 0.5) * 0.7 + (mid.g - 0.5) * 0.6 + (q.y - 0.5) * 0.35;
+    float far = smoothstep(uRing.z * 0.15, uRing.z * 0.6, away), own = smoothstep(0.0, 0.7, t), tone = (wide.r - 0.5) * 0.7 + (mid.g - 0.5) * 0.6 + ((q.y - 0.5) * 0.45 + (k.w - 0.5) * 0.35) * own;
     SurfaceData s = NewSurface(iColor.rgb, normal);
-    s.albedo = GrassColor(s.albedo, iGround.w, tone, 0.10 + 0.95 * t, q.z * 0.75 + 0.35 * smoothstep(0.75, 1.0, t), wide, mid.r);
-    s.ao = 0.22 + 0.78 * smoothstep(0.0, 0.75, t);
-    s.roughness = 0.52;
-    s.specular = 0.55 * smoothstep(0.2, 0.8, t);
+    s.albedo = GrassColor(s.albedo, iGround.w, tone, 0.75 + (0.42 - 0.24 * far) * own, 0.45 + (q.z * 0.62 - 0.45 + 0.25 * t) * own, wide, mid.r);
+    s.albedo *= mix(mix(1.0, kGrassShade, GrassStands(away)), 1.0, own);
+    s.ao = 0.86 + 0.14 * own;
+    s.roughness = 0.88 - 0.16 * own;
+    s.specular = 0.30;
     vec3 V = normalize(uCamPos - p);
-    s.through = (0.06 + 0.52 * t) * (0.25 + 0.75 * pow(clamp(dot(-V, uSunDir) * 0.5 + 0.5, 0.0, 1.0), 2.0)) + (0.15 + 0.45 * t) * max(dot(-face, uSunDir), 0.0);
-    s.through *= smoothstep(0.0, 0.35, dot(ground, uSunDir)); // As on the lawn further away, see TerrainRenderer.cpp
-    PlantLight(s, p, vStill, vSunny);
+    s.through = 0.41 * pow(clamp(dot(-V, uSunDir) * 0.5 + 0.5, 0.0, 1.0), 3.0) * (1.0 + (0.8 - 0.4 * far) * own) + 0.32 * own * max(dot(-face, uSunDir), 0.0);
+    s.through *= GrassGlow(dot(ground, uSunDir));
+    PlantLight(s, p, 0.10, vStill, vSunny); // The bumps of the lawn catch a low sun, and so do blades
     vAlbedo = vec4(s.albedo, s.ao);
     vWorldPos = p;
     gl_Position = uViewProj * vec4(p, 1.0);
@@ -174,7 +184,7 @@ void main() {
     vLeaf = vec2(s * c.x, c.y);
     float outside = clamp((1.0 - deep) * 0.75 + (lump - 0.62) * 1.6 + 0.12, 0.0, 1.0), macro = uColor.a;
     vec4 wide = textureLod(uDetail, p.xz * 0.05 + p.y * 0.03, 0.0);
-    vec3 color = uColor.rgb * 0.86;
+    vec3 color = GrassTinted(uColor.rgb) * 0.86;
     color *= 1.0 + macro * ((w.x - 0.5) * 0.75 + (wide.r - 0.5) * 0.5);
     color = mix(color, color * vec3(1.55, 1.18, 0.55), macro * smoothstep(0.62, 1.0, w.y) * 0.75); // Young, yellowish
     color = mix(color, color * vec3(0.72, 0.92, 0.95), macro * smoothstep(0.45, 0.0, w.y) * 0.6);  // Old, bluish
@@ -185,7 +195,7 @@ void main() {
     leaf.specular = 0.45 * outside;
     vec3 V = normalize(uCamPos - p);
     leaf.through = (0.12 + 0.42 * outside) * (0.2 + 0.8 * pow(clamp(dot(-V, uSunDir) * 0.5 + 0.5, 0.0, 1.0), 2.0));
-    PlantLight(leaf, p, vStill, vSunny);
+    PlantLight(leaf, p, 0.0, vStill, vSunny);
     vWorldPos = p;
     gl_Position = uViewProj * vec4(p, 1.0);
 #endif

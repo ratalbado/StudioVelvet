@@ -118,6 +118,7 @@ void StudioApp::DrawMainMenu() {
                 WriteStarterAudioFiles(m_project.Root()); // The demo scene uses these
                 WriteStarterHudFiles(m_project.Root());
                 m_editWorld.PopulateDefaultScene();
+                m_editWorld.Registry().get<LightingComponent>(m_editWorld.GetLighting()) = BuiltinLighting(0);
                 m_scenePath.clear(); // So Ctrl+S cannot overwrite the scene that was open
                 MarkSceneSaved();
                 m_anim.Update(m_editWorld, 0.0f);
@@ -275,6 +276,8 @@ void StudioApp::DrawRibbon() {
             ImGui::SameLine();
         }
         if (!all) {
+            if (RibbonButton("Effects", Icon::Vfx, "Fire, magic, water and more, ready to use", m_vfxStudio.IsOpen(), ImGui::GetColorU32(IconColor(ClassType::VfxSystem, light)))) { if (m_vfxStudio.IsOpen()) m_vfxStudio.Close(); else m_vfxStudio.Open(0); }
+            ImGui::SameLine();
             if (RibbonButton("More", Icon::Plus, "Insert something else")) { m_classFilter.clear(); ImGui::OpenPopup("InsertMore"); }
             if (ImGui::BeginPopup("InsertMore")) { DrawClassPicker(entt::null); ImGui::EndPopup(); }
         }
@@ -312,6 +315,8 @@ void StudioApp::DrawRibbon() {
         case kView:
             BeginCard();
             if (RibbonButton("Lighting", Icon::Palette, "Lighting Studio", m_showLighting)) m_showLighting = !m_showLighting;
+            ImGui::SameLine();
+            DrawGrassButton();
             ImGui::SameLine();
             if (RibbonButton("VFX Studio", Icon::Vfx, "Edit particles and effects", m_vfxStudio.IsOpen())) { if (m_vfxStudio.IsOpen()) m_vfxStudio.Close(); else m_vfxStudio.Open(0); }
             ImGui::SameLine();

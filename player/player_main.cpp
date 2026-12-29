@@ -198,8 +198,8 @@ int main() {
         renderer.Render(world, view, drawn, camera.position, {}, false, time);
         sceneFbo.CopyDepthForSoftParticles();
         vfx.Render(world, view, drawn, camera.position, sceneFbo.GetDepthCopyTexture(), sceneFbo.Width(), sceneFbo.Height(), time, &anim);
-        const auto& lighting = world.GetLightingSettings();
-        sceneFbo.ResolvePostProcess(lighting, settings, drawn*view, time, true, fbW, fbH);
+        sceneFbo.UseSky(renderer.SkyCube());
+        sceneFbo.ResolvePostProcess(renderer.UsedLighting(), settings, drawn*view, time, true, fbW, fbH);
 
         ui.Update(world, winW, winH);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);

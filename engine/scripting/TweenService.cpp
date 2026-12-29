@@ -21,6 +21,7 @@ void* FieldAddress(entt::registry& reg, entt::entity e, const TweenPropertyTrack
     else if (trk.fieldOwner == 2) base = reinterpret_cast<char*>(reg.try_get<LightComponent>(e));
     else if (trk.fieldOwner == 3) base = reinterpret_cast<char*>(reg.try_get<PartComponent>(e));
     else if (trk.fieldOwner == 4) base = reinterpret_cast<char*>(reg.try_get<TerrainComponent>(e));
+    else if (trk.fieldOwner == 5) base = reinterpret_cast<char*>(reg.try_get<VfxSystemComponent>(e));
     return base ? base + trk.fieldOffset : nullptr;
 }
 
@@ -153,6 +154,11 @@ bool TweenService::ResolveField(entt::registry& reg, entt::entity target, const 
     if (const auto* c = reg.try_get<TerrainComponent>(target)) {
         if (TryField(4, *c, c->waterLevel, "WaterLevel", name, -10000.0, 10000.0, out)) return true;
     }
+    if (const auto* c = reg.try_get<VfxSystemComponent>(target)) {
+        if (TryField(5, *c, c->sizeScale, "Size", name, 0.01, 100.0, out) || TryField(5, *c, c->speedScale, "Speed", name, 0.0, 10.0, out) ||
+            TryField(5, *c, c->amountScale, "Amount", name, 0.0, 100.0, out) || TryField(5, *c, c->brightness, "Brightness", name, 0.0, 100.0, out) ||
+            TryField(5, *c, c->tint, "Tint", name, 0.0, 1.0, out) || TryField(5, *c, c->tintStrength, "TintStrength", name, 0.0, 1.0, out)) return true;
+    }
     return false;
 }
 
@@ -191,6 +197,7 @@ void TweenService::CaptureStartValues(World& world, ActiveTween& tw) {
                 break;
             case TweenPropKind::FieldVector:
                 if (const void* f = FieldAddress(reg, tw.target, trk)) trk.v3Start = *static_cast<const glm::vec3*>(f);
+                if (trk.fieldOwner == 5 && reg.get<VfxSystemComponent>(tw.target).tintStrength <= 0.0f) trk.v3Start = trk.v3Goal; // It has its own colors now, they fade into this one
                 break;
             case TweenPropKind::AttrNumber:
                 if (const auto* ac = reg.try_get<AttributesComponent>(tw.target)) {

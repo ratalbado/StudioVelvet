@@ -170,6 +170,18 @@ void StudioApp::GenerateLandscape(std::optional<TerrainPreset> preset) {
 // Ribbon and Properties
 // -----------------------------------------------------------------------------
 
+void StudioApp::DrawGrassButton() {
+    World& w = m_editWorld;
+    auto& l = w.Registry().get<LightingComponent>(w.GetLighting());
+    const bool canEdit = !m_isPlaying && !LockedByTeammate(w.GetLighting());
+    if (!RibbonButton("3D Grass", Icon::Grass, "Real blades on everything made of Grass, on or off.\nThe height is in the Lighting Studio.", l.grassEnabled, 0, canEdit)) return;
+    RecordEdit(l.grassEnabled ? "Turn off 3D grass" : "Turn on 3D grass", [&] {
+        m_undo.Track(w, w.GetUuid(w.GetLighting()));
+        l.grassEnabled = !l.grassEnabled;
+        if (l.grassEnabled && l.grassHeight <= 0.01f) l.grassHeight = LightingConfig{}.grassHeight; // 0 was the way to turn it off in 1.0.0
+    });
+}
+
 void StudioApp::DrawTerrainTab() {
     World& w = m_editWorld;
     const float s = UiScale();
@@ -225,6 +237,7 @@ void StudioApp::DrawTerrainTab() {
             SetTerrainTool(active ? TerrainTool::None : TerrainTool::Paint, static_cast<TerrainLayer>(i));
         ImGui::SameLine();
     }
+    DrawGrassButton();
     EndCard("Paint");
 
     const ImGuiStyle style = ImGui::GetStyle(); // As it is now

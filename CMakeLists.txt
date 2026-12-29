@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(StudioVelvet VERSION 1.0.0 LANGUAGES C CXX)
+project(StudioVelvet VERSION 1.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -253,6 +253,10 @@ add_library(VelvetEngineCore STATIC
     engine/vfx/VfxSystem.cpp
     engine/vfx/VfxTypes.cpp
     engine/vfx/VfxPresets.cpp
+    engine/vfx/VfxPresetsMore.cpp
+    engine/vfx/VfxPresetParts.hpp
+    engine/vfx/VfxAdjust.hpp
+    engine/vfx/VfxAdjust.cpp
     engine/vfx/VfxMeshes.cpp
     engine/vfx/VfxMeshes.hpp
     engine/vfx/VfxSim.cpp
@@ -279,6 +283,7 @@ add_library(VelvetEngineCore STATIC
     engine/render/SkyEnvironment.hpp
     engine/render/SkyEnvironment.cpp
     engine/render/CloudLayer.cpp
+    engine/render/UnderwaterLight.cpp
     engine/render/MaterialTextures.cpp
     engine/render/Vegetation.cpp
     engine/ecs/Materials.hpp
@@ -389,6 +394,11 @@ add_executable(StudioVelvet
     editor/VfxStudioPanel.hpp
     editor/VfxStudioPanel.cpp
     editor/VfxStudioInspector.cpp
+    editor/VfxStudioSimple.cpp
+    editor/VfxGallery.hpp
+    editor/VfxGallery.cpp
+    editor/VfxStage.hpp
+    editor/VfxStage.cpp
     editor/GameExporter.hpp
     editor/GameExporter.cpp
     editor/collab/AssetSync.hpp

@@ -58,7 +58,7 @@ private:
     void BuildRibbon(const View& v, const System& s, const Layer& l, const VfxSystemComponent& c);
     void BuildBeams(const View& v, const System& s, const Layer& l, const VfxSystemComponent& c);
     void AddBolt(const View& v, const System& s, const Layer& l, float seed, float age01, const glm::vec4& color, float width, float dissolve);
-    void AddStrip(const glm::vec3& eye, const glm::vec3* points, int count, float width, float widthEnd, const glm::vec4& color, float age01, float dissolve, float seed);
+    void AddStrip(const glm::vec3& eye, const glm::vec3* points, int count, float width, float widthEnd, const glm::vec4& color, float age01, float dissolve, float seed, float unit); // `unit` studs are 1 in the texture
     void Pair(const glm::vec3& pos, const glm::vec3& side, float u, const glm::vec4& color, const glm::vec3& ageDissolveSeed);
     void BreakStrip(const glm::vec3& next);
 

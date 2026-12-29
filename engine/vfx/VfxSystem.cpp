@@ -89,7 +89,7 @@ struct VfxManager::Impl {
         const auto camera = cameras.find(&world);
         if (camera == cameras.end() || c.lodFar <= c.lodNear || !s.hasMatrix) return 1.0f;
         const float distance = glm::length(glm::vec3(s.matrix[3]) - camera->second);
-        return glm::mix(1.0f, std::clamp(c.lodMinRate, 0.0f, 1.0f), std::clamp((distance - c.lodNear) / (c.lodFar - c.lodNear), 0.0f, 1.0f));
+        return glm::mix(1.0f, std::clamp(c.lodMinRate, 0.0f, 1.0f), std::clamp((distance / std::max(s.scale, 1.0f) - c.lodNear) / (c.lodFar - c.lodNear), 0.0f, 1.0f));
     }
 
     const VfxSystemComponent* Preset(const std::string& name) {

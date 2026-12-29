@@ -1,4 +1,5 @@
-// The "VFX Studio" window: toolbar, layers, preview and timeline. The settings of a layer are in
+// The "VFX Studio" window: what it shows, the preview, and the toolbar, layers and timeline of the
+// advanced mode. The simple mode is in VfxStudioSimple.cpp, the settings of a layer are in
 // VfxStudioInspector.cpp.
 
 #include "editor/VfxStudioPanel.hpp"
@@ -15,6 +16,8 @@
 
 #include "editor/GameExporter.hpp"
 #include "editor/StudioApp.hpp"
+#include "editor/UserFiles.hpp"
+#include "engine/core/Json.hpp"
 #include "engine/core/Log.hpp"
 #include "engine/core/Paths.hpp"
 #include "engine/render/ShaderLib.hpp"
@@ -25,42 +28,9 @@ namespace velvet {
 namespace {
 
 constexpr const char* kLayerPayload = "VELVET_VFX_LAYER";
-constexpr const char* kFloorVert = R"GLSL(#version 330 core
-out vec2 vNdc;
-void main() {
-    vNdc = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0;
-    gl_Position = vec4(vNdc, 1.0, 1.0);
-}
-)GLSL";
-constexpr const char* kFloorFrag = R"GLSL(#version 330 core
-in vec2 vNdc;
-layout (location = 0) out vec4 FragColor;
-uniform mat4 uViewProj, uInverse;
-uniform vec3 uEye, uTop, uBottom;
-uniform int uFloor;
-float Lines(vec2 p, float cell, float width) {
-    vec2 q = p / cell, w = max(fwidth(q), vec2(1e-5));
-    vec2 d = abs(fract(q - 0.5) - 0.5) / w;
-    return (1.0 - clamp(min(d.x, d.y) / width, 0.0, 1.0)) * clamp(1.4 - max(w.x, w.y) * 2.5, 0.0, 1.0);
-}
-void main() {
-    vec4 a = uInverse * vec4(vNdc, -1.0, 1.0), b = uInverse * vec4(vNdc, 1.0, 1.0);
-    vec3 dir = normalize(b.xyz / b.w - a.xyz / a.w);
-    vec3 color = mix(uBottom, uTop, smoothstep(-0.12, 0.55, dir.y));
-    float depth = 1.0, t = -uEye.y / (abs(dir.y) < 1e-4 ? 1e-4 : dir.y);
-    vec3 p = uEye + dir * t;
-    float line = max(Lines(p.xz, 1.0, 1.2) * 0.30, Lines(p.xz, 5.0, 1.5) * 0.65);
-    if (uFloor != 0 && t > 0.0) {
-        float fade = exp(-0.045 * length(p.xz));
-        vec3 ground = uBottom * 0.72 + (uTop * 0.5 + 0.035) * line;
-        color = mix(color, ground, fade);
-        vec4 clip = uViewProj * vec4(p, 1.0);
-        if (fade > 0.02) depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
-    }
-    FragColor = vec4(color, 1.0);
-    gl_FragDepth = depth;
-}
-)GLSL";
+constexpr const char* kChoiceFile = "vfx_studio.json"; // In the settings folder
+constexpr const char* kSceneView = "3D Viewport";     // The window beside this one
+constexpr uint64_t kAnySelection = ~uint64_t{0};      // Whatever is selected stays, but is not opened
 
 ImU32 Blend(ImU32 color, float alpha) { return (color & 0x00FFFFFF) | (static_cast<ImU32>(static_cast<float>(color >> 24) * alpha) << 24); }
 
@@ -110,14 +80,7 @@ bool LetterButton(const char* letter, bool on, ImVec4 color, const char* tooltip
     return pressed;
 }
 
-bool IsProjectPreset(const std::string& path) { return path.ends_with(".vfx.json") && !FindVfxBuiltinPreset(path); }
-
-float LongestLife(const VfxEmitterConfig& e) { return std::max(e.lifetimeMin, e.lifetimeMax); }
-
-bool SpawnsItself(const VfxEmitterConfig& e) {
-    return e.spawnRate > 0.0f || e.spawnPerMeter > 0.0f || !e.bursts.empty() || e.rendererType == VfxRendererType::Ribbon ||
-           (e.rendererType == VfxRendererType::Beam && e.beamContinuous);
-}
+bool SpawnsItself(const VfxEmitterConfig& e) { return KeepsSpawning(e) || !e.bursts.empty(); }
 
 // Layers to start from
 enum class LayerKind { Glow, Sparks, Smoke, Flipbook, Mesh, Ribbon, Ring, Beam, HeatHaze, Count };
@@ -226,19 +189,26 @@ VfxEmitterConfig MakeLayer(LayerKind kind) {
 // ------------------------------------------------------------------ window ---
 
 void VfxStudioPanel::Open(uint64_t uuid) {
-    if (uuid) m_uuid = uuid;
     m_open = m_focus = true;
+    m_selected = uuid ? kAnySelection : 0; // 0: a selected VfxSystem counts as chosen just now
+    if (uuid) ShowEffect(uuid);
 }
 
 void VfxStudioPanel::BeforeEdit(StudioApp& app) {
     World& w = app.ActiveWorld();
-    const entt::entity e = m_open && m_hovered && m_uuid ? w.FindByUuid(m_uuid) : entt::null;
+    const entt::entity e = m_open && m_hovered && !m_overModes && m_uuid ? w.FindByUuid(m_uuid) : entt::null;
     if (e != entt::null && app.Selected() != e) app.Select(e); // Teammates see who works on it, and undo knows what to keep
 }
 
 bool VfxStudioPanel::TakeShortcut(Action action) {
-    if (!m_open || !m_focused || !m_uuid) return false;
-    if (action != Action::Cut && action != Action::Copy && action != Action::Paste && action != Action::Duplicate && action != Action::Delete && action != Action::Rename) return false;
+    if (!m_open || !m_focused) return false;
+    const bool draft = m_hasDraft && !m_uuid && (m_advanced || m_view == View::Effect);
+    if (draft && (action == Action::Undo || action == Action::Redo)) {
+        if (action == Action::Undo ? m_draftPast.empty() : m_draftFuture.empty()) return false;
+    } else if (!m_advanced || (!m_uuid && !draft) ||
+               (action != Action::Cut && action != Action::Copy && action != Action::Paste && action != Action::Duplicate && action != Action::Delete && action != Action::Rename)) {
+        return false;
+    }
     m_shortcut = action;
     return true;
 }
@@ -246,7 +216,8 @@ bool VfxStudioPanel::TakeShortcut(Action action) {
 void VfxStudioPanel::RunShortcut() {
     const Action action = std::exchange(m_shortcut, Action::Count);
     if (action == Action::Count) return;
-    if (m_app->Selected() != m_entity) m_app->Select(m_entity);
+    if (action == Action::Undo || action == Action::Redo) { DraftHistory(action == Action::Undo); return; }
+    if (!IsDraft() && m_app->Selected() != m_entity) m_app->Select(m_entity);
     if (action == Action::Paste) { PasteLayer(); return; }
     if (m_system->emitters.empty()) return;
     float low = 0.0f, high = 1.0f;
@@ -288,119 +259,291 @@ void VfxStudioPanel::PasteLayer() {
 }
 
 void VfxStudioPanel::Shutdown(StudioApp& app) {
+    m_gallery.Shutdown(app.m_vfx);
     app.m_vfx.ClearWorldRuntime(&m_world);
     m_target.Destroy();
-    m_floor.Destroy();
-    if (m_vao) glDeleteVertexArrays(1, &m_vao);
-    m_vao = 0;
+    m_stage.Destroy();
 }
 
 void VfxStudioPanel::Edit(const char* name) {
-    m_app->BeginPropertyEdit(); // Nothing if the click already started it
+    if (!IsDraft()) m_app->BeginPropertyEdit(); // Nothing if the click already started it
     m_app->m_editName = name;
 }
 
+bool IsOwnEffect(const std::string& path) { return path.ends_with(".vfx.json") && !FindVfxBuiltinPreset(path); }
+
+void KeepPlace(const VfxSystemComponent& from, VfxSystemComponent& to) {
+    to.attachBone = from.attachBone;
+    to.hasTarget = from.hasTarget;
+    to.target = from.target;
+}
+
+void VfxStudioPanel::ResetEffect() {
+    if (!IsDraft()) m_app->m_vfx.Reset(m_app->ActiveWorld(), m_entity);
+    m_shown = m_simulated = {};
+    m_needsFrame = true;
+    Restart();
+}
+
+void VfxStudioPanel::ShowEffect(uint64_t uuid) {
+    m_uuid = uuid;
+    m_view = View::Effect;
+    m_swap = 0;
+    if (uuid != m_draftPlaced) m_hasDraft = false;
+}
+
+void VfxStudioPanel::ShowGallery() {
+    // So that a click on it, in the Explorer for example, opens it again
+    if (m_uuid && m_app->Selected() != entt::null && m_app->ActiveWorld().GetUuid(m_app->Selected()) == m_uuid) m_app->m_selection.Clear();
+    m_uuid = m_swap = m_added = 0;
+    m_hasDraft = false;
+    m_view = View::Gallery;
+}
+
+void VfxStudioPanel::OpenDraft(const VfxSystemComponent& effect, const std::string& name) {
+    World& w = m_app->ActiveWorld();
+    const entt::entity selected = m_app->Selected();
+    if (w.IsValid(selected) && w.Registry().all_of<VfxSystemComponent>(selected)) m_app->m_selection.Clear();
+    m_draft = m_draftNow = effect;
+    m_draftName = name;
+    m_draftPast.clear();
+    m_draftFuture.clear();
+    m_hasDraft = true;
+    m_uuid = m_swap = m_draftPlaced = 0;
+    m_view = View::Effect;
+    m_preview = entt::null;
+}
+
+void VfxStudioPanel::DraftHistory(bool undo) {
+    auto& from = undo ? m_draftPast : m_draftFuture;
+    if (from.empty() || !IsDraft()) return;
+    (undo ? m_draftFuture : m_draftPast).push_back(m_draft);
+    m_draft = m_draftNow = std::move(from.back());
+    from.pop_back();
+    m_app->ShowPill(undo ? "Undone" : "Done again");
+}
+
+// Which effect is shown: the one that was selected last, or a draft from the gallery
+void VfxStudioPanel::FindEffect() {
+    StudioApp& app = *m_app;
+    World& w = app.ActiveWorld();
+    const auto isVfx = [&](entt::entity e) { return w.IsValid(e) && w.Registry().all_of<VfxSystemComponent>(e); };
+    const uint64_t before = m_uuid;
+    if (const std::string project = app.m_project.IsOpen() ? PathToUtf8(app.m_project.Root()) : std::string(); project != m_project) {
+        m_project = project;
+        m_hasDraft = false;
+        m_swap = m_added = 0;
+        if (!isVfx(w.FindByUuid(m_uuid))) { m_uuid = 0; m_view = View::Gallery; }
+    }
+    const uint64_t selected = w.IsValid(app.Selected()) ? w.GetUuid(app.Selected()) : 0;
+    const uint64_t last = std::exchange(m_selected, selected);
+    if (selected != last && last != kAnySelection && isVfx(app.Selected())) ShowEffect(selected);
+
+    m_entity = m_uuid ? w.FindByUuid(m_uuid) : entt::null;
+    if (!isVfx(m_entity)) {
+        m_entity = entt::null;
+        if (m_uuid) { // Deleted, or adding it was undone
+            m_view = m_hasDraft && m_uuid == m_draftPlaced ? View::Effect : View::Gallery;
+            m_uuid = m_swap = 0;
+        }
+        if (m_advanced && !m_hasDraft) {
+            const auto all = w.Registry().view<VfxSystemComponent>();
+            if (!all.empty()) m_uuid = w.GetUuid(m_entity = *all.begin());
+        }
+    }
+    m_system = m_entity != entt::null ? &w.Registry().get<VfxSystemComponent>(m_entity) : m_hasDraft ? &m_draft : nullptr;
+    if (m_uuid != before || m_preview == entt::null || IsDraft() != m_wasDraft) {
+        m_wasDraft = IsDraft();
+        m_layer = 0;
+        m_solo.clear();
+        m_curveState = {};
+        m_colorStop = m_renaming = m_partColor = -1;
+        m_lit.clear();
+        m_time = 0.0f;
+        m_needsFrame = true;
+        m_basePath.clear();
+        m_hasBase = false;
+    }
+}
+
+void VfxStudioPanel::SetAdvanced(bool advanced) {
+    if (advanced == m_advanced) return;
+    m_advanced = advanced;
+    m_needsFrame = true;
+    m_solo.assign(m_solo.size(), 0);
+    if (!advanced) {
+        m_playing = m_loop = true;
+        m_speed = 1.0f;
+        m_move = Move::Still;
+        if (m_view == View::Gallery) m_uuid = 0;
+    }
+    Remember();
+}
+
+void VfxStudioPanel::Remember() const {
+    const auto word = [](bool v) { return v ? "true" : "false"; };
+    if (!WriteFileAtomic(GetStudioConfigDir() / kChoiceFile, std::string("{ \"advanced\": ") + word(m_advanced) + ", \"placed\": " + word(m_placed) + " }\n")) Logger::Warn("Could not remember the mode of the VFX Studio.");
+}
+
+// The first time, a tab in front of the 3D view moves to its right, so that one sees both
+void VfxStudioPanel::PlaceBeside() {
+    ImGuiWindow *self = ImGui::GetCurrentWindow(), *view = ImGui::FindWindowByName(kSceneView);
+    if (!view || !view->DockNode) return;
+    m_placed = true;
+    Remember();
+    if (self->DockNode != view->DockNode) return;
+    ImGuiDockNode* node = view->DockNode;
+    if (node->ParentNode && node->ParentNode->SplitAxis == ImGuiAxis_Y) node = node->ParentNode; // As high as the view and what is below it
+    const float share = std::clamp(440.0f * UiScale() / std::max(node->Size.x, 1.0f), 0.3f, 0.5f);
+    ImGui::DockContextQueueDock(ImGui::GetCurrentContext(), view, node, self, ImGuiDir_Right, 1.0f - share, false);
+}
+
+void VfxStudioPanel::ShowSceneView(bool always) {
+    const ImGuiWindow* view = ImGui::FindWindowByName(kSceneView);
+    if (view && (always || (view->DockNode && !view->DockTabIsVisible))) ImGui::SetWindowFocus(kSceneView);
+}
+
+float VfxStudioPanel::ModesWidth() const { return ImGui::CalcTextSize("SimpleAdvanced").x + 48.0f * UiScale(); }
+
+void VfxStudioPanel::DrawModes() {
+    const float s = UiScale(), pad = 12.0f * s, height = ImGui::GetFrameHeight(), round = height * 0.5f;
+    const ImVec4 accent = ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), text = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(at, ImVec2(at.x + ModesWidth(), at.y + height), ImGui::GetColorU32(WithAlpha(text, 0.08f)), round);
+    float x = at.x;
+    bool over = false;
+    for (const bool advanced : {false, true}) {
+        const char* name = advanced ? "Advanced" : "Simple";
+        const ImVec2 extent = ImGui::CalcTextSize(name);
+        const float width = extent.x + pad * 2.0f;
+        ImGui::SetCursorScreenPos(ImVec2(x, at.y));
+        if (ImGui::InvisibleButton(name, ImVec2(width, height))) m_wantAdvanced = advanced;
+        over |= ImGui::IsItemHovered();
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", advanced ? "Every setting of every layer" : "Pick an effect and change how it looks");
+        const float on = Animate(ImGui::GetItemID(), advanced == m_advanced), warm = ImGui::IsItemHovered() ? 1.0f : 0.72f;
+        if (on > 0.01f) draw->AddRectFilled(ImVec2(x + 2.0f * s, at.y + 2.0f * s), ImVec2(x + width - 2.0f * s, at.y + height - 2.0f * s), ImGui::GetColorU32(WithAlpha(accent, 0.42f * on)), round);
+        draw->AddText(ImVec2(x + pad, at.y + (height - extent.y) * 0.5f), ImGui::GetColorU32(WithAlpha(text, warm + (1.0f - warm) * on)), name);
+        x += width;
+    }
+    m_overModes = over;
+}
+
 void VfxStudioPanel::Draw(StudioApp& app, float dt) {
-    if (!m_open) { m_hovered = false; return; }
+    if (!m_open) { m_hovered = m_focused = false; return; }
+    if (!std::exchange(m_choiceRead, true)) {
+        std::string text;
+        JsonValue root;
+        if (ReadFile(GetStudioConfigDir() / kChoiceFile, text) && JsonParser(text).Parse(root)) {
+            if (const JsonValue* v = root.Get("advanced")) m_advanced = m_wantAdvanced = v->AsBool(false);
+            if (const JsonValue* v = root.Get("placed")) m_placed = v->AsBool(false);
+        }
+    }
     const float s = UiScale();
     ImGui::SetNextWindowSize(ImVec2(1180.0f * s, 760.0f * s), ImGuiCond_FirstUseEver);
     if (std::exchange(m_focus, false)) ImGui::SetNextWindowFocus();
     const bool visible = ImGui::Begin("VFX Studio", &m_open, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     m_focused = visible && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
-    if (!visible) { m_hovered = false; ImGui::End(); return; }
     m_app = &app;
+    if (!visible) { // Another tab is in front of it, maybe the 3D view because a card is on its way there
+        m_hovered = false;
+        UseCard(m_gallery.Drag());
+        ImGui::End();
+        m_app = nullptr;
+        return;
+    }
+    if (!m_placed) PlaceBeside();
     m_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
     app.m_fieldsHovered |= m_hovered;
-
-    // The VfxSystem that was selected last
-    World& w = app.ActiveWorld();
-    const auto isVfx = [&](entt::entity e) { return w.IsValid(e) && w.Registry().all_of<VfxSystemComponent>(e); };
-    const uint64_t before = m_uuid;
-    if (isVfx(app.Selected())) m_uuid = w.GetUuid(app.Selected());
-    m_entity = m_uuid ? w.FindByUuid(m_uuid) : entt::null;
-    if (!isVfx(m_entity)) {
-        m_entity = entt::null;
-        const auto all = w.Registry().view<VfxSystemComponent>();
-        if (!all.empty()) m_entity = *all.begin();
-        m_uuid = m_entity != entt::null ? w.GetUuid(m_entity) : 0;
-    }
-    if (m_uuid != before || m_preview == entt::null) {
-        m_layer = 0;
-        m_solo.clear();
-        m_curveState = {};
-        m_colorStop = m_renaming = -1;
-        m_time = 0.0f;
-        m_needsFrame = true;
-    }
-    m_system = m_entity != entt::null ? &w.Registry().get<VfxSystemComponent>(m_entity) : nullptr;
-
+    SetAdvanced(m_wantAdvanced);
+    FindEffect();
     const CollabUser* locked = m_entity != entt::null ? app.LockedByTeammate(m_entity) : nullptr;
-    if (m_system) {
-        if (locked) ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s is editing this effect", locked->name.c_str());
-        ImGui::BeginDisabled(locked != nullptr);
-        DrawToolbar();
+    if (locked) {
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.35f, 1.0f), "%s is editing this effect", locked->name.c_str());
+        m_shortcut = Action::Count;
     }
-    if (!m_system) {
-        DrawEmpty();
-    } else {
+    if (m_system) {
         m_layer = std::clamp(m_layer, 0, std::max(0, static_cast<int>(m_system->emitters.size()) - 1));
         m_solo.resize(m_system->emitters.size(), 0);
-        if (locked) m_shortcut = Action::Count;
-        RunShortcut();
-        const float gap = ImGui::GetStyle().ItemSpacing.x, row = ImGui::GetFrameHeightWithSpacing();
-        const ImVec2 room = ImGui::GetContentRegionAvail();
-        const float timeline = std::min(24.0f * s + static_cast<float>(m_system->emitters.size()) * 17.0f * s, std::clamp(room.y * 0.18f, 76.0f * s, 160.0f * s));
-        const auto column = [&](const char* id, ImVec2 size, auto&& draw, bool pad = true) {
-            if (ImGui::BeginChild(id, size, pad ? ImGuiChildFlags_AlwaysUseWindowPadding : 0)) draw();
-            ImGui::EndChild();
-        };
-        if (room.x > 820.0f * s) {
-            const float left = std::clamp(room.x * 0.19f, 190.0f * s, 260.0f * s), right = std::clamp(room.x * 0.31f, 320.0f * s, 460.0f * s), middle = room.x - left - right - gap * 2.0f;
-            column("Layers", ImVec2(left, 0.0f), [&] {
-                DrawLayers(std::max(room.y * 0.5f, 170.0f * s));
-                DrawSystemSettings();
-            }, false);
-            ImGui::SameLine();
-            column("Preview", ImVec2(middle, 0.0f), [&] {
-                const float height = ImGui::GetContentRegionAvail().y, curve = std::clamp(height * 0.33f, 128.0f * s, 330.0f * s);
-                DrawPreview(ImVec2(middle, std::max(120.0f * s, height - curve - timeline - row - ImGui::GetStyle().ItemSpacing.y * 2.0f)), dt);
-                DrawTransport();
-                DrawTimeline(timeline);
-                DrawCurvePanel(ImGui::GetContentRegionAvail().y);
-            }, false);
-            ImGui::SameLine();
-            column("Inspector", ImVec2(0.0f, 0.0f), [&] { DrawInspector(); }, false);
-        } else { // Docked in a narrow place
-            DrawPreview(ImVec2(room.x, std::clamp(room.y * 0.34f, 110.0f * s, 360.0f * s)), dt);
-            DrawTransport();
-            if (ImGui::BeginTabBar("Parts")) {
-                const auto tab = [&](const char* name, auto&& draw) {
-                    if (!ImGui::BeginTabItem(name)) return;
-                    column(name, ImVec2(0.0f, 0.0f), draw, false);
-                    ImGui::EndTabItem();
-                };
-                tab("Layers", [&] { DrawLayers(190.0f * s); DrawSystemSettings(); });
-                tab("Settings", [&] { DrawInspector(); });
-                tab("Curves", [&] { DrawCurvePanel(ImGui::GetContentRegionAvail().y); });
-                tab("Timeline", [&] { DrawTimeline(ImGui::GetContentRegionAvail().y); });
-                ImGui::EndTabBar();
-            }
-        }
     }
-    if (m_entity != entt::null || locked) ImGui::EndDisabled();
+    m_locked = locked != nullptr;
+    if (m_advanced) DrawAdvanced(dt); else DrawSimple(dt);
     DrawSaveAs();
+    DrawSimpleSaveAs();
+    if (m_hasDraft && !ImGui::IsAnyItemActive() && !(m_draft == m_draftNow)) { // One undo step for each change
+        m_draftPast.push_back(std::exchange(m_draftNow, m_draft));
+        if (m_draftPast.size() > 100) m_draftPast.erase(m_draftPast.begin());
+        m_draftFuture.clear();
+    }
     ImGui::End();
     m_app = nullptr;
     m_system = nullptr;
 }
 
-void VfxStudioPanel::DrawToolbar() {
+void VfxStudioPanel::DrawAdvanced(float dt) {
+    const float s = UiScale(), width = ImGui::GetContentRegionAvail().x, modes = ModesWidth();
+    const ImVec2 corner = ImGui::GetCursorPos();
+    const bool ownRow = width < 640.0f * s;
+    ImGui::SetCursorPosX(corner.x + width - modes);
+    DrawModes();
+    if (!ownRow) ImGui::SetCursorPos(corner);
+    if (!m_system) { DrawEmpty(); return; }
+
+    DrawToolbar(ownRow ? width : width - modes - 12.0f * s);
+    RunShortcut();
+    const float gap = ImGui::GetStyle().ItemSpacing.x, row = ImGui::GetFrameHeightWithSpacing();
+    const ImVec2 room = ImGui::GetContentRegionAvail();
+    const float timeline = std::min(24.0f * s + static_cast<float>(m_system->emitters.size()) * 17.0f * s, std::clamp(room.y * 0.18f, 76.0f * s, 160.0f * s));
+    const auto column = [&](const char* id, ImVec2 size, auto&& draw) {
+        ImGui::BeginDisabled(m_locked);
+        if (ImGui::BeginChild(id, size)) draw();
+        ImGui::EndChild();
+        ImGui::EndDisabled();
+    };
+    if (room.x > 820.0f * s) {
+        const float left = std::clamp(room.x * 0.19f, 190.0f * s, 260.0f * s), right = std::clamp(room.x * 0.31f, 320.0f * s, 460.0f * s), middle = room.x - left - right - gap * 2.0f;
+        column("Layers", ImVec2(left, 0.0f), [&] {
+            DrawLayers(std::max(room.y * 0.5f, 170.0f * s));
+            DrawSystemSettings();
+        });
+        ImGui::SameLine();
+        if (ImGui::BeginChild("Preview", ImVec2(middle, 0.0f))) {
+            const float height = ImGui::GetContentRegionAvail().y, curve = std::clamp(height * 0.33f, 128.0f * s, 330.0f * s);
+            DrawPreview(ImVec2(middle, std::max(120.0f * s, height - curve - timeline - row - ImGui::GetStyle().ItemSpacing.y * 2.0f)), dt);
+            DrawTransport();
+            DrawTimeline(timeline);
+            ImGui::BeginDisabled(m_locked);
+            DrawCurvePanel(ImGui::GetContentRegionAvail().y);
+            ImGui::EndDisabled();
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+        column("Inspector", ImVec2(0.0f, 0.0f), [&] { DrawInspector(); });
+    } else { // Docked in a narrow place
+        DrawPreview(ImVec2(room.x, std::clamp(room.y * 0.34f, 110.0f * s, 360.0f * s)), dt);
+        DrawTransport();
+        if (ImGui::BeginTabBar("Parts")) {
+            const auto tab = [&](const char* name, auto&& draw) {
+                if (!ImGui::BeginTabItem(name)) return;
+                column(name, ImVec2(0.0f, 0.0f), draw);
+                ImGui::EndTabItem();
+            };
+            tab("Layers", [&] { DrawLayers(190.0f * s); DrawSystemSettings(); });
+            tab("Settings", [&] { DrawInspector(); });
+            tab("Curves", [&] { DrawCurvePanel(ImGui::GetContentRegionAvail().y); });
+            tab("Timeline", [&] { DrawTimeline(ImGui::GetContentRegionAvail().y); });
+            ImGui::EndTabBar();
+        }
+    }
+}
+
+void VfxStudioPanel::DrawToolbar(float width) {
     World& w = m_app->ActiveWorld();
-    const float s = UiScale();
-    const std::string& name = w.Registry().get<InstanceComponent>(m_entity).name;
+    const float s = UiScale(), left = ImGui::GetCursorScreenPos().x;
+    const std::string name = IsDraft() ? m_draftName : w.Registry().get<InstanceComponent>(m_entity).name;
     ImGui::AlignTextToFramePadding();
     IconText(Icon::Vfx, ImGui::GetColorU32(IconColorOnTheme(IconColor(ClassType::VfxSystem, false))));
-    ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - 280.0f * s, 90.0f * s, 190.0f * s));
+    ImGui::SetNextItemWidth(std::clamp(width - (IsDraft() ? 420.0f : 300.0f) * s, 90.0f * s, 190.0f * s));
     if (ImGui::BeginCombo("##System", name.c_str())) {
         for (const entt::entity e : w.Registry().view<VfxSystemComponent>()) {
             ImGui::PushID(static_cast<int>(entt::to_integral(e)));
@@ -411,25 +554,37 @@ void VfxStudioPanel::DrawToolbar() {
         }
         ImGui::EndCombo();
     }
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("The VfxSystem being edited");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", IsDraft() ? "Not in the scene yet. Choose another one here" : "The VfxSystem being edited");
     ImGui::SameLine();
+    if (IsDraft()) {
+        if (ImGui::Button("Put in Scene")) { PutInScene(*m_system, name); return; }
+        ImGui::SameLine();
+    }
     if (ImGui::Button("New")) { NewEffect(nullptr, "NewEffect"); return; }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Adds another VfxSystem to the scene");
     ImGui::SameLine();
+    ImGui::BeginDisabled(m_locked);
     if (ImGui::Button("Load Preset")) { m_presetFilter.clear(); ImGui::OpenPopup("Presets"); }
     DrawPresetMenu();
     ImGui::SameLine();
-    const bool hasFile = IsProjectPreset(m_system->presetPath);
+    const bool hasFile = IsOwnEffect(m_system->presetPath);
     if (PrimaryButton("Save")) {
-        if (hasFile) SavePreset(m_system->presetPath);
-        else { m_saveName = m_system->presetPath.empty() ? name : AssetDisplayName(m_system->presetPath); m_openSaveAs = true; }
+        if (hasFile) { if (SavePreset(m_system->presetPath)) m_app->ShowPill("Saved " + m_system->presetPath); }
+        else { m_saveName = m_system->presetPath.empty() ? name : EffectName(m_system->presetPath); m_openSaveAs = true; }
     }
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", hasFile ? ("Writes " + m_system->presetPath).c_str() : "Saves it as a preset file in this project");
     ImGui::SameLine();
     if (ImGui::Button("Save As...")) { m_saveName = hasFile ? AssetDisplayName(m_system->presetPath) : name; m_openSaveAs = true; }
+    ImGui::EndDisabled();
     if (!m_system->presetPath.empty()) {
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", hasFile ? m_system->presetPath.c_str() : AssetDisplayName(m_system->presetPath).c_str());
+        const std::string from = hasFile ? m_system->presetPath : AssetDisplayName(m_system->presetPath);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float end = left + width, y = at.y + ImGui::GetStyle().FramePadding.y;
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        if (end - at.x > std::min(80.0f * s, ImGui::CalcTextSize(from.c_str()).x)) ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), ImVec2(at.x, y), ImVec2(end, y + ImGui::GetTextLineHeight()), end, from.c_str(), nullptr, nullptr);
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0.0f, 0.0f));
     }
 }
 
@@ -476,7 +631,7 @@ void VfxStudioPanel::DrawSaveAs() {
     ImGui::Spacing();
     ImGui::BeginDisabled(file.empty() || !full || busy || !m_system);
     if (PrimaryButton("Save", Scaled(100.0f, 0.0f)) || (enter && !file.empty() && full && !busy && m_system)) {
-        SavePreset(path);
+        if (SavePreset(path)) m_app->ShowPill("Saved " + path);
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndDisabled();
@@ -486,80 +641,108 @@ void VfxStudioPanel::DrawSaveAs() {
 }
 
 void VfxStudioPanel::DrawEmpty() {
-    const float s = UiScale(), width = ImGui::GetContentRegionAvail().x;
-    ImGui::Dummy(ImVec2(0.0f, 18.0f * s));
-    const auto centered = [&](const char* text, bool dim) {
-        ImGui::SetCursorPosX((width - ImGui::CalcTextSize(text).x) * 0.5f + ImGui::GetStyle().WindowPadding.x);
-        if (dim) ImGui::TextDisabled("%s", text); else ImGui::TextUnformatted(text);
-    };
-    ImGui::PushFont(m_app->m_fonts.bold, ImGui::GetStyle().FontSizeBase * 1.5f);
-    centered("Create an effect", false);
-    ImGui::PopFont();
-    centered("Pick one to start from. Everything in it can be changed.", true);
-    ImGui::Dummy(ImVec2(0.0f, 12.0f * s));
-
-    const int columns = std::clamp(static_cast<int>(width / (230.0f * s)), 1, 4);
-    const float gap = 10.0f * s, card = std::min((width - gap * static_cast<float>(columns - 1)) / static_cast<float>(columns), 280.0f * s);
-    const float indent = (width - card * static_cast<float>(columns) - gap * static_cast<float>(columns - 1)) * 0.5f;
-    int i = 0;
-    const auto button = [&](const char* title) {
-        if (i % columns) ImGui::SameLine(0.0f, gap); else ImGui::SetCursorPosX(ImGui::GetCursorPosX() + indent);
-        ++i;
-        return ImGui::Button(title, ImVec2(card, 54.0f * s));
-    };
-    if (button("Empty Effect")) { NewEffect(nullptr, "NewEffect"); return; }
-    for (const VfxBuiltinPreset& p : VfxBuiltinPresets()) {
-        if (!button(p.title)) continue;
-        VfxSystemComponent c;
-        if (LoadVfxPresetFile(p.name, c)) NewEffect(&c, p.name);
-        return;
-    }
+    const float s = UiScale(), full = ImGui::GetContentRegionAvail().x, modes = full < 640.0f * s ? 0.0f : ModesWidth() + 12.0f * s, button = ImGui::CalcTextSize("Empty Effect").x + 28.0f * s;
+    if (ImGui::Button("Empty Effect", ImVec2(button, 0.0f))) { NewEffect(nullptr, "NewEffect"); return; }
+    ImGui::SameLine(0.0f, 10.0f * s);
+    SearchField("Find", "Or start from one of these", m_gallery.Search(), std::min(full - modes - button - 10.0f * s, 320.0f * s));
+    m_gallery.DrawCategories();
+    const VfxGallery::Result result = m_gallery.Draw(m_app->m_vfx, m_app->m_project, m_app->m_appliedGraphics, m_app->m_fonts, false);
+    if (result.card) NewEffect(&result.card->effect, EffectName(result.card->key));
 }
 
 // ----------------------------------------------------------------- presets ---
 
 void VfxStudioPanel::NewEffect(const VfxSystemComponent* preset, const std::string& name) {
-    StudioApp& app = *m_app;
-    app.RecordEdit("New Effect", [&] {
-        app.InsertEntity(ClassType::VfxSystem, app.ActiveWorld().GetWorkspace());
-        World& w = app.ActiveWorld();
-        const entt::entity e = app.Selected();
-        if (!w.IsValid(e) || !w.Registry().all_of<VfxSystemComponent>(e)) return;
-        auto& c = w.Registry().get<VfxSystemComponent>(e);
-        if (preset) c = *preset;
-        else { c = VfxSystemComponent{}; c.emitters.push_back(MakeLayer(LayerKind::Glow)); }
-        w.Registry().get<InstanceComponent>(e).name = name;
-        m_uuid = w.GetUuid(e);
-        app.m_vfx.Reset(w, e);
-    });
+    VfxSystemComponent c;
+    if (preset) c = *preset;
+    else c.emitters.push_back(MakeLayer(LayerKind::Glow));
+    PutInScene(std::move(c), name);
     m_preview = entt::null;
+}
+
+bool VfxStudioPanel::PutInScene(VfxSystemComponent effect, const std::string& name, const ImVec2* mouse) {
+    StudioApp& app = *m_app;
+    World& w = app.ActiveWorld();
+    const MeshBounds bounds = app.GetMeshBounds();
+    const float height = StandingHeight(effect);
+    entt::entity parent = w.GetWorkspace();
+    glm::vec3 at(0.0f);
+
+    const entt::entity chosen = app.Selected();
+    OrientedBox box;
+    if (!mouse && w.IsValid(chosen) && w.Registry().any_of<PartComponent, MeshPartComponent>(chosen) && !app.LockedByTeammate(chosen) && GetInstanceBox(w, chosen, bounds, box) &&
+        std::max(box.half.x, box.half.z) < 12.0f) { // On top of it. A floor is no thing to attach it to
+        parent = chosen;
+        const auto axes = box.Axes();
+        at = box.center + glm::vec3(0.0f, std::abs(axes[0].y) * box.half.x + std::abs(axes[1].y) * box.half.y + std::abs(axes[2].y) * box.half.z + height, 0.0f);
+    } else {
+        const std::vector<BuildObstacle> obstacles = CollectObstacles(w, {}, bounds);
+        const float aspect = app.m_lastViewportSize.x / std::max(app.m_lastViewportSize.y, 1.0f);
+        const Ray ray = mouse ? StudioApp::RayAt({app.m_lastViewportMin, app.m_lastViewportSize, app.m_camera.GetViewMatrix(), app.m_camera.GetProjectionMatrix(aspect)}, *mouse)
+                              : Ray{app.m_camera.position, app.m_camera.GetForward()};
+        const float reach = mouse ? 600.0f : 60.0f;
+        const auto hit = RaycastScene(w, ray, obstacles);
+        if (hit && hit->distance < reach) {
+            at = hit->point + (hit->normal.y > 0.5f ? glm::vec3(0.0f, height, 0.0f) : hit->normal * 0.3f);
+        } else if (mouse && ray.direction.y < -0.02f && ray.origin.y > 0.0f && ray.origin.y / -ray.direction.y < reach) { // Where there is no baseplate
+            at = ray.origin - ray.direction * (ray.origin.y / ray.direction.y) + glm::vec3(0.0f, height, 0.0f);
+        } else { // A few studs ahead, on whatever is below
+            const glm::vec3 ahead = ray.direction * glm::vec3(1.0f, 0.0f, 1.0f);
+            at = ray.origin + (glm::length(ahead) > 0.01f ? glm::normalize(ahead) : glm::vec3(0.0f, 0.0f, -1.0f)) * 12.0f;
+            const auto ground = RaycastScene(w, {at, glm::vec3(0.0f, -1.0f, 0.0f)}, obstacles);
+            at.y = (ground ? ground->point.y : 0.0f) + height;
+        }
+    }
+
+    std::string free = name; // Scripts find it by its name
+    for (int i = 2; w.FindFirstChild(parent, free) != entt::null; ++i) free = name + std::to_string(i);
+    effect.playing = true;
+    effect.autoDestroy = false;
+    uint64_t uuid = 0;
+    app.RecordEdit("Add Effect", [&] {
+        const entt::entity e = w.CreateInstance(ClassType::VfxSystem, free, parent);
+        uuid = w.GetUuid(e);
+        app.m_undo.TrackCreated(uuid);
+        w.Registry().get<VfxSystemComponent>(e) = std::move(effect);
+        w.SetWorldTransform(e, at, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+        app.Select(e);
+    });
+    if (IsDraft()) m_draftPlaced = uuid;
+    m_added = uuid;
+    app.ShowPill(VfxDisplayName(free) + (parent == w.GetWorkspace() ? " is in your scene" : " is on " + w.Registry().get<InstanceComponent>(parent).name) + (app.m_isPlaying ? " until you press Stop" : ""));
+    return true;
 }
 
 void VfxStudioPanel::LoadPreset(const std::string& pathOrName) {
     VfxSystemComponent loaded;
     if (!LoadVfxPresetFile(pathOrName, loaded)) { m_app->ShowPill("Could not read " + pathOrName); return; }
     Edit("Load VFX Preset");
-    loaded.attachBone = m_system->attachBone;
-    loaded.hasTarget = m_system->hasTarget;
-    loaded.target = m_system->target;
+    KeepPlace(*m_system, loaded);
     *m_system = std::move(loaded);
-    m_app->m_vfx.Reset(m_app->ActiveWorld(), m_entity);
     m_layer = 0;
     m_solo.assign(m_system->emitters.size(), 0);
     m_curveState = {};
     m_colorStop = -1;
-    m_needsFrame = true;
-    Restart();
+    ResetEffect();
 }
 
-void VfxStudioPanel::SavePreset(const std::string& path) {
+bool VfxStudioPanel::SavePreset(const std::string& path) {
     std::error_code ec;
     if (const auto full = m_app->m_project.ResolvePath(path)) std::filesystem::create_directories(full->parent_path(), ec);
-    if (!SaveVfxPresetFile(path, *m_system)) { Logger::Error("Could not write " + path); return; }
-    if (m_system->presetPath != path) { Edit("Save VFX Preset"); m_system->presetPath = path; }
+    VfxSystemComponent saved = *m_system;
+    if (saved.placeHeight <= 0.0f && saved.sizeScale > 0.0f) saved.placeHeight = StandingHeight(saved) / saved.sizeScale; // The name it had said that before
+    if (!SaveVfxPresetFile(path, saved)) { Logger::Error("Could not write " + path); return false; }
+    if (m_system->presetPath != path || m_system->placeHeight != saved.placeHeight) {
+        Edit("Save VFX Preset");
+        m_system->presetPath = path;
+        m_system->placeHeight = saved.placeHeight;
+    }
+    if (IsDraft()) m_draftName = EffectName(path);
+    m_basePath.clear();
     m_app->OnAssetChanged(path);
     m_app->m_collab.FilesChanged();
-    m_app->ShowPill("Saved " + path);
+    m_gallery.Refresh();
+    return true;
 }
 
 // ------------------------------------------------------------------ layers ---
@@ -755,16 +938,30 @@ void VfxStudioPanel::SyncPreview() {
         m_world.ResetEmpty();
         m_preview = m_world.CreateInstance(ClassType::VfxSystem, "Preview", m_world.GetWorkspace());
         m_app->m_vfx.SetFloor(m_world, 0.0f);
-        m_shown = {};
+        m_shown = m_simulated = {};
     }
-    const glm::mat4 place = w.GetWorldMatrix(m_entity);
+    const glm::mat4 place = IsDraft() ? glm::mat4(1.0f) : w.GetWorldMatrix(m_entity);
     const glm::vec3 origin(place[3]);
     glm::mat3 turn(place);
     for (int i = 0; i < 3; ++i) turn[i] /= std::max(glm::length(turn[i]), 1e-6f);
+    const float size = std::max(m_system->sizeScale, 0.01f), usual = StandingHeight(*m_system);
     if (m_needsFrame) {
         m_turn = glm::normalize(glm::quat_cast(turn));
-        m_height = std::clamp(origin.y, 0.0f, 12.0f);
+        m_height = IsDraft() ? usual : std::clamp(origin.y, 0.0f, 12.0f);
+        if (!m_advanced && !IsDraft()) { // As high above the ground as it is in the scene
+            const auto below = RaycastScene(w, {origin + glm::vec3(0.0f, 0.05f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f)}, CollectObstacles(w, {}, m_app->GetMeshBounds()));
+            const float distance = below ? below->distance - 0.05f : origin.y;
+            m_height = distance >= 0.0f && distance < std::max(6.0f, usual * 2.5f) ? distance : usual;
+        }
+    } else if (size != m_size) { // The camera moves back a little, so that it still looks bigger
+        const float grown = size / m_size;
+        const glm::vec3 before(0.0f, m_height, 0.0f);
+        if (IsDraft()) m_height = usual;
+        m_camera.center = glm::vec3(0.0f, m_height, 0.0f) + (m_camera.center - before) * grown;
+        m_camera.distance = std::clamp(m_camera.distance * std::pow(grown, 0.86f), 0.5f, 120.0f);
+        m_camera = AboveFloor(m_camera);
     }
+    m_size = size;
 
     // The same effect alone in an empty world: places outside of it become points around it
     VfxSystemComponent c = *m_system;
@@ -784,6 +981,7 @@ void VfxStudioPanel::SyncPreview() {
     c.presetPath.clear();
     c.playing = true;
     c.autoDestroy = false;
+    c.speedScale = 1.0f; // The clock of the preview runs faster instead
     if (c.hasTarget) bring(c.target);
     const bool anySolo = std::any_of(m_solo.begin(), m_solo.end(), [](char v) { return v != 0; });
     for (size_t i = 0; i < c.emitters.size(); ++i) {
@@ -793,14 +991,31 @@ void VfxStudioPanel::SyncPreview() {
         bring(e.beamEnd);
         for (VfxForce& f : e.forces) bring(f.anchor);
         if (anySolo && !m_solo[i]) e.properties[VfxProperty::Opacity] = VfxValue(0.0f); // Hidden, but its sub-emitters still work
+        if (i < m_lit.size() && !m_lit[i]) {
+            VfxValue& opacity = e.properties[VfxProperty::Opacity];
+            opacity.a *= 0.02f;
+            opacity.b *= 0.02f;
+            for (VfxCurveKey& key : opacity.curve) key.value *= 0.02f;
+        }
     }
-    if (!(c == m_shown)) {
-        m_shown = c;
-        m_world.Registry().get<VfxSystemComponent>(m_preview) = std::move(c);
-        m_app->m_vfx.Reset(m_world, m_preview);
-        m_steps = 0;
-        const float length = Length();
-        if (m_system->looping && m_time > length * 2.0f) m_time = std::fmod(m_time, length) + length; // Less to calculate again
+    if (c == m_shown) return;
+    m_shown = c;
+    VfxSystemComponent& shown = m_world.Registry().get<VfxSystemComponent>(m_preview);
+    shown = c;
+    c.brightness = 1.0f;
+    c.tint = glm::vec3(1.0f);
+    c.tintStrength = 0.0f;
+    for (VfxEmitterConfig& e : c.emitters) {
+        e.properties[VfxProperty::Opacity] = VfxValue(1.0f);
+        e.colorOverLife.clear();
+    }
+    if (c == m_simulated) return; // Only looks different, its particles are in the same places
+    m_simulated = std::move(c);
+    m_app->m_vfx.Reset(m_world, m_preview);
+    m_steps = 0;
+    if (m_system->looping) { // Less to calculate again
+        const float length = Length(), full = length * std::max(1.0f, std::ceil(FillSeconds(*m_system) / length));
+        if (m_time > full + length) m_time = std::fmod(m_time, length) + full;
     }
 }
 
@@ -818,108 +1033,49 @@ void VfxStudioPanel::StepPreview() {
         m_world.UpdateTransforms();
         m_app->m_vfx.Simulate(m_world, m_preview, t);
     }
+    m_app->m_vfx.Simulate(m_world, m_preview, static_cast<float>(m_steps) / 60.0f); // New colors, also while it is paused
 }
 
 // Moves the camera so that everything the effect does fits
 void VfxStudioPanel::FramePreview(float aspect) {
-    const float wanted = m_time, length = std::min(Length(), 6.0f);
-    glm::vec3 low(1e9f), high(-1e9f), usualLow(0.0f), usualHigh(0.0f);
-    int seen = 0;
-    for (int i = 1; i <= 8; ++i) {
-        m_time = length * static_cast<float>(i) / 8.0f;
-        StepPreview();
-        glm::vec3 a, b;
-        if (!m_app->m_vfx.GetBounds(m_world, m_preview, a, b)) continue;
-        low = glm::min(low, a);
-        high = glm::max(high, b);
-        usualLow += a;
-        usualHigh += b;
-        ++seen;
-    }
-    if (seen) { // A few sparks that fly far do not make everything else tiny
-        low = glm::mix(usualLow / static_cast<float>(seen), low, 0.2f);
-        high = glm::mix(usualHigh / static_cast<float>(seen), high, 0.2f);
+    const bool fills = !m_advanced && m_system->looping;
+    const float from = fills ? FillSeconds(*m_system) : 0.0f, wanted = fills ? std::max(m_time, from) : m_time;
+    const float length = std::min(m_advanced || m_system->looping ? Length() : VisibleSeconds(*m_system), 6.0f);
+    const auto play = [&](int looks, auto&& look) {
+        for (int i = 1; i <= looks; ++i) {
+            m_time = from + length * static_cast<float>(i) / static_cast<float>(looks);
+            StepPreview();
+            look();
+        }
+    };
+    VfxFraming framing;
+    play(8, [&] {
+        glm::vec3 low, high;
+        if (m_app->m_vfx.GetBounds(m_world, m_preview, low, high)) framing.Add(low, high);
+    });
+    const float around = RoomAround(*m_system);
+    m_camera = framing.Camera(aspect, m_height, around > 0.0f ? around : 1e9f);
+    if (around <= 0.0f) {
+        const VfxBackdrop backdrop = BackdropFor(*m_system);
+        for (const int looks : {12, 10}) { // Again from nearer, where things in front are bigger
+            VfxSnaps snaps;
+            play(looks, [&] { m_stage.Snap(snaps, m_app->m_vfx, m_world, m_camera, aspect, backdrop, m_app->m_appliedGraphics, m_time); });
+            VfxSight sight;
+            for (const VfxSight& one : snaps.Compare()) sight.Add(one);
+            m_camera = sight.Closer(m_camera, m_advanced ? 0.80f : 0.74f, 0.01f);
+        }
     }
     m_time = wanted;
     StepPreview();
-    if (low.x > high.x) { low = glm::vec3(-1.0f, m_height, -1.0f); high = glm::vec3(1.0f, m_height + 2.0f, 1.0f); }
-    low.y = std::max(low.y, 0.0f);
-    high.y = std::max(high.y, low.y + 0.2f);
-    m_center = (low + high) * 0.5f;
-    m_yaw = 0.45f;
-    m_pitch = 0.22f;
-    // Near enough that the corners of the box touch the edge of the picture
-    const float up = std::tan(glm::radians(22.5f)), side = up * aspect;
-    const glm::mat3 view(glm::lookAt(glm::vec3(std::sin(m_yaw) * std::cos(m_pitch), std::sin(m_pitch), std::cos(m_yaw) * std::cos(m_pitch)), glm::vec3(0.0f), glm::vec3(0, 1, 0)));
-    float distance = 0.0f;
-    for (int i = 0; i < 8; ++i) {
-        const glm::vec3 p = view * (glm::vec3(i & 1 ? high.x : low.x, i & 2 ? high.y : low.y, i & 4 ? high.z : low.z) - m_center);
-        distance = std::max({distance, p.z + std::abs(p.x) / side, p.z + std::abs(p.y) / up});
-    }
-    m_distance = std::clamp(distance * 0.82f, 1.5f, 60.0f);
 }
 
-void VfxStudioPanel::RenderPreview(int width, int height) {
-    if (!m_floor && !m_floor.Compile(kFloorVert, kFloorFrag, "VFX preview")) return;
-    if (!m_vao) glGenVertexArrays(1, &m_vao);
-    m_target.Resize(width, height, 1.0f);
-
-    // The light of the scene, without its weather
-    LightingComponent light = m_app->ActiveWorld().GetLightingSettings();
-    light.fogEnabled = light.heightFogEnabled = light.godRaysEnabled = light.lensFlareEnabled = light.underwater = light.causticsEnabled = false;
-    light.underwaterWaveIntensity = light.vignetteIntensity = light.chromaticAberration = 0.0f;
-    if (!m_bloom) light.bloomEnabled = false;
-    glm::vec3 top(0.030f, 0.034f, 0.045f), bottom(0.011f, 0.012f, 0.017f);
-    if (m_backdrop == 1) { top = glm::vec3(0.21f); bottom = glm::vec3(0.12f); }
-    if (m_backdrop == 2) { top = glm::vec3(0.80f, 0.84f, 0.90f); bottom = glm::vec3(0.50f, 0.52f, 0.56f); }
-    if (m_backdrop == 3) { top = shaderlib::Lin(light.skyZenithColor); bottom = shaderlib::Lin(light.skyHorizonColor) * 0.8f; }
-
-    const float cp = std::cos(m_pitch);
-    const glm::vec3 eye = m_center + glm::vec3(std::sin(m_yaw) * cp, std::sin(m_pitch), std::cos(m_yaw) * cp) * m_distance;
-    const glm::mat4 view = glm::lookAt(eye, m_center, glm::vec3(0, 1, 0));
-    const glm::mat4 projection = glm::perspective(glm::radians(45.0f), static_cast<float>(width) / static_cast<float>(height), 0.05f, 400.0f);
-    const glm::mat4 viewProj = projection * view;
-
-    m_target.Bind();
-    m_target.Clear(bottom);
-    glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_DEPTH_TEST);
-    glDepthMask(GL_TRUE);
-    glDepthFunc(GL_ALWAYS);
-    m_floor.Use();
-    m_floor.Set("uViewProj", viewProj);
-    m_floor.Set("uInverse", glm::inverse(viewProj));
-    m_floor.Set("uEye", eye);
-    m_floor.Set("uTop", top);
-    m_floor.Set("uBottom", bottom);
-    m_floor.Set("uFloor", m_grid);
-    glBindVertexArray(m_vao);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glBindVertexArray(0);
-    glDepthFunc(GL_LESS);
-    glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    m_target.CopyDepthForSoftParticles();
-    m_target.Bind();
-
-    shaderlib::FrameData frame; // SceneRenderer fills it again for the 3D view
-    frame.cascades = 0.0f;
-    shaderlib::UploadLighting(light, frame);
-    m_world.Registry().get<LightingComponent>(m_world.GetLighting()) = light;
-    m_app->m_vfx.Render(m_world, view, projection, eye, m_target.GetDepthCopyTexture(), width, height, m_time);
-    m_target.Unbind();
-    m_target.ResolvePostProcess(light, m_app->m_appliedGraphics, viewProj, m_time);
-}
-
-void VfxStudioPanel::DrawPreview(ImVec2 size, float dt) {
-    const float s = UiScale();
+void VfxStudioPanel::PlayPreview(ImVec2 size, float dt) {
     SyncPreview();
     if (std::exchange(m_needsFrame, false)) FramePreview(size.x / std::max(size.y, 1.0f));
     if (m_playing) {
-        m_time += dt * m_speed;
+        m_time += dt * m_speed * std::clamp(m_system->speedScale, 0.0f, 10.0f);
         const bool nothing = m_app->m_vfx.GetTotalActiveParticles(m_world, m_preview) == 0;
-        m_emptyFor = !m_system->looping && m_time > m_system->duration && nothing ? m_emptyFor + dt : 0.0f;
+        m_emptyFor = !m_system->looping && m_time > (m_advanced ? m_system->duration : 0.1f) && nothing ? m_emptyFor + dt : 0.0f;
         if (!m_system->looping && (m_time >= Length() || m_emptyFor > 0.35f)) {
             m_emptyFor = 0.0f;
             if (m_loop) Restart();
@@ -927,31 +1083,54 @@ void VfxStudioPanel::DrawPreview(ImVec2 size, float dt) {
         }
     }
     StepPreview();
-    const ImGuiIO& io = ImGui::GetIO();
-    const int width = std::max(8, static_cast<int>(size.x)), height = std::max(8, static_cast<int>(size.y));
-    RenderPreview(width, height);
+}
 
+void VfxStudioPanel::ShowPreview(ImVec2 size) {
+    const float s = UiScale();
+    const ImGuiIO& io = ImGui::GetIO();
+    VfxBackdrop backdrop = BackdropFor(*m_system);
+    LightingComponent light = StageLight(backdrop);
+    if (m_advanced) { // The light of the scene
+        light = m_app->ActiveWorld().GetLightingSettings();
+        if (!m_bloom) light.bloomEnabled = false;
+        backdrop = {glm::vec3(0.030f, 0.034f, 0.045f), glm::vec3(0.011f, 0.012f, 0.017f)};
+        if (m_backdrop == 1) backdrop = {glm::vec3(0.21f), glm::vec3(0.12f)};
+        if (m_backdrop == 2) backdrop = {glm::vec3(0.80f, 0.84f, 0.90f), glm::vec3(0.50f, 0.52f, 0.56f)};
+        if (m_backdrop == 3) backdrop = {shaderlib::Lin(light.skyZenithColor), shaderlib::Lin(light.skyHorizonColor) * 0.8f};
+        backdrop.floor = m_grid ? VfxFloor::Grid : VfxFloor::None;
+    }
+    m_stage.Render(&m_app->m_vfx, m_world, m_target, std::max(8, static_cast<int>(size.x)), std::max(8, static_cast<int>(size.y)), m_camera, backdrop, light, m_app->m_appliedGraphics, m_time, m_advanced ? 1e9f : 280000.0f);
+
+    const float round = (m_advanced ? 5.0f : 10.0f) * s;
     const ImVec2 min = ImGui::GetCursorScreenPos(), max(min.x + size.x, min.y + size.y);
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddImageRounded(static_cast<ImTextureID>(static_cast<uintptr_t>(m_target.GetColorTexture())), min, max, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f), IM_COL32_WHITE, 5.0f * s);
-    draw->AddRect(min, max, ImGui::GetColorU32(ImGuiCol_Border), 5.0f * s);
+    draw->AddImageRounded(static_cast<ImTextureID>(static_cast<uintptr_t>(m_target.GetColorTexture())), min, max, ImVec2(0.0f, 1.0f), ImVec2(1.0f, 0.0f), IM_COL32_WHITE, round);
+    draw->AddRect(min, max, ImGui::GetColorU32(ImGuiCol_Border), round);
     ImGui::SetNextItemAllowOverlap();
     ImGui::InvisibleButton("View", size, ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
     if (ImGui::IsItemActive()) {
         if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
-            m_yaw -= io.MouseDelta.x * 0.008f / s;
-            m_pitch = std::clamp(m_pitch + io.MouseDelta.y * 0.008f / s, -0.2f, 1.5f);
+            m_camera.yaw -= io.MouseDelta.x * 0.008f / s;
+            m_camera.pitch = std::clamp(m_camera.pitch + io.MouseDelta.y * 0.008f / s, m_advanced ? -0.2f : 0.02f, 1.5f);
         } else {
-            const glm::vec3 right(std::cos(m_yaw), 0.0f, -std::sin(m_yaw));
-            const float step = m_distance * 0.0009f * 900.0f / std::max(size.y, 1.0f);
-            m_center += (-right * io.MouseDelta.x + glm::vec3(0, 1, 0) * io.MouseDelta.y) * step;
+            const glm::vec3 right(std::cos(m_camera.yaw), 0.0f, -std::sin(m_camera.yaw));
+            const float step = m_camera.distance * 0.0009f * 900.0f / std::max(size.y, 1.0f);
+            m_camera.center += (-right * io.MouseDelta.x + glm::vec3(0, 1, 0) * io.MouseDelta.y) * step;
         }
     }
     if (ImGui::IsItemHovered()) {
         ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-        if (io.MouseWheel != 0.0f) m_distance = std::clamp(m_distance * std::pow(0.88f, io.MouseWheel), 0.5f, 120.0f);
+        if (io.MouseWheel != 0.0f) m_camera.distance = std::clamp(m_camera.distance * std::pow(0.88f, io.MouseWheel), 0.5f, 120.0f);
         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) m_needsFrame = true;
     }
+}
+
+void VfxStudioPanel::DrawPreview(ImVec2 size, float dt) {
+    const float s = UiScale();
+    PlayPreview(size, dt);
+    const ImVec2 min = ImGui::GetCursorScreenPos(), max(min.x + size.x, min.y + size.y);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    ShowPreview(size);
 
     char text[64];
     std::snprintf(text, sizeof(text), "%d particles", m_app->m_vfx.GetTotalActiveParticles(m_world, m_preview));

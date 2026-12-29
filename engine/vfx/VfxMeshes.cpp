@@ -93,6 +93,53 @@ VfxMeshData Sphere() {
     return m;
 }
 
+// Along x, with flat ends
+VfxMeshData Cylinder() {
+    constexpr uint32_t kSides = 14;
+    VfxMeshData m;
+    for (uint32_t i = 0; i <= kSides; ++i) {
+        const float u = static_cast<float>(i) / kSides, a = u * 2.0f * kPi;
+        const glm::vec3 n(0.0f, std::cos(a), std::sin(a));
+        for (const float end : {-0.5f, 0.5f}) m.vertices.push_back({n * 0.5f + glm::vec3(end, 0.0f, 0.0f), n, {end + 0.5f, u}});
+    }
+    for (uint32_t i = 0; i < kSides * 2; i += 2) m.indices.insert(m.indices.end(), {i, i + 1, i + 3, i, i + 3, i + 2});
+    for (const float end : {-1.0f, 1.0f}) {
+        const uint32_t b = static_cast<uint32_t>(m.vertices.size());
+        for (uint32_t i = 0; i < kSides; ++i) {
+            const float a = static_cast<float>(i) / kSides * 2.0f * kPi * end;
+            m.vertices.push_back({{end * 0.5f, std::cos(a) * 0.5f, std::sin(a) * 0.5f}, {end, 0.0f, 0.0f}, {std::cos(a) * 0.5f + 0.5f, std::sin(a) * 0.5f + 0.5f}});
+        }
+        for (uint32_t i = 1; i + 1 < kSides; ++i) m.indices.insert(m.indices.end(), {b, b + i, b + i + 1});
+    }
+    return m;
+}
+
+// Pointed, folded a little along its middle and bent downwards
+VfxMeshData Leaf() {
+    constexpr int kSegments = 10;
+    VfxMeshData m;
+    const auto middle = [](float t) { return glm::vec3(0.0f, 0.20f * std::sin(t * kPi) - 0.06f, t - 0.5f); };
+    for (const float side : {-1.0f, 1.0f}) {
+        const uint32_t first = static_cast<uint32_t>(m.vertices.size());
+        const auto edge = [&](float t) {
+            const float wide = 0.27f * std::pow(std::sin(std::pow(t, 0.75f) * kPi), 0.85f);
+            return middle(t) + glm::vec3(side * wide, wide * 0.35f, 0.0f);
+        };
+        for (int i = 0; i <= kSegments; ++i) {
+            const float t = static_cast<float>(i) / kSegments, inner = std::clamp(t, 0.08f, 0.92f);
+            const glm::vec3 along = middle(inner + 0.02f) - middle(inner - 0.02f), across = edge(inner) - middle(inner);
+            const glm::vec3 n = glm::normalize(glm::cross(along, across) * side);
+            m.vertices.push_back({middle(t), n, {0.5f, t}});
+            m.vertices.push_back({edge(t), n, {0.5f + side * 0.5f, t}});
+        }
+        for (uint32_t i = 0; i < kSegments; ++i) {
+            const uint32_t b = first + i * 2;
+            m.indices.insert(m.indices.end(), {b, b + 1, b + 3, b, b + 3, b + 2});
+        }
+    }
+    return m;
+}
+
 } // namespace
 
 void VfxMeshData::MeasureAreas() {
@@ -122,6 +169,8 @@ VfxMeshData BuildVfxMesh(const std::string& name) {
     if (name == "__shard__") return Shard();
     if (name == "__sphere__") return Sphere();
     if (name == "__cube__") return Cube();
+    if (name == "__cylinder__") return Cylinder();
+    if (name == "__leaf__") return Leaf();
     if (name == "__quad__") {
         VfxMeshData m;
         for (const glm::vec2 uv : {glm::vec2(0, 0), {1, 0}, {1, 1}, {0, 1}}) m.vertices.push_back({{uv.x - 0.5f, uv.y - 0.5f, 0.0f}, {0, 0, 1}, uv});

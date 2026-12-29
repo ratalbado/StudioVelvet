@@ -1,12 +1,32 @@
 // Shared by the editor, player and Luau. All preset data uses the scene schema.
 LightingConfig BuiltinLighting(int i){
     LightingComponent v;
-    if(!i) return v;
+    if(!i){
+        // The picture of the style: a deep blue sky that is almost white at the horizon, white clouds, fresh
+        // lime grass, a white sun high in a corner, light shadows and everything clear and sharp
+        v.skyZenithColor=Rgb(0x0058c8); v.skyMidColor=Rgb(0x1b93ea); v.skyHorizonColor=Rgb(0xb4e8fb); v.skyCurve=.74f;
+        v.groundColor=Rgb(0x7da634); v.rayleigh=.05f; v.mie=.10f;
+        v.cloudCoverage=.36f; v.cloudBank=.75f; v.cloudSoftness=.11f; v.cloudDensity=1.1f; v.cloudShadowColor=Rgb(0x9fc8f0); v.cloudShadowStrength=1.05f; v.cloudScale=.9f;
+        v.sunAzimuth=248; v.clockTime=16.05f; v.UpdateSun();
+        v.kelvinEnabled=false; v.sunColor=Rgb(0xfffdf4); v.sunIntensity=2.05f; v.sunSize=.05f; v.sunCore=9; v.sunGlowRadius=.55f;
+        v.haloColor=Rgb(0xe9faff); v.haloIntensity=.85f; v.lensFlareIntensity=.45f;
+        v.shadingBlend=0; v.skyAmbientColor=Rgb(0xbfe6ff); v.groundBounceColor=Rgb(0xb8e86a); v.ambientColor=Rgb(0x3a5468); v.bounceIntensity=.98f;
+        v.shadowColor=Rgb(0x7fb2dc); v.shadowStrength=.92f; v.aoColor=Rgb(0x2c6a9c); v.aoStrength=.8f; v.colorBleeding=1.3f; v.rimStrength=.12f;
+        v.grassTint=Rgb(0x607e26); v.grassTintStrength=.86f;
+        v.fogColor=Rgb(0xdff4ff); v.fogStart=45; v.fogEnd=520; v.sunScatterColor=Rgb(0xb9b6a0);
+        v.godRaysEnabled=false;
+        v.waterColor=Rgb(0x17c3ec); v.underwaterColor=Rgb(0x12a6dc); v.waterGlint=7; v.waveStrength=.28f;
+        v.exposure=.88f; v.contrast=1.10f; v.saturation=1.08f; v.vibrance=1.06f;
+        v.bloomThreshold=1.35f; v.bloomIntensity=.20f; v.bloomTint=Rgb(0xf2fbff); v.vignetteIntensity=0; v.sharpen=.18f;
+        v.bubbleGlint=8; v.bubbleTint=glm::vec3(1);
+        return v;
+    }
     v.kelvinEnabled=false;
     v.causticsEnabled=false;
     if(i==6 || i==7){
         v.cloudsEnabled=i==7; v.lensFlareEnabled=false; v.godRaysEnabled=false;
         v.saturation=1; v.vibrance=1; v.bloomIntensity=.09f; v.sparklesEnabled=false;
+        v.bubbleTint=glm::vec3(1);
         v.toneMapping="ACES Filmic"; v.rimStrength=.04f; v.clockTime=14.5f; v.UpdateSun();
         if(i==6){
             v.skyZenithColor=Rgb(0x717680); v.skyMidColor=Rgb(0xc8cdd2); v.skyHorizonColor=Rgb(0xe1e5ee);
@@ -29,12 +49,14 @@ LightingConfig BuiltinLighting(int i){
     v.vibrance=1; v.saturation=1; v.lensFlareEnabled=false;
     v.godRaysEnabled=false;
     if(i==1){
-        v.skyZenithColor=Rgb(0x004080); v.skyMidColor=Rgb(0x00a9be); v.skyHorizonColor=Rgb(0x00848e);
-        v.cloudsEnabled=false; v.fogStart=0; v.fogEnd=37; v.fogMode="Exp2"; v.fogColor=Rgb(0x006e87);
-        v.sunScatterColor=Rgb(0x57faff); v.godRaysEnabled=true; v.godRaysIntensity=1.65f;
-        v.godRaysColor=Rgb(0x24eaff); v.causticsEnabled=true; v.causticsMaxHeight=100; v.underwater=true;
-        v.causticsIntensity=1.15f; v.underwaterWaveIntensity=.004f; v.colorFilter=Rgb(0x71efff);
-        v.vignetteIntensity=.32f; v.sunDirection=glm::normalize(glm::vec3(-.35f,.12f,-1.f));
+        v.underwater=true; v.waterSurfaceY=14; v.underwaterColor=Rgb(0x1fb4e0); v.underwaterDensity=.075f; v.absorption=Rgb(0xea5520);
+        v.skyZenithColor=Rgb(0x1f7fd8); v.skyMidColor=Rgb(0x6cc6f4); v.skyHorizonColor=Rgb(0xd8f4ff); v.groundColor=Rgb(0x2a7f8e);
+        v.cloudsEnabled=false; v.fogEnabled=false; v.sunSize=.05f;
+        v.clockTime=14.2f; v.sunAzimuth=235; v.UpdateSun();
+        v.sunColor=Rgb(0xfffaf0); v.sunIntensity=2.2f; v.skyAmbientColor=Rgb(0x9fe4ff); v.bounceIntensity=.9f; v.shadingBlend=0; v.shadowStrength=.8f;
+        v.shadowColor=Rgb(0x0a5f92); v.waveStrength=.34f; v.sunbeams=1; v.grassTint=Rgb(0xb8b48c); v.grassTintStrength=.65f; // A pale sea bed
+        v.causticsEnabled=true; v.causticsMaxHeight=100; v.causticsIntensity=1.3f; v.causticsColor=Rgb(0xf0fff8); v.underwaterWaveIntensity=.0012f;
+        v.vignetteIntensity=.18f; v.vignetteColor=Rgb(0x03365f); v.saturation=1.08f; v.sparklesEnabled=false; v.bloomIntensity=.28f; v.bloomThreshold=1.2f;
     } else if(i==2){
         v.shadingBlend=1; v.celSteps=3; v.celSmoothness=.012f; v.sunColor=Rgb(0xffdbac);
         v.shadowColor=Rgb(0x6871bf); v.outlineEnabled=true; v.outlineThickness=.028f;

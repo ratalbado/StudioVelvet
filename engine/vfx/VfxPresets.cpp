@@ -1,53 +1,12 @@
-#include "engine/vfx/VfxTypes.hpp"
+#include "engine/vfx/VfxPresetParts.hpp"
 
 #include <cctype>
 
 namespace velvet {
 
+using namespace presets;
+
 namespace {
-
-using Shape = VfxSpawnShape;
-using Force = VfxForceType;
-using Trigger = VfxSubEmitterTrigger;
-using P = VfxProperty;
-constexpr VfxKeyMode kSmooth = VfxKeyMode::Smooth;
-
-VfxEmitterConfig& Add(VfxSystemComponent& s, const char* name, VfxRendererType type, VfxBlendMode blend) {
-    VfxEmitterConfig& e = s.emitters.emplace_back();
-    e.name = name;
-    e.rendererType = type;
-    e.blendMode = blend;
-    e.spawnRate = 0.0f;
-    e.dissolveEnabled = false;
-    e.dirSpreadDeg = 0.0f;
-    return e;
-}
-VfxEmitterConfig& Sprites(VfxSystemComponent& s, const char* name, VfxBlendMode blend, int shape) {
-    VfxEmitterConfig& e = Add(s, name, VfxRendererType::Sprite, blend);
-    e.proceduralShape = shape;
-    return e;
-}
-void Life(VfxEmitterConfig& e, float low, float high) { e.lifetimeMin = low; e.lifetimeMax = high; }
-void Speed(VfxEmitterConfig& e, float low, float high) { e.speedMin = low; e.speedMax = high; }
-void Size(VfxEmitterConfig& e, float low, float high) { e.sizeMin = low; e.sizeMax = high; }
-void Once(VfxEmitterConfig& e, float time, int count) { e.bursts.push_back({time, count, 1, 1.0f}); }
-void Dissolve(VfxEmitterConfig& e, VfxCurve curve, glm::vec3 edge, float width = 0.14f) {
-    e.dissolveEnabled = true;
-    e.dissolveOverLife = std::move(curve);
-    e.dissolveEdgeColor = edge;
-    e.dissolveEdgeWidth = width;
-}
-void Spin(VfxEmitterConfig& e, float degrees) {
-    e.rotationMax.z = 360.0f;
-    e.angVelMin.z = -degrees;
-    e.angVelMax.z = degrees;
-}
-void Lit(VfxEmitterConfig& e, float roughness, float iridescence = 0.0f) {
-    e.litParticles = true;
-    e.roughness = roughness;
-    e.iridescence = iridescence;
-    e.emissiveBoost = 0.0f;
-}
 
 // ----------------------------------------------------------------- Frutiger ---
 
@@ -206,9 +165,9 @@ VfxSystemComponent UnderwaterBubbles() {
         wobble.scrollSpeed = 0.5f;
         e.AddForce(Force::Drag).strength = 0.7f;
     };
-    stream("StreamA", {0, 0, 0}, 11.0f, 0.34f);
-    stream("StreamB", {1.3f, 0, 0.5f}, 7.0f, 0.24f);
-    stream("StreamC", {-1.1f, 0, -0.7f}, 8.0f, 0.28f);
+    stream("StreamA", {0, 0, 0}, 11.0f, 0.50f);
+    stream("StreamB", {1.3f, 0, 0.5f}, 7.0f, 0.34f);
+    stream("StreamC", {-1.1f, 0, -0.7f}, 8.0f, 0.40f);
 
     VfxEmitterConfig& fizz = Sprites(s, "Fizz", VfxBlendMode::Additive, 5);
     fizz.maxParticles = 420;
@@ -219,7 +178,7 @@ VfxSystemComponent UnderwaterBubbles() {
     Life(fizz, 2.0f, 4.0f);
     Speed(fizz, 0.8f, 1.5f);
     fizz.dirSpreadDeg = 14.0f;
-    Size(fizz, 0.025f, 0.075f);
+    Size(fizz, 0.04f, 0.10f);
     fizz.emissiveBoost = 1.1f;
     fizz.colorOverLife = {{0, {0.7f, 0.95f, 1, 0}}, {0.15f, {0.75f, 0.96f, 1, 0.85f}}, {1, {0.6f, 0.9f, 1, 0}}};
     fizz.sizeOverLife = {{0, 0.6f}, {1, 1}};
@@ -285,6 +244,7 @@ VfxSystemComponent AnimeFireball() {
     Life(flash, 0.20f, 0.20f);
     Speed(flash, 0, 0);
     Size(flash, 7.5f, 7.5f);
+    flash.softFadeDistance = 2.5f;
     flash.emissiveBoost = 7.0f;
     flash.colorOverLife = {{0, {1, 0.92f, 0.75f, 1}}, {1, {1, 0.5f, 0.2f, 0}}};
     flash.sizeOverLife = {{0, 0.5f}, {0.3f, 1}, {1, 0.7f}};
@@ -827,7 +787,7 @@ VfxSystemComponent CreateAnimeSlashExplosionPreset() {
     embers.colorOverLife = {{0.0f, {0.55f, 0.92f, 1.00f, 0.95f}}, {0.55f, {1.00f, 0.62f, 0.20f, 0.85f}}, {1.0f, {0.95f, 0.20f, 0.45f, 0.0f}}};
     Dissolve(embers, {{0.0f, 0.0f}, {0.65f, 0.15f}, {1.0f, 1.0f}}, {0.95f, 0.98f, 1.0f}, 0.12f);
 
-    VfxEmitterConfig& flash = Sprites(sys, "ImpactMicroFlash", VfxBlendMode::Additive, 2); // Only from BouncingSparks
+    VfxEmitterConfig& flash = Sprites(sys, "ImpactMicroFlash", VfxBlendMode::Additive, 4); // Only from BouncingSparks
     flash.dirSpreadDeg = 35.0f;
     flash.maxParticles = 256;
     Life(flash, 0.18f, 0.30f);
@@ -839,53 +799,37 @@ VfxSystemComponent CreateAnimeSlashExplosionPreset() {
     return sys;
 }
 
-// One-shot version without the continuous layers, plus debris
-VfxSystemComponent CreateImpactExplosionPreset() {
-    VfxSystemComponent sys = CreateAnimeSlashExplosionPreset();
-    sys.presetPath = "__preset_impact_explosion__";
-    sys.looping = false;
-    sys.autoDestroy = true;
-    sys.duration = 1.8f;
-    for (auto& e : sys.emitters) if (e.name == "SwordRibbon" || e.name == "CurlEmbers") e.enabled = false;
-
-    VfxEmitterConfig& shards = Add(sys, "DebrisShards", VfxRendererType::Mesh, VfxBlendMode::Alpha);
-    shards.meshPath = "__shard__";
-    shards.maxParticles = 64;
-    Once(shards, 0.0f, 14);
-    shards.shape = VfxSpawnShape::Sphere;
-    shards.shapeRadius = 0.3f;
-    shards.shapeNormalDir = true;
-    Life(shards, 0.9f, 1.5f);
-    Speed(shards, 6.0f, 13.0f);
-    Size(shards, 0.20f, 0.42f);
-    shards.angVelMin = glm::vec3(-360.0f);
-    shards.angVelMax = glm::vec3(360.0f);
-    shards.dirSpreadDeg = 80.0f;
-    shards.AddForce(Force::Gravity).vector = {0.0f, -24.0f, 0.0f};
-    VfxForce& bounce = shards.AddForce(Force::Collision);
-    bounce.bounce = 0.48f;
-    bounce.friction = 0.35f;
-    shards.emissiveBoost = 1.8f;
-    shards.sizeOverLife = {{0.0f, 1.0f}, {0.75f, 0.9f}, {1.0f, 0.0f}};
-    shards.colorOverLife = {{0.0f, {1.0f, 0.68f, 0.30f, 1.0f}}, {0.5f, {0.42f, 0.36f, 0.48f, 1.0f}}, {1.0f, {0.20f, 0.18f, 0.24f, 0.0f}}};
-    Dissolve(shards, {{0.0f, 0.0f}, {0.75f, 0.05f}, {1.0f, 1.0f}}, {1.0f, 0.65f, 0.20f});
-    return sys;
-}
+VfxSystemComponent CreateImpactExplosionPreset() { return Explosion(); }
 
 // ----------------------------------------------------------------------- list ---
 
 const std::vector<VfxBuiltinPreset>& VfxBuiltinPresets() {
     static const std::vector<VfxBuiltinPreset> kPresets = {
-        {"SoapBubbles", "Iridescent Soap Bubbles", SoapBubbles},
-        {"AquaSparkles", "Aqua Star Sparkles", AquaSparkles},
-        {"UnderwaterBubbles", "Underwater Bubble Streams", UnderwaterBubbles},
-        {"AnimeFireball", "Anime Fireball + Explosion", AnimeFireball},
-        {"ChainLightning", "Chain Lightning Beam", ChainLightning},
-        {"SwordSlash", "Sword Slash + Embers", SwordSlash},
-        {"HealingAura", "Healing Aura / Level Up", HealingAura},
-        {"HeatHazePortal", "Heat Haze Portal", HeatHazePortal},
-        {"AnimeSlash", "Anime Slash", CreateAnimeSlashExplosionPreset},
-        {"ImpactExplosion", "Impact Explosion", CreateImpactExplosionPreset},
+        {"AnimeFireball", "Fireball", VfxCategory::Fire, 0.0f, AnimeFireball},
+        {"ImpactExplosion", "Explosion", VfxCategory::Fire, 0.0f, CreateImpactExplosionPreset},
+        {"Campfire", "Campfire", VfxCategory::Fire, 0.0f, Campfire},
+        {"Smoke", "Smoke", VfxCategory::Fire, 0.0f, Smoke},
+        {"HealingAura", "Healing Aura", VfxCategory::Magic, 0.0f, HealingAura},
+        {"MagicCircle", "Magic Circle", VfxCategory::Magic, 0.0f, MagicCircle},
+        {"HeatHazePortal", "Portal", VfxCategory::Magic, 2.6f, HeatHazePortal},
+        {"AquaSparkles", "Sparkles", VfxCategory::Magic, 2.0f, AquaSparkles},
+        {"ChainLightning", "Lightning", VfxCategory::Combat, 2.0f, ChainLightning},
+        {"SwordSlash", "Sword Slash", VfxCategory::Combat, 1.6f, SwordSlash},
+        {"AnimeSlash", "Energy Slash", VfxCategory::Combat, 1.2f, CreateAnimeSlashExplosionPreset},
+        {"DustPuff", "Dust Puff", VfxCategory::Combat, 0.0f, DustPuff},
+        {"SoapBubbles", "Soap Bubbles", VfxCategory::Water, 0.6f, SoapBubbles},
+        {"UnderwaterBubbles", "Underwater Bubbles", VfxCategory::Water, 0.0f, UnderwaterBubbles},
+        {"WaterSplash", "Water Splash", VfxCategory::Water, 0.0f, WaterSplash},
+        {"WaterMotes", "Water Motes", VfxCategory::Water, 3.0f, WaterMotes},
+        {"Rain", "Rain", VfxCategory::Nature, 0.0f, Rain},
+        {"Snow", "Snow", VfxCategory::Nature, 0.0f, Snow},
+        {"Fireflies", "Fireflies", VfxCategory::Nature, 0.0f, Fireflies},
+        {"DriftingLeaves", "Drifting Leaves", VfxCategory::Nature, 0.0f, DriftingLeaves},
+        {"Fireworks", "Fireworks", VfxCategory::Light, 0.0f, Fireworks},
+        {"Confetti", "Confetti", VfxCategory::Light, 0.0f, Confetti},
+        {"CoinPickup", "Coin Pickup", VfxCategory::Light, 1.6f, CoinPickup},
+        {"LightRibbons", "Light Ribbons", VfxCategory::Light, 0.0f, LightRibbons},
+        {"BokehLights", "Bokeh Lights", VfxCategory::Light, 3.2f, BokehLights},
     };
     return kPresets;
 }
@@ -896,10 +840,15 @@ const VfxBuiltinPreset* FindVfxBuiltinPreset(const std::string& nameOrPath) {
             return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
         });
     };
-    const auto& all = VfxBuiltinPresets();
-    for (const VfxBuiltinPreset& p : all) if (same(p.name)) return &p;
-    if (same("__preset_anime_slash__")) return &all[all.size() - 2];
-    if (same("__preset_impact_explosion__")) return &all[all.size() - 1];
+    for (const VfxBuiltinPreset& p : VfxBuiltinPresets()) if (same(p.name)) return &p;
+    for (const VfxBuiltinPreset& p : VfxBuiltinPresets()) { // "Fireball" and "Soap Bubbles" work as well
+        std::string title = p.title;
+        if (same(title)) return &p;
+        std::erase(title, ' ');
+        if (same(title)) return &p;
+    }
+    if (same("__preset_anime_slash__")) return FindVfxBuiltinPreset("AnimeSlash");
+    if (same("__preset_impact_explosion__")) return FindVfxBuiltinPreset("ImpactExplosion");
     return nullptr;
 }
 

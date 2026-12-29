@@ -130,7 +130,7 @@ bool SceneRenderer::Init() {
     simple(m_outlineSkinned, "#define SKINNED\n", instance + kOutlineVert, outlineFrag, "OutlineSkinned");
     simple(m_grid, "", kGridVert, kGridFrag, "Grid");
     m_line.Start(kLineVert, kLineFrag, "Line");
-    if (!m_environment.Init() || !m_occlusion.Init() || !m_clouds.Init() || !m_vegetation.Init() || !m_terrain.Init()) return false;
+    if (!m_environment.Init() || !m_occlusion.Init() || !m_clouds.Init() || !m_underwater.Init() || !m_vegetation.Init() || !m_terrain.Init()) return false;
 
     const uint32_t white = 0xFFFFFFFFu;
     const float farthest = 1.0f;
@@ -343,6 +343,7 @@ void SceneRenderer::Shutdown() {
     m_vegetation.Shutdown();
     m_occlusion.Shutdown();
     m_clouds.Shutdown();
+    m_underwater.Shutdown();
     m_terrain.Shutdown();
     shaderlib::DestroyBuffers();
     for (Mesh* m : {&m_shapes[0], &m_shapes[1], &m_shapes[2], &m_shapes[3], &m_farShapes[0], &m_farShapes[2], &m_plane}) {
@@ -439,6 +440,7 @@ void SceneRenderer::GatherItems(World& world, const glm::mat4& view, const Frust
             item.count = shape.count;
             item.indexType = shape.indexType;
             item.isBox = kind == 1;
+            item.isBall = kind == 0;
             item.isRound = kind == 2;
         }
         if (item.texture == 0) item.texture = part.albedoTexture ? part.albedoTexture : m_white;
@@ -481,7 +483,7 @@ void SceneRenderer::GatherItems(World& world, const glm::mat4& view, const Frust
                     color *= 1.0f - 0.58f * near;
                     for (int i = 0; i < 3; ++i) model[i] *= 1.0f - 0.12f * near;
                 }
-            } else if (item.pattern == MaterialPattern::Grass && item.pass == Pass::Opaque && shape == 1) {
+            } else if (item.pattern == MaterialPattern::Grass && item.pass == Pass::Opaque && (shape == 0 || shape == 1)) {
                 m_grassParts.push_back(plant);
             }
             if (!item.isBubble) m_solidParts.push_back(plant);
@@ -495,8 +497,8 @@ void SceneRenderer::GatherItems(World& world, const glm::mat4& view, const Frust
         d.pbr = {part.roughness, part.metallic, part.clearcoat, part.clearcoatRoughness};
         d.extra = {part.ior, part.iridescence, item.isBush ? 0.0f : part.specularStrength, part.normalStrength};
         d.emissive = glm::vec4((neon ? color * shaderlib::Lin(part.emissiveColor) : shaderlib::Lin(part.emissiveColor)) * part.emissiveIntensity, part.macroVariation);
-        d.pattern = {part.worldUV ? -part.uvScale : part.uvScale, static_cast<float>(material->pattern), part.receiveCaustics ? 1.0f : 0.0f,
-                     (material->worldSpace ? 1.0f : 0.0f) + (item.isBox ? 2.0f : item.isRound ? 4.0f : 0.0f)};
+        d.pattern = {part.worldUV ? -part.uvScale : part.uvScale, static_cast<float>(material->pattern), part.receiveCaustics || m_lighting.underwater ? 1.0f : 0.0f,
+                     (material->worldSpace ? 1.0f : 0.0f) + (item.isBox ? 2.0f : item.isRound ? 4.0f : 0.0f) + (item.isBall ? 8.0f : 0.0f)};
         d.ids = ids;
 
         if (item.boneMatrices) {
@@ -823,6 +825,40 @@ void SceneRenderer::UseMaterial(const Shader& shader, MaterialPattern pattern) {
     shader.Set("uReliefDepth", set.depth);
 }
 
+// Is the camera below the water of the Terrain or inside a Part made of water? Then `surface` is the height above it.
+bool SceneRenderer::FindWaterAbove(const World& world, const glm::vec3& camera, float& surface) const {
+    const TerrainRenderer::Water lake = m_terrain.GetWater();
+    const auto& reg = world.Registry();
+    const auto over = [&](const glm::vec3& at, float& height) {
+        bool found = lake.enabled && at.y < lake.level && at.x > lake.min.x && at.x < lake.max.x && at.z > lake.min.z && at.z < lake.max.z;
+        if (found) height = lake.level;
+        for (const entt::entity e : reg.view<const PartComponent, const TransformComponent>()) {
+            const PartComponent& part = reg.get<const PartComponent>(e);
+            const TransformComponent& tr = reg.get<const TransformComponent>(e);
+            const glm::vec3 center(tr.worldMatrix[3]), away = at - center;
+            if (part.shape != 1 || part.transparency >= 1.0f || glm::dot(away, away) > glm::dot(tr.size, tr.size) * 0.25f) continue;
+            if (FindMaterial(part.material).pattern != MaterialPattern::Water) continue;
+            // Whichever side looks up is the surface. It may be a little tilted.
+            int axis = 0;
+            for (int i = 1; i < 3; ++i) if (std::abs(tr.worldMatrix[i].y) > std::abs(tr.worldMatrix[axis].y)) axis = i;
+            const glm::vec3 up = glm::vec3(tr.worldMatrix[axis]) * (tr.worldMatrix[axis].y < 0.0f ? -1.0f : 1.0f);
+            if (up.y < 0.9f || tr.size[axis] < 0.5f) continue;
+            const glm::vec3 p = glm::vec3(glm::inverse(tr.worldMatrix) * glm::vec4(at, 1.0f)) / glm::max(tr.size, glm::vec3(0.001f));
+            if (std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}) >= 0.5f || !world.IsDescendantOf(e, world.GetWorkspace())) continue;
+            const glm::vec3 top = center + up * (tr.size[axis] * 0.5f);
+            const float here = top.y - (up.x * (at.x - top.x) + up.z * (at.z - top.z)) / up.y;
+            height = found ? std::max(height, here) : here;
+            found = true;
+        }
+        return found;
+    };
+    if (!over(camera, surface)) return false;
+    // More water may stand on top of this one
+    for (int i = 0; i < 8; ++i) if (float next = surface; over({camera.x, surface + 0.02f, camera.z}, next) && next > surface) surface = next; else break;
+    surface = std::max(surface, camera.y + 0.01f);
+    return true;
+}
+
 void SceneRenderer::AddLake(const TerrainRenderer::Water& water) {
     static const PartComponent kNone;
     m_lake = Item{};
@@ -897,6 +933,14 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
     l.shadowsEnabled = l.sunIntensity > 0.0f && l.shadowsEnabled && m_graphics.shadowsEnabled && quality > 0;
     if (l.fogMode == "Height") { l.heightFogEnabled = l.fogEnabled; l.fogEnabled = false; }
     l.outlineEnabled = l.outlineEnabled && m_graphics.outlinesEnabled;
+    if (!l.grassEnabled) l.grassHeight = 0.0f;
+    m_terrain.Prepare(world, cameraPos, quality);
+    m_frame.waterLine = std::max(l.waterSurfaceY, cameraPos.y + 3.0f); // A whole world under water has no end above
+    const bool isAllWater = l.underwater;
+    if (!isAllWater && FindWaterAbove(world, cameraPos, m_frame.waterLine)) {
+        l.underwater = true;
+        l.godRaysEnabled = false;
+    }
 
     GLint fbo = 0, viewport[4];
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &fbo);
@@ -915,7 +959,6 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
     // 1. What is in view, on the CPU
     const auto cullStart = Clock::now();
     const Frustum frustum = Frustum::FromMatrix(viewProj);
-    m_terrain.Prepare(world, cameraPos, quality);
     GatherItems(world, view, frustum, selected, time);
     Vegetation::Hills hills;
     if (m_terrain.HasTerrain()) {
@@ -940,12 +983,14 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
     AddInstances(m_opaqueDraws, Pass::Opaque);
     AddInstances(m_waterDraws, Pass::Water);
     AddInstances(m_clearDraws, Pass::SeeThrough);
-    const TerrainRenderer::Water lake = m_terrain.GetWater();
+    TerrainRenderer::Water lake = m_terrain.GetWater();
+    if (isAllWater) lake.enabled = false; // No second surface in the middle of the water
     if (lake.enabled) AddLake(lake);
     FrameStats().cullMs = std::chrono::duration<float, std::milli>(Clock::now() - cullStart).count();
 
     // 2. Shared data for every shader of the frame
     m_frame.causticsTop = lake.enabled ? std::max(l.causticsMaxHeight, lake.level) : l.causticsMaxHeight;
+    if (l.underwater) m_frame.causticsTop = std::max(m_frame.causticsTop, m_frame.waterLine);
     m_frame.wetEnabled = lake.enabled;
     m_frame.wetLevel = lake.level;
     m_frame.cloudSteps = quality >= 3 ? 32.0f : quality == 2 ? 24.0f : quality == 1 ? 16.0f : 10.0f;
@@ -1024,7 +1069,7 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
         for (const Item* i = d.item; i < d.item + d.count; ++i) if (i->part->roughness < 0.34f || i->part->clearcoat > 0.05f) return true;
         return false;
     });
-    if (hasWater || (mirrors && !bends)) CaptureOpaque();
+    if (hasWater || l.underwater || (mirrors && !bends)) CaptureOpaque();
     else if (!bends) m_hasCopy = false;
     if (hasWater) {
         if (lake.enabled) DrawLake();
@@ -1046,6 +1091,8 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
         glDepthMask(GL_TRUE);
         glDisablei(GL_BLEND, 0);
     }
+
+    if (l.underwater && l.sunbeams > 0.0f && l.sunIntensity > 0.0f && m_hasEntityIds) m_underwater.Render(m_opaqueDepth, viewport[2], viewport[3], quality, m_hasEntityIds);
 
     glDepthFunc(GL_LESS);
     glBindSampler(shaderlib::kShadowDepth, 0);

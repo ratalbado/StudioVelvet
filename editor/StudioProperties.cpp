@@ -603,6 +603,25 @@ void StudioApp::DrawPropertyRows(World& w, entt::entity entity) {
 }
 
 void StudioApp::DrawVfxInspector(World& w, entt::entity entity, VfxSystemComponent& vfx) {
+    if (BeginPropertyGroup("Look", {"Size", "Speed", "Amount", "Brightness", "Tint", "TintStrength"})) {
+        const auto times = [](float low, float high) {
+            return [=](float& v) { return ImGui::DragFloat("##v", &v, 0.01f, low, high, "%.2fx", ImGuiSliderFlags_AlwaysClamp); };
+        };
+        PropertyRow("Size", &VfxSystemComponent::sizeScale, times(0.05f, 20.0f));
+        PropertyRow("Speed", &VfxSystemComponent::speedScale, times(0.0f, 10.0f));
+        PropertyRow("Amount", &VfxSystemComponent::amountScale, times(0.0f, 20.0f));
+        PropertyRow("Brightness", &VfxSystemComponent::brightness, times(0.0f, 20.0f));
+        if (PropertyRow("Tint", &VfxSystemComponent::tint, EditColor)) { // A color must show, and without one it has its own colors again
+            for (const entt::entity e : m_selection.Entities(w)) {
+                auto* c = w.Registry().try_get<VfxSystemComponent>(e);
+                if (!c || LockedByTeammate(e)) continue;
+                if (c->tint == glm::vec3(1.0f)) c->tintStrength = 0.0f;
+                else if (c->tintStrength <= 0.0f) c->tintStrength = 1.0f;
+            }
+        }
+        PropertyRow("TintStrength", &VfxSystemComponent::tintStrength, [](float& v) { return ImGui::SliderFloat("##v", &v, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp); });
+        EndPropertyGroup();
+    }
     if (BeginPropertyGroup("Behavior", {"Looping", "Duration", "AttachBone", "Preset"})) {
         if (m_propertyFilter.empty() && BeginPropertyRow("Preview")) {
             if (IconButton("Play", vfx.playing ? Icon::Pause : Icon::Play, vfx.playing ? "Pause" : "Play")) { if (vfx.playing) m_vfx.Stop(w, entity); else m_vfx.Play(w, entity); }

@@ -72,6 +72,24 @@ int main(){
         CHECK(land.GetLightingSettings().fogEnd==BuiltinLighting(5).fogEnd);
         lua.Stop();
     }
+    {   // Whether real grass grows is up to the scene, never to a look
+        World lawn;
+        lawn.ResetEmpty();
+        CHECK(!lawn.GetLightingSettings().grassEnabled);
+        for(int i=0;i<int(std::size(kPresetNames));++i) CHECK(!BuiltinLighting(i).grassEnabled);
+        CHECK(lua.Start(lawn));
+        for(const bool on:{true,false}){
+            auto& l=lawn.Registry().get<LightingComponent>(lawn.GetLighting());
+            l.grassEnabled=on; l.grassHeight=.4f;
+            for(auto* name:kPresetNames) lua.ExecuteSnippet(std::string("assert(LightingPresets.Apply('")+name+"'))");
+            CHECK(l.grassEnabled==on && l.grassHeight==.4f);
+            CHECK(l.sunIntensity==BuiltinLighting(7).sunIntensity);
+            lua.ExecuteSnippet("assert(LightingPresets.Apply('FrutigerAero',1)) Lighting.GrassEnabled="+std::string(on?"false":"true"));
+            for(int i=0;i<20;++i) lua.Step(.1f);
+            CHECK(l.grassEnabled==!on && l.skyMidColor==BuiltinLighting(0).skyMidColor);
+        }
+        lua.Stop();
+    }
     ToggleAero(source);
     SceneCamera cam;
     std::string error;

@@ -36,7 +36,7 @@ void main() {
     vec4 clouds = uHasClouds != 0 ? textureLod(uClouds, vClip * 0.5 + 0.5, 0.0) : vec4(0.0);
     float open = 1.0 - clouds.a;
     vec3 c = SkyColor(dir) * open + SunDisk(dir) * open * open * open * open + clouds.rgb;
-    if (uUnderwaterDensity > 0.0) c = mix(c, uUnderwaterColor, 1.0 - exp(-20.0 * uUnderwaterDensity));
+    if (uUnderwaterDensity > 0.0) c = WaterSky(dir);
     FragColor = vec4(c, 1.0);
     FragEntityID = 0u;
 }
@@ -55,7 +55,10 @@ vec3 Direction() {
 )GLSL";
 
 const char* const kFaceFrag = R"GLSL(
-void main() { FragColor = vec4(min(SkyWithClouds(Direction()), vec3(60.0)), 1.0); }
+void main() { // In alpha: how much of the sun gets through there
+    vec4 sky = SkyWithClouds(Direction());
+    FragColor = vec4(min(sky.rgb, vec3(60.0)), uHasPanorama > 0.5 ? 0.0 : sky.a);
+}
 )GLSL";
 
 // Average of the sky over the directions a surface of this roughness reflects (GGX)
@@ -67,7 +70,7 @@ void main() {
     vec3 up = abs(N.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
     vec3 X = normalize(cross(up, N)), Y = cross(N, X);
     float a = max(uRoughness * uRoughness, 0.001), size = float(textureSize(uSource, 0).x);
-    vec3 sum = vec3(0.0);
+    vec4 sum = vec4(0.0);
     float total = 0.0;
     const int kCount = 32;
     for (int i = 0; i < kCount; ++i) {
@@ -80,10 +83,10 @@ void main() {
         float d = c * c * (a * a - 1.0) + 1.0;
         float pdf = a * a / (PI * d * d) * 0.25;
         float level = 0.5 * log2(6.0 * size * size / (float(kCount) * pdf * 4.0 * PI) + 0.0001) + 0.5;
-        sum += textureLod(uSource, L, max(level, 0.0)).rgb * ndl;
+        sum += textureLod(uSource, L, max(level, 0.0)) * ndl;
         total += ndl;
     }
-    FragColor = vec4(sum / max(total, 0.001), 1.0);
+    FragColor = sum / max(total, 0.001);
 }
 )GLSL";
 

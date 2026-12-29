@@ -210,6 +210,26 @@ bool FitFogToTerrain(const World& world, LightingConfig& l) {
     return true;
 }
 
+void KeepLightingChanges(std::string& before, std::string& after) {
+    JsonValue a, b;
+    if (!JsonParser(before).Parse(a) || !JsonParser(after).Parse(b)) return;
+    LightingConfig x, y;
+    std::ostringstream first, second;
+    ObjectWriter from(first), to(second);
+#define FIELD(T,m,N,g,l,h,d) Read(a, #m, x.m); Read(b, #m, y.m); if (!(x.m == y.m)) { from.Field(#m, x.m); to.Field(#m, y.m); }
+#include "engine/ecs/Lighting.inc"
+#undef FIELD
+    from.End();
+    to.End();
+    before = first.str();
+    after = second.str();
+}
+
+void KeepGrass(const LightingConfig& scene, LightingConfig& look) {
+    look.grassEnabled = scene.grassEnabled;
+    look.grassHeight = scene.grassHeight;
+}
+
 glm::vec3 SceneCamera::GetForward() const {
     const float yaw = glm::radians(yawDeg);
     const float pitch = glm::radians(pitchDeg);

@@ -13,6 +13,7 @@
 #include <glm/glm.hpp>
 
 #include "engine/ecs/World.hpp"
+#include "engine/vfx/VfxAdjust.hpp"
 #include "engine/vfx/VfxMeshes.hpp"
 #include "engine/vfx/VfxTypes.hpp"
 
@@ -96,8 +97,10 @@ struct Strand {
 inline constexpr int kMaxStrands = 16;
 
 struct Layer {
-    VfxEmitterConfig config; // What everything below was made from
+    VfxEmitterConfig source; // As in the component
+    VfxEmitterConfig config; // With the size and amount of the whole effect. Everything below was made from this
     bool prepared = false;
+    float perOne = 1.0f;     // Times the sub-emitter counts, see MakesOne
 
     std::array<Value, kVfxPropertyCount> properties;
     Table<float> size, dissolve;
@@ -142,6 +145,9 @@ struct System {
     bool started = false;
     glm::mat4 matrix{1.0f};
     bool hasMatrix = false;
+    glm::vec3 start{0.0f}; // Where it was at first
+    float scale = 1.0f, amount = 1.0f; // SizeOf and AmountOf the component
+    Tint tint;
     glm::vec3 low{0.0f}, high{0.0f};
     bool hasBounds = false;
 
@@ -167,6 +173,7 @@ public:
         AnimationManager* anim = nullptr;
         float dt = 0.0f;
         float spawnScale = 1.0f; // Distance LOD
+        float share = 1.0f;      // Part of the way to where the system is now, when a step is cut into several
     };
     void Step(System& s, const VfxSystemComponent& c, entt::entity e, const Frame& frame);
     void Burst(System& s, const VfxSystemComponent& c, entt::entity e, const Frame& frame, int count, const std::string& layer);
@@ -182,9 +189,10 @@ private:
     struct Event { int layer, count, depth; glm::vec3 pos, normal, velocity; };
     struct Hit { glm::vec3 pos, normal; };
 
-    void Compile(Layer& l, const VfxEmitterConfig& c, AnimationManager* anim);
+    void Compile(const System& s, Layer& l, const VfxEmitterConfig& c, AnimationManager* anim);
+    void Advance(System& s, const VfxSystemComponent& c, entt::entity e, const Frame& frame);
     void Simulate(System& s, Layer& l, const VfxSystemComponent& c, const Frame& f, const glm::mat4& moved);
-    void Collide(Layer& l, const VfxForce& force, const Frame& f, bool shifted);
+    void Collide(Layer& l, const VfxForce& force, const Frame& f, bool shifted, float scale);
     void Emit(System& s, Layer& l, const VfxSystemComponent& c, const Frame& f, float from, float to, float late);
     void Trail(System& s, Layer& l, const Frame& f, float from, float to);
     void Spawn(System& s, Layer& l, const Frame& f, const glm::mat4& at, const glm::vec3& emitterVelocity, float age, const Event* from);
@@ -208,7 +216,6 @@ private:
 float FloatParam(const VfxSystemComponent& c, const std::string& name, float fallback);
 bool VectorParam(const VfxSystemComponent& c, const std::string& name, glm::vec3& out);
 glm::vec3 CurlNoise(const glm::vec3& p); // Swirls without sources or sinks
-glm::vec3 LinearHdr(const glm::vec3& srgb); // The hue as sRGB, brightness above 1 as a plain factor
 
 } // namespace vfx
 } // namespace velvet

@@ -382,6 +382,11 @@ void Renderer::BuildRibbon(const View& v, const System& s, const Layer& l, const
                 if (e.ribbonUseCustomAxis) shift = side * (full - width); // The far edge stays, like the cut of a blade
             }
             glm::vec4 color = l.color.At(t);
+            if (e.ribbonUseCustomAxis && e.ribbonTaper <= 0.0f) { // Seen from its side it would end in a hard fold. A blade may
+                const glm::vec3 face = glm::cross(tangent, side), toEye = v.eye - pos;
+                const float seen = std::abs(glm::dot(face, toEye)) / std::max(glm::length(face) * glm::length(toEye), 1e-6f);
+                color.a *= glm::smoothstep(0.04f, 0.55f, seen);
+            }
             const float bright = l.Property(VfxProperty::EmissiveMultiplier).At(t, seed, 11);
             color = {color.r * tint.r * bright, color.g * tint.g * bright, color.b * tint.b * bright, color.a * l.Property(VfxProperty::Opacity).At(t, seed, 9)};
             const float gone = (e.dissolveEnabled ? l.dissolve.At(t) : 0.0f) + l.Property(VfxProperty::ErosionThreshold).At(t, seed, 10);
@@ -417,7 +422,7 @@ void Renderer::BuildRibbon(const View& v, const System& s, const Layer& l, const
     }
 }
 
-void Renderer::AddStrip(const glm::vec3& eye, const glm::vec3* points, int count, float width, float widthEnd, const glm::vec4& color, float age01, float dissolve, float seed) {
+void Renderer::AddStrip(const glm::vec3& eye, const glm::vec3* points, int count, float width, float widthEnd, const glm::vec4& color, float age01, float dissolve, float seed, float unit) {
     float along = 0.0f, whole = 0.0f, shown = 0.0f; // Its length, and how much of that is seen from here
     for (int i = 1; i < count; ++i) {
         const glm::vec3 step = points[i] - points[i - 1], toEye = eye - points[i];
@@ -436,7 +441,7 @@ void Renderer::AddStrip(const glm::vec3& eye, const glm::vec3* points, int count
         side = length > 1e-6f ? side / length : glm::vec3(0, 1, 0);
         if (i > 0) along += glm::length(points[i] - points[i - 1]);
         else BreakStrip(points[0]);
-        Pair(points[i], side * (glm::mix(width, widthEnd, t) * 0.5f), along, faded, {age01, dissolve, seed});
+        Pair(points[i], side * (glm::mix(width, widthEnd, t) * 0.5f), along / unit, faded, {age01, dissolve, seed});
     }
 }
 
@@ -468,7 +473,7 @@ void Renderer::AddBolt(const View& v, const System& s, const Layer& l, float see
     const float flicker = e.beamFlicker > 0.0f ? 0.78f + 0.22f * Hash(9, shape) : 1.0f;
     glm::vec4 bright = color;
     bright.a *= std::clamp(flicker, 0.0f, 1.0f);
-    AddStrip(v.eye, points, count, width, width, bright, age01, dissolve, seed);
+    AddStrip(v.eye, points, count, width, width, bright, age01, dissolve, seed, s.scale);
 
     for (int b = 0; b < e.beamBranches; ++b) {
         const uint32_t own = shape + 1000u + static_cast<uint32_t>(b) * 131u;
@@ -485,7 +490,7 @@ void Renderer::AddBolt(const View& v, const System& s, const Layer& l, float see
         }
         glm::vec4 dim = bright;
         dim.a *= 0.7f;
-        AddStrip(v.eye, twig, 13, width * 0.55f, width * 0.04f, dim, age01, dissolve, seed + 0.13f * static_cast<float>(b + 1));
+        AddStrip(v.eye, twig, 13, width * 0.55f, width * 0.04f, dim, age01, dissolve, seed + 0.13f * static_cast<float>(b + 1), s.scale);
     }
 }
 
@@ -578,7 +583,10 @@ void Renderer::SetMaterial(const Shader& p, const View& v, const System& s, cons
     const bool lit = e.litParticles;
     const bool soft = e.rendererType == VfxRendererType::Sprite ? e.facing == VfxFacing::Camera : e.rendererType == VfxRendererType::Ring && e.ringHeight != 0.0f;
     const Value& erosion = l.Property(VfxProperty::ErosionThreshold);
-    const float glow = e.blendMode == VfxBlendMode::Multiply ? 1.0f : FloatParam(c, e.emissiveParamName, e.emissiveBoost);
+    const bool shines = e.blendMode != VfxBlendMode::Multiply && e.blendMode != VfxBlendMode::Distortion;
+    const float brightness = shines ? BrightnessOf(c) : 1.0f;
+    const float glow = e.blendMode == VfxBlendMode::Multiply ? 1.0f : FloatParam(c, e.emissiveParamName, e.emissiveBoost) * brightness;
+    const bool tinted = shines && s.tint.strength > 0.0f;
     const glm::vec2 inverse(1.0f / static_cast<float>(std::max(1, v.width)), 1.0f / static_cast<float>(std::max(1, v.height)));
 
     p.Set("uInvViewport", inverse);
@@ -588,7 +596,9 @@ void Renderer::SetMaterial(const Shader& p, const View& v, const System& s, cons
     p.Set("uProceduralShape", e.proceduralShape);
     p.Set("uDissolveEnabled", e.dissolveEnabled || !erosion.IsConstant() || erosion.a > 0.0f);
     p.Set("uDissolveEdgeWidth", e.dissolveEdgeWidth);
-    p.Set("uDissolveEdgeColor", LinearHdr(e.dissolveEdgeColor));
+    p.Set("uDissolveEdgeColor", tinted ? Retint(LinearHdr(e.dissolveEdgeColor), s.tint) : LinearHdr(e.dissolveEdgeColor));
+    p.Set("uTint", tinted ? glm::vec4(s.tint.color, s.tint.strength) : glm::vec4(0.0f));
+    p.Set("uTintLeast", s.tint.least);
     if (const GLint at = p.Location("uHasTex"); at >= 0) glUniform4i(at, textures[0] != 0, textures[2] != 0, textures[3] != 0, textures[4] != 0);
     p.Set("uDepthShape", glm::vec2(v.projection[2][2], v.projection[3][2]));
     p.Set("uUvTile", e.uvTile);
@@ -597,12 +607,13 @@ void Renderer::SetMaterial(const Shader& p, const View& v, const System& s, cons
     p.Set("uVfxTime", s.elapsed);
     p.Set("uDistortion", e.distortionStrength);
     p.Set("uBlend", static_cast<int>(e.blendMode));
-    const bool closed = e.meshPath == "__shard__" || e.meshPath == "__sphere__" || e.meshPath == "__cube__";
+    const bool closed = e.meshPath == "__shard__" || e.meshPath == "__sphere__" || e.meshPath == "__cube__" || e.meshPath == "__cylinder__";
     p.Set("uCullBack", e.rendererType == VfxRendererType::Mesh && e.blendMode == VfxBlendMode::Alpha && closed ? 1.0f : 0.0f);
     p.Set("uMaterial", glm::vec4(e.roughness, e.metallic, e.litStyle == VfxLitStyle::Iridescent ? std::max(e.iridescence, 0.6f) : e.iridescence, glow));
     if (lit) {
         const bool puff = e.rendererType == VfxRendererType::Sprite && e.roughness >= 0.6f && e.metallic < 0.5f;
         p.Set("uLit", glm::vec2(puff ? 1.0f : 0.0f, e.litStyle == VfxLitStyle::Scene ? -1.0f : e.litStyle == VfxLitStyle::Cel ? 1.0f : 0.0f));
+        p.Set("uLitBrightness", std::sqrt(brightness)); // Of the light that falls on it
     }
     if (e.customFragPath.empty()) return;
 

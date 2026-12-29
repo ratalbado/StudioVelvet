@@ -161,7 +161,7 @@ void main() {
     w /= w.x + w.y + w.z + w.w;
 
     // Over a whole landscape grass also changes from meadow to meadow
-    grass.color *= mix(vec3(0.72, 0.80, 0.78), vec3(1.12, 1.05, 1.0), smoothstep(0.36, 0.68, wide.x * 0.55 + middle.x * 0.45));
+    grass.color *= mix(vec3(0.72, 0.80, 0.78), vec3(1.12, 1.05, 1.0), smoothstep(0.36, 0.68, wide.x * 0.55 + middle.x * 0.45)) * LawnShade(vWorld, N.y);
 
     vec3 sandColor = mix(vec3(0.52, 0.405, 0.245), vec3(0.655, 0.545, 0.365), clamp(middle.x * 0.7 + wide.y * 0.5 - 0.1, 0.0, 1.0)) * (0.35 + 0.65 * sand.tone);
 
@@ -184,8 +184,7 @@ void main() {
     s.roughness = dot(w, vec4(grass.rough, 0.82, 0.78, 0.55));
     s.specular = dot(w, vec4(0.35, 0.55, 0.75, 0.8));
     s.ao = 0.45 + 0.55 * cavity;
-    // Less and less where the hill turns away from the sun, or its shadow would begin with a hard edge
-    s.through = w.x * 0.55 * grass.open * pow(clamp(dot(normalize(vWorld - uCamPos), uSunDir) * 0.5 + 0.5, 0.0, 1.0), 3.0) * smoothstep(0.0, 0.35, dot(N, uSunDir));
+    s.through = w.x * 0.55 * grass.open * pow(clamp(dot(normalize(vWorld - uCamPos), uSunDir) * 0.5 + 0.5, 0.0, 1.0), 3.0) * GrassGlow(dot(N, uSunDir));
     ApplyShoreline(s, vWorld);
 
     // Single ice crystals that flash as the eye moves past

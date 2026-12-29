@@ -39,3 +39,6 @@ ROW(uModes,           glm::vec3(f.quality, f.cascades, FogMode(l)), uHasPanorama
 ROW(uScreenInfo,      glm::vec3(f.aoReady ? 1.0f : 0.0f, f.cloudSteps, f.wetLevel), uWetEnabled, f.wetEnabled ? 1.0f : 0.0f)
 // Cloud shadows on the ground, colored bounce light, rounded edges
 ROW(uLook,            glm::vec3(l.cloudGroundShadows, l.colorBleeding, l.roundedEdges), uGrassHeight, l.grassHeight)
+ROW(uGrassTint,       Lin(l.grassTint),             uGrassTintStrength,  l.grassTintStrength)
+// Height of the water surface above the camera while it is under water
+ROW(uWaterLine,       glm::vec3(f.waterLine, 0.0f, l.cloudBank), uSunbeams, l.sunbeams)

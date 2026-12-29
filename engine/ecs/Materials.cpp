@@ -36,7 +36,7 @@ constexpr MaterialInfo kMaterials[] = {
     // Not in Roblox
     {.name = "BrushedMetal",  .value = 9001, .pattern = P::Brushed, .worldSpace = false, .roughness = 0.35f, .metallic = 1.0f, .macroVariation = 0.40f},
     {.name = "Chrome",        .value = 9002, .pattern = P::Smooth,  .worldSpace = false, .roughness = 0.04f, .metallic = 1.0f},
-    {.name = "GlossyAero",    .value = 9003, .pattern = P::Smooth,  .worldSpace = false, .roughness = 0.08f, .clearcoat = 1.0f, .clearcoatRoughness = 0.05f},
+    {.name = "GlossyAero",    .value = 9003, .pattern = P::Gel,     .worldSpace = false, .roughness = 0.08f, .clearcoat = 1.0f, .clearcoatRoughness = 0.05f},
     {.name = "SoapBubble",    .value = 9004, .pattern = P::Bubble,  .worldSpace = false, .roughness = 0.02f, .ior = 1.33f, .iridescence = 1.0f, .transparency = 0.80f},
     {.name = "Foliage",       .value = 9005, .pattern = P::Foliage, .worldSpace = false, .roughness = 0.80f, .macroVariation = 0.80f},
 };

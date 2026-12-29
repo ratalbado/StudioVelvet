@@ -1,5 +1,7 @@
 #pragma once
 
+#include <initializer_list>
+
 #include <glad/gl.h>
 
 namespace velvet {

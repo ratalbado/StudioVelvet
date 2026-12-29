@@ -18,7 +18,7 @@ namespace velvet {
 
 namespace {
 
-constexpr uint32_t kProtocol = 4; // Change when messages change
+constexpr uint32_t kProtocol = 5; // Change when messages change
 constexpr size_t kMaxLocks = 1000;   // Per user. A larger selection locks this many.
 constexpr size_t kMaxDrags = 8;      // Shown to teammates while they move. The rest follows on release.
 constexpr size_t kChunkSize = 32 * 1024;

@@ -270,6 +270,7 @@ void DrawIcon(ImDrawList* draw, Icon icon, ImVec2 center, float size, ImU32 colo
         case Icon::TerrainTerrace: path({{1.4f, 13}, {4.6f, 13}, {4.6f, 9.6f}, {8, 9.6f}, {8, 6.2f}, {11.4f, 6.2f}, {11.4f, 2.8f}, {14.6f, 2.8f}}, false); break;
         case Icon::Paint: dot(8, 8, 5.6f); circle(8, 8, 6.6f); break;
         case Icon::Water: for (const float y : {4.6f, 8.0f, 11.4f}) path({{1.4f, y}, {3.6f, y - 1.6f}, {5.8f, y}, {8, y + 1.2f}, {10.2f, y}, {12.4f, y - 1.6f}, {14.6f, y}}, false); break;
+        case Icon::Grass: path({{4.6f, 14}, {4.2f, 9}, {1.8f, 5.6f}}, false); path({{8, 14}, {8, 7.4f}, {9.2f, 1.8f}}, false); path({{11.4f, 14}, {11.9f, 9.6f}, {14.4f, 7}}, false); line(1.6f, 14, 14.6f, 14); break;
     }
 }
 

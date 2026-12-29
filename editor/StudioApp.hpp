@@ -146,6 +146,7 @@ private:
     bool m_showLighting=false;
     std::string m_presetPath="Aero.lighting.json", m_presetStatus;
     void DrawLightingStudio();
+    void DrawGrassButton(); // In the ribbon
     VfxStudioPanel m_vfxStudio;
     void DrawPropertyRows(World& w, entt::entity entity);
     void DrawVfxInspector(World& w, entt::entity entity, VfxSystemComponent& vfx);

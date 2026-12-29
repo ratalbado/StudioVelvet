@@ -381,7 +381,11 @@ void Framebuffer::ResolvePostProcess(
     float radius=std::clamp(l.bloomRadius,.25f,4.f);
     const glm::vec4 clip=vp*glm::vec4(l.sunDirection,0);
     const glm::vec2 sun=glm::vec2(clip)*(.5f/std::max(.0001f,clip.w))+.5f;
-    const bool visible=l.sunEnabled && l.sunIntensity>0 && clip.w>0 && sun.x>=0 && sun.x<=1 && sun.y>=0 && sun.y<=1;
+    const bool ahead=l.sunEnabled && l.sunIntensity>0 && clip.w>0 && !l.underwater;
+    const bool visible=ahead && sun.x>=0 && sun.x<=1 && sun.y>=0 && sun.y<=1;
+    // A lens catches the sun a little before it comes into the picture
+    const glm::vec2 outside=glm::max(glm::abs(sun-.5f)-.5f,glm::vec2(0.f));
+    const float caught=ahead?1.f-glm::smoothstep(0.f,.45f,std::max(outside.x,outside.y)):0.f;
     bool shafts=visible && quality>=2 && m_rays && l.godRaysEnabled && l.godRaysIntensity>0.f;
     if(shafts){
         int w=std::max(1,m_width/4),h=std::max(1,m_height/4);
@@ -495,8 +499,13 @@ void Framebuffer::ResolvePostProcess(
     glBindTexture(GL_TEXTURE_2D,m_depthTex);
     m_composite.Set("depthMap", 3);
     m_composite.Set("shafts", shafts?l.godRaysIntensity*l.godRaysWeight:0.f);
-    m_composite.Set("flare", visible && l.lensFlareEnabled && quality>0?l.lensFlareIntensity:0.f);
+    m_composite.Set("flare", l.lensFlareEnabled && quality>0?l.lensFlareIntensity*caught:0.f);
     m_composite.Set("sun", glm::vec2(sun.x,sun.y));
+    glActiveTexture(GL_TEXTURE5);
+    glBindTexture(GL_TEXTURE_CUBE_MAP,m_sky);
+    m_composite.Set("sky", 5);
+    m_composite.Set("hasSky", m_sky ? 1 : 0);
+    m_composite.Set("toSun", l.sunDirection);
     m_composite.Set("time", seconds);
     m_composite.Set("op", l.toneMapping=="None"?5:l.toneMapping=="Reinhard"?1:l.toneMapping=="ACES Filmic"?2:l.toneMapping=="AgX"?3:l.toneMapping=="Neutral"?4:0);
     m_composite.Set("glintThreshold", l.glintThreshold);

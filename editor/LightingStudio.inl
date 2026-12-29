@@ -40,23 +40,42 @@ void StudioApp::DrawLightingStudio(){
     m_fieldsHovered|=ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
     ImGui::BeginDisabled(LockedByTeammate(w.GetLighting())!=nullptr);
     ImGui::TextDisabled("LIGHTING & ATMOSPHERE   /   LIVE PREVIEW");
+    if(ToggleSwitch("3D grass",l.grassEnabled)){
+        m_editName=l.grassEnabled?"Turn on 3D grass":"Turn off 3D grass";
+        if(l.grassEnabled && l.grassHeight<=.01f) l.grassHeight=LightingConfig{}.grassHeight;
+    }
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Real blades on everything made of Grass. Off: a flat lawn. Looks never change this.");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!l.grassEnabled);
+    ImGui::SetNextItemWidth(-1);
+    if(ImGui::SliderFloat("##GrassHeight",&l.grassHeight,.05f,1.f,"Height %.2f m",ImGuiSliderFlags_AlwaysClamp)) m_editName="Change GrassHeight";
+    ImGui::EndDisabled();
     if(ImGui::CollapsingHeader(groups[0],ImGuiTreeNodeFlags_DefaultOpen)){
         for(int i=0;i<int(std::size(looks));i++){
             if(i%2) ImGui::SameLine();
             float width=i%2?-1.f:(ImGui::GetContentRegionAvail().x-ImGui::GetStyle().ItemSpacing.x)*.5f;
             if(ImGui::Button(looks[i],ImVec2(width,32*UiScale()))){
-                l=BuiltinLighting(i); FitFogToTerrain(w,l); m_editName="Apply lighting preset";
+                LightingConfig look=BuiltinLighting(i); KeepGrass(l,look); l=look; FitFogToTerrain(w,l); m_editName="Apply lighting preset";
                 auto scene=AeroGroup(w);
                 if(scene!=entt::null){
                     auto ground=w.FindFirstChild(w.GetWorkspace(),"Baseplate");
-                    if(auto* p=w.Registry().try_get<PartComponent>(ground)) p->receiveCaustics=i==1;
+                    if(auto* p=w.Registry().try_get<PartComponent>(ground);p && p->receiveCaustics){if(!m_isPlaying) m_undo.Track(w,w.GetUuid(ground)); p->receiveCaustics=false;} // Only the pool; under water everything gets them
                     auto lamp=w.FindFirstChild(scene,"Noir spotlight");
-                    if(auto* spot=w.Registry().try_get<LightComponent>(lamp)) spot->enabled=i==5;
+                    if(auto* spot=w.Registry().try_get<LightComponent>(lamp);spot && spot->enabled!=(i==5)){if(!m_isPlaying) m_undo.Track(w,w.GetUuid(lamp)); spot->enabled=i==5;}
                 }
             }
         }
-        if(ImGui::Button(AeroGroup(w)==entt::null?"Add Frutiger Aero Showcase":"Remove Frutiger Aero Showcase",ImVec2(-1,0)))
-            RecordEdit("Toggle Aero showcase",[&]{ToggleAero(w);});
+        const auto shown=AeroGroup(w);
+        if(ImGui::Button(shown==entt::null?"Add Frutiger Aero Showcase":"Remove Frutiger Aero Showcase",ImVec2(-1,0))){
+            const CollabUser* user=shown==entt::null?nullptr:AnyLockedByTeammate({shown});
+            if(user) ShowPill(user->name+" is editing that");
+            else RecordEdit(AeroGroup(w)==entt::null?"Add Aero showcase":"Remove Aero showcase",[&]{
+                if(const auto old=AeroGroup(w);old!=entt::null) m_undo.Track(w,w.GetUuid(old),true);
+                ToggleAero(w);
+                if(const auto made=AeroGroup(w);made!=entt::null) m_undo.TrackCreated(w.GetUuid(made));
+            });
+        }
+        if(ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Scenery that goes with the look: a pool, green hills and soap bubbles.\nAll in one folder. Undo or this button takes it away again.");
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##preset","Project-relative preset path",&m_presetPath);
         bool save=ImGui::Button("Save Preset");
@@ -72,7 +91,7 @@ void StudioApp::DrawLightingStudio(){
                 auto props=EncodeLightingPreset(l);
                 m_presetStatus=WriteFileAtomic(*file,props)?"Saved "+m_presetPath:"Cannot save preset.";
             } else if(ReadFile(*file,bytes)&&DecodeLightingPreset(bytes,next)){
-                l=next;
+                KeepGrass(l,next); l=next;
                 m_editName="Load lighting preset"; m_presetStatus="Loaded "+m_presetPath;
             } else m_presetStatus="Missing or invalid lighting preset.";
         }

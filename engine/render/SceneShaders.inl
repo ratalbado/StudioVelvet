@@ -50,6 +50,9 @@ flat out uvec2 vIds;
 
 void main() {
     vec3 p = aPos, n = aNormal;
+#ifdef SEE_THROUGH
+    if (int(iPattern.y + 0.5) == 21 && iPattern.w > 7.5) p *= 1.08; // Room for SoapBubble() to draw a perfectly round one
+#endif
 #ifdef SKINNED
     mat4 skin = Skin();
     p = (skin * vec4(p, 1.0)).xyz;
@@ -186,6 +189,8 @@ void LookInto(inout vec3 p, vec3 n, vec3 V, vec3 L) {
 
 // Everything here is in pattern space: the world for ground, the Part itself for the rest.
 void PatternDetail(inout SurfaceData s, vec3 p, int pattern, float macro, float bump, vec3 V, vec3 L) {
+    if (pattern == 23) return; // See Gel
+    if (pattern == 2) s.albedo = GrassTinted(s.albedo);
     vec3 n = s.normal;
     float near = 1.0 - smoothstep(18.0, 60.0, EyeDepth(gl_FragCoord.z));
     if (pattern == 1) { // Grass
@@ -206,12 +211,13 @@ void PatternDetail(inout SurfaceData s, vec3 p, int pattern, float macro, float 
             slope = slope * 0.6 + vec3(lean.x, 0.0, lean.y) * 0.75;
         }
         s.albedo = GrassColor(s.albedo, macro, tone, open, blade, wide, mid.r);
+        if (fract(vPattern.w * 0.25) > 0.4 || vPattern.w > 7.5) s.albedo *= LawnShade(vWorldPos, vNormal.y); // Blades grow on boxes and balls
         s.ao *= mix(1.0, 0.45 + 0.55 * open, macro);
         s.normal = Bump(n, slope * bump * near);
         s.roughness = clamp(s.roughness + (tuft.g - 0.5) * 0.10, 0.75, 1.0);
         s.specular *= 0.35;
         // Thin blades let the sun through when it stands behind them
-        s.through = 0.55 * open * pow(clamp(dot(-V, L) * 0.5 + 0.5, 0.0, 1.0), 3.0);
+        s.through = 0.55 * open * pow(clamp(dot(-V, L) * 0.5 + 0.5, 0.0, 1.0), 3.0) * GrassGlow(dot(n, L));
         return;
     }
     if (pattern == 8) { // Brushed metal: long scratches in one direction
@@ -285,7 +291,7 @@ void PatternDetail(inout SurfaceData s, vec3 p, int pattern, float macro, float 
 
 // Real things never end in a perfectly sharp edge. Turns the normal over the last centimeters.
 vec3 RoundEdges(vec3 n, inout SurfaceData s) {
-    int shape = int(vPattern.w * 0.5 + 0.01);
+    int shape = int(vPattern.w * 0.5 + 0.01) & 3;
     if (shape == 0 || uLook.z <= 0.0 || uModes.x < 0.5) return vec3(0.0);
     float r = uLook.z * min(0.06, 0.16 * min(vSize.x, min(vSize.y, vSize.z)));
     float show = smoothstep(0.5, 1.6, r / (EyeDepth(gl_FragCoord.z) / (uProjection[1][1] * uResolution.y * 0.5)));
@@ -339,12 +345,141 @@ vec4 FindNearby(vec3 pos, vec3 N, vec3 R, mat4 camera) {
     return vec4(0.0);
 }
 
+// Wet, thick candy glass: light gathers at the bottom, the middle is deepest, and a bright window
+// with a clear lower edge lies on the upper half. `N` without small bumps.
+vec4 Gel(vec3 albedo, vec3 N, vec3 V, inout vec3 body) {
+    vec3 tall = vec3(vAxisX.y, vAxisY.y, vAxisZ.y);
+    float h = clamp(dot(tall, vBox) / max(dot(abs(tall), vSize), 0.0001) + 0.5, 0.0, 1.0);
+    vec3 light = uSkyAmbientColor * (0.35 + 0.65 * uBounceIntensity) * 0.6 + uSunColor * uSunIntensity * clamp(uSunDir.y * 1.4, 0.0, 1.0) * 0.55;
+    body *= mix(1.12, 0.74, smoothstep(1.0, 0.58, h)) * mix(1.0, 1.25, smoothstep(0.45, 0.0, h));
+    body += sqrt(albedo) * albedo * light * 1.5 * pow(1.0 - h, 2.4);
+
+    vec3 side = normalize(cross(vec3(0.0, 1.0, 0.0), V) + vec3(0.00001, 0.0, 0.0)), up = cross(V, side);
+    int shape = int(vPattern.w * 0.5 + 0.01) & 3;
+    float window = 0.0, blur = max(fwidth(h) * 1.5, 0.012);
+    if (shape == 0 && vColor.a < 0.99) { // A glass globe: a small bright oval, a milky rim that is wide below, clear in between
+        vec2 at = vec2((dot(N, side) + 0.20) / 0.36, (dot(N, up) - 0.70) / 0.15);
+        float r = length(at), soft = max(fwidth(r) * 1.5, 0.12), rim = 1.0 - clamp(dot(N, V), 0.0, 1.0), low = 0.5 + 0.5 * dot(normalize(vec2(dot(N, side), dot(N, up)) + 0.0001), vec2(0.6, -0.8));
+        window = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, r)) * mix(0.35, 0.80, smoothstep(-1.0, 1.0, at.y));
+        window = max(window, smoothstep(mix(0.56, 0.32, low * low), 0.96, rim) * mix(0.52, 0.80, low));
+    } else if (shape == 0) { // Round: an oval that follows the eye
+        vec2 at = vec2(dot(N, side) / 0.74, (dot(N, up) - 0.52) / 0.40);
+        float r = length(at), soft = max(fwidth(r) * 1.5, 0.03);
+        window = (1.0 - smoothstep(1.0 - soft, 1.0 + soft, r)) * mix(0.16, 0.86, smoothstep(-1.0, 1.0, at.y));
+    } else if (abs(N.y) < 0.5) {
+        float along, wide;
+        if (shape == 1) { // Block: the upper half of each side, with a gentle curve below
+            vec3 n = abs(vec3(dot(N, vAxisX), dot(N, vAxisY), dot(N, vAxisZ)));
+            vec3 across = step(vec3(0.5), n) + step(vec3(0.5), abs(tall));
+            vec3 left_ = vec3(1.0) - min(across, 1.0);
+            along = dot(left_, vBox); wide = max(dot(left_, vSize), 0.001);
+            float x = along / wide * 2.0, inset = min(0.05 * wide, 0.05);
+            window = smoothstep(0.50 - blur, 0.50 + blur, h + 0.05 * x * x) * smoothstep(wide * 0.5 - inset * 0.6, wide * 0.5 - inset, abs(along)) * (1.0 - smoothstep(0.95 - blur, 0.95 + blur, h));
+            window *= mix(0.14, 0.46, smoothstep(0.5, 1.0, h));
+            // Something tall is a tower: two slanted reflections run over it from the top to the bottom
+            float tower = smoothstep(1.8, 2.6, dot(abs(tall), vSize) / wide), slant = along / wide + (h - 0.5) * 0.55, thin = max(fwidth(slant) * 1.5, 0.01);
+            float bands = smoothstep(-0.34 - thin, -0.34 + thin, slant) * (1.0 - smoothstep(-0.02 - thin, -0.02 + thin, slant)) + 0.6 * smoothstep(0.07 - thin, 0.07 + thin, slant) * (1.0 - smoothstep(0.15 - thin, 0.15 + thin, slant));
+            window = mix(window, bands * mix(0.10, 0.42, h) + 0.16 * h * h, tower);
+        } else { // Tube: a long streak
+            float x = dot(N, side);
+            window = smoothstep(-0.78, -0.72, x) * (1.0 - smoothstep(-0.42, -0.34, x)) * 0.55 * smoothstep(0.02, 0.06, h) * (1.0 - smoothstep(0.94, 0.98, h));
+        }
+    }
+    return vec4(mix(vec3(Luma(light)), light, 0.20) * vec3(0.88, 0.98, 1.0) * (uUnderwaterDensity > 0.0 ? 0.45 : 0.95) + 0.02, window);
+}
+
 vec2 RefractedUv(vec2 uv, vec2 offset) { // Never picks up something in front of the surface
     vec2 at = clamp(uv + offset, vec2(0.001), vec2(0.999));
     return texture(uSceneDepth, at).r > gl_FragCoord.z ? at : uv;
 }
 
-void main() {
+)GLSL" R"GLSL(#ifdef SEE_THROUGH
+// Light from both sides of a film adds up or cancels out, differently for every color. `path` in
+// nanometers. Fitted to what the eye sees of the whole spectrum (Belcour and Barla, 2017).
+vec3 Interference(float path) {
+    const vec3 wide = vec3(4.3278e9, 9.3046e9, 6.6121e9);
+    float p = 6.2831853e-9 * path;
+    vec3 xyz = vec3(0.84662, 1.00022, 1.00114) * cos(vec3(1.6810e6, 1.7953e6, 2.2084e6) * p) * exp(-wide * p * p);
+    xyz.x += 0.15388 * cos(2.2399e6 * p) * exp(-4.5282e9 * p * p);
+    vec3 rgb = mat3(3.2406, -0.9689, 0.0557, -1.5372, 1.8758, -0.2040, -0.4986, 0.0415, 1.0570) * xyz;
+    return clamp(0.5 - 0.5 * rgb / vec3(1.2055, 0.9484, 0.9098), 0.0, 1.0);
+}
+// How thick the soap is at this spot, in nanometers: it runs down, and the air stirs it into swirls
+float FilmThickness(vec3 n, vec3 seed, float size) {
+    float a = uTime * 0.05, c = cos(a), s = sin(a), t = uTime * 0.012;
+    vec3 q = vec3(c * n.x - s * n.z, n.y, s * n.x + c * n.z) * (0.20 + 0.05 * min(size, 3.0)) + seed;
+    for (int i = 0; i < (uModes.x > 1.5 ? 3 : 1); ++i)
+        q += (vec3(textureLod(uCloudNoise, q + t, 0.0).a, textureLod(uCloudNoise, q.zxy * 1.4 - t, 0.0).a, textureLod(uCloudNoise, q.yzx * 1.4 + t + 0.4, 0.0).a) - 0.5) * vec3(0.20, 0.10, 0.20);
+    float swirl = textureLod(uCloudNoise, q * vec3(1.3, 2.6, 1.3), 0.0).a, down = 0.5 - 0.5 * n.y;
+    return mix(130.0, 720.0, pow(down, 0.85)) * (0.60 + 0.80 * swirl) + 90.0 * (swirl - 0.5);
+}
+// The share of light that turns back where the film is met at this angle
+vec3 FilmMirror(float c, float thickness, float strength) {
+    float ior = max(vExtra.x, 1.01), inner = sqrt(1.0 - (1.0 - c * c) / (ior * ior));
+    float a = (c - ior * inner) / (c + ior * inner), b = (ior * c - inner) / (ior * c + inner), one = 0.5 * (a * a + b * b);
+    vec3 f = 4.0 * one * mix(vec3(0.5), Interference(2.0 * ior * thickness * inner), strength);
+    f /= (1.0 - one) * (1.0 - one) + f;
+    return 1.0 - pow(1.0 - min(f, vec3(0.98)), vec3(0.45 + 1.15 * uBubbleShape.x)); // BubbleRim: as if there were more layers
+}
+// A soap bubble is two mirrors, almost clear: the front wall shows the world small and upright, the back wall
+// shows it upside down, each in the colors of its film. Multiplied by its opacity, as blending wants it.
+vec4 SoapBubble(vec2 screen, vec3 N, vec3 V, vec3 emissive) {
+    vec3 d = -V, front = vWorldPos, back = vWorldPos, M;
+    float cover = 1.0, size = max(vSize.x, max(vSize.y, vSize.z));
+    vec3 seed = fract(float(vIds.x) * vec3(0.7549, 0.5698, 0.3247));
+    if (vPattern.w > 7.5) { // A ball: worked out exactly, so that its outline is round at any size
+        mat3 own = mat3(vAxisX, vAxisY, vAxisZ);
+        vec3 r = vSize * 0.5, center = vWorldPos - own * vBox, o = ((uCamPos - center) * own) / r, e = (d * own) / r;
+        float ee = dot(e, e), b = -dot(o, e) / ee;
+        vec3 side = o + e * b;
+        float off = length(side), t = uTime * 2.2 / sqrt(max(size, 0.2)) + seed.x * 40.0;
+        // Air makes it shiver a little
+        vec3 k1 = vec3(1.9, 1.3, -1.6), k2 = vec3(-2.2, 2.6, 1.4), w = side / max(off, 0.0001);
+        off /= 1.0 + 0.006 * (sin(dot(w, k1) + t) + 0.7 * sin(dot(w, k2) - t * 1.3));
+        cover = clamp((1.0 - off) / max(fwidth(off), 0.00001), 0.0, 1.0);
+        float deep = sqrt(max(1.0 - off * off, 0.0) / ee);
+        front = uCamPos + d * (b - deep);
+        back = uCamPos + d * (b + deep);
+        N = normalize(own * ((o + e * (b - deep)) / r));
+        M = normalize(own * ((o + e * (b + deep)) / r));
+        N = normalize(N - 0.010 * (k1 * cos(dot(N, k1) + t) + 0.7 * k2 * cos(dot(N, k2) - t * 1.3)));
+        M = normalize(M - 0.010 * (k1 * cos(dot(M, k1) + t) + 0.7 * k2 * cos(dot(M, k2) - t * 1.3)));
+    } else M = N - 2.0 * dot(N, d) * d; // Any other shape: as if it were round here
+    if (cover <= 0.0) discard;
+
+    float cn = clamp(dot(N, V), 0.02, 1.0), cm = clamp(dot(M, d), 0.02, 1.0), strength = clamp(uBubbleShape.y * vExtra.y * 1.85, 0.0, 1.0);
+    vec3 a = FilmMirror(cn, FilmThickness(N, seed, size), strength), b = FilmMirror(cm, FilmThickness(M, seed, size), strength);
+    vec3 R = reflect(d, N), Q = reflect(d, -M);
+    vec4 nearR = FindNearby(front, N, R, uViewProj), nearQ = FindNearby(back, -M, Q, uViewProj);
+    vec3 first = mix(Reflection(R, 0.0), nearR.rgb, nearR.a), second = mix(Reflection(Q, 0.0), nearQ.rgb, nearQ.a);
+    if (uUnderwaterDensity > 0.0) { // Air in water: past a certain angle nothing gets through, which makes the edge silver
+        float silver = smoothstep(0.62, 0.42, cn);
+        a = mix(a, vec3(0.92), silver);
+        b *= 1.0 - silver;
+    }
+    // The sun shows in both walls
+    vec3 sun = uSunColor * uSunIntensity * uBubbleGlint * (mix(1.0, SunShadow(front, uSunDir), uShadowStrength) * CloudShade(front) * (uUnderwaterDensity > 0.0 ? 0.3 : 1.0));
+    float one = dot(a, vec3(0.3333)), two = dot(b, vec3(0.3333));
+    vec3 shine = (a * first + (1.0 - a) * (1.0 - a) * b * second) * mix(vec3(1.0), uBubbleTint, 0.5); // Not on what lies behind: that would show the opposite color
+    shine += sun * (pow(max(dot(R, uSunDir), 0.0), 1400.0) * mix(vec3(1.0), a / max(one, 0.001), 0.35) + 0.5 * pow(max(dot(Q, uSunDir), 0.0), 900.0) * mix(vec3(1.0), b / max(two, 0.001), 0.6));
+    for (int i = 0; i < uLightCounts.x; ++i) { // So do lamps
+        vec3 to = uLamps[i].position.xyz - front;
+        float far = length(to), reach = pow(max(0.0, 1.0 - far / uLamps[i].position.w), max(0.1, uLamps[i].params.y));
+        if (uLamps[i].color.a == 1.0) reach *= smoothstep(uLamps[i].cone.w, max(uLamps[i].cone.w + 0.00001, uLamps[i].params.x), dot(-to / far, uLamps[i].cone.xyz));
+        if (reach > 0.0005) shine += uLamps[i].color.rgb * reach * (pow(max(dot(R, to / far), 0.0), 500.0) + 0.4 * pow(max(dot(Q, to / far), 0.0), 300.0));
+    }
+
+    vec3 clear = (1.0 - a) * (1.0 - b) * vColor.rgb / max(max(vColor.r, max(vColor.g, vColor.b)), 0.001);
+    float open = dot(clear, vec3(0.3333)), f = 1.0 - cn;
+    vec2 at = RefractedUv(screen, -(mat3(uView) * N).xy * uBubbleShape.z * (uUnderwaterDensity > 0.0 ? 2.0 * f * f : 0.25 * f * f * f));
+    vec3 haze = ApplyAtmosphere(vec3(0.0), front), through = ApplyAtmosphere(vec3(1.0), front) - haze;
+    // Colors what is behind it without hiding other bubbles there
+    vec3 c = (shine + emissive) * through + haze * (1.0 - clear) + texture(uSceneColor, at).rgb * clear - texture(uSceneColor, screen).rgb * open;
+    return vec4(c, 1.0 - open) * cover * clamp(vColor.a * 5.0, 0.0, 1.0);
+}
+#endif
+
+)GLSL" R"GLSL(void main() {
     vec3 N = normalize(vNormal), V = normalize(uCamPos - vWorldPos);
     vec3 a = abs(N);
     vec2 planar = a.y >= max(a.x, a.z) ? vWorldPos.xz : a.x > a.z ? vWorldPos.zy : vWorldPos.xy;
@@ -360,6 +495,16 @@ void main() {
     s.caustics = vPattern.z;
 
 #if defined(WATER)
+    vec2 patch_ = vWorldPos.xz * 0.085, patchX = dFdx(patch_), patchY = dFdy(patch_);
+    if (uUnderwaterDensity > 0.0 && !gl_FrontFacing) { // From below
+        vec3 above = ApplyAtmosphere(WaterCeiling(vWorldPos, -V, patchX, patchY), vWorldPos);
+        vec2 at = clamp(screen + (WaterCurrent(patch_ * 3.0, uTime * 0.3, patchX * 3.0, patchY * 3.0)) * 0.05, vec2(0.001), vec2(0.999));
+        float there = texture(uSceneDepth, at).r;
+        if (there < 1.0 && there > gl_FragCoord.z) above = mix(above, texture(uSceneColor, at).rgb, 0.65 * smoothstep(0.3, 0.75, -V.y)); // Trees on the shore
+        FragColor = vec4(above, 1.0);
+        FragEntityID = vIds.x;
+        return;
+    }
     // Two waves crossing each other tilt the surface; fine ripples only bend the reflection
     float t = uTime * max(abs(uCausticsShape.y), 0.15);
     vec2 wuv = vWorldPos.xz * 0.115;
@@ -440,7 +585,12 @@ void main() {
     s.albedo *= CraterRimShade(vWorldPos, N.y);
     float smoothest = s.clearcoat > 0.05 ? min(s.roughness, s.clearcoatRoughness) : s.roughness;
     if (uHasLast > 0 && smoothest < 0.34) gNearby = FindNearby(vWorldPos, N, reflect(-V, s.normal), uLastViewProj);
-    vec3 c = ShadeSurface(s, vWorldPos);
+    vec3 c, shine;
+    ShadeParts(s, vWorldPos, c, shine);
+    if (pattern == 23) {
+        vec4 window = Gel(vColor.rgb * picture.rgb, N, V, c);
+        c = mix(c + shine, max(c + shine, window.rgb), window.a);
+    } else c += shine;
     if (vIds.y != 0u) c = mix(c, vec3(0.05, 0.45, 1.0), 0.24);
     FragColor = vec4(ApplyAtmosphere(c, vWorldPos), 1.0);
   #else
@@ -452,27 +602,22 @@ void main() {
     float ndv = clamp(dot(N, V), 0.0, 1.0), f = 1.0 - ndv;
     vec3 body, shine, c;
     float alpha = vColor.a;
-    if (pattern == 21) { // Soap bubble: a clear shell, colorful at grazing angles
-        vec3 viewN = mat3(uView) * N;
-        vec2 at = RefractedUv(screen, -viewN.xy * uBubbleShape.z * (0.08 + f * f));
-        vec3 behind = texture(uSceneColor, at).rgb;
-        float swirl = 0.28 * sin(3.0 * N.x + uTime * 0.64) + 0.22 * sin(5.0 * N.y - uTime * 0.41 + 2.0 * N.z);
-        vec3 film = mix(uBubbleTint, ThinFilm(ndv, 1.15 + 0.38 * N.y + 0.25 * swirl), min(1.0, uBubbleShape.y * s.iridescence * 1.35));
-        float ring = pow(f, 3.2), sheen = smoothstep(0.02, 0.5, f) * (1.0 - smoothstep(0.56, 0.98, f));
-        float F = clamp((0.035 + 0.965 * Pow5(f)) * uFresnelBoost + 0.13 * sheen, 0.0, 0.92);
-        vec3 image = Reflection(reflect(-V, N), 0.0), inside = Reflection(reflect(-V, -N) * vec3(1.0, -1.0, 1.0), 0.05);
-        c = behind * mix(vec3(1.0), film, clamp(sheen * s.iridescence * 0.45, 0.0, 1.0)) * vColor.rgb;
-        c = mix(c, image * mix(vec3(1.0), film * 1.35, s.iridescence * 0.8), F) + inside * film * F * 0.35;
-        c += film * uBubbleShape.x * (0.10 * ring + 0.045 * sheen) * (0.25 + 0.75 * clamp(Luma(uSkyAmbientColor) + uSunIntensity * 0.4, 0.0, 1.5));
-        float glint = pow(max(dot(reflect(-V, N), uSunDir), 0.0), 900.0) + 0.35 * pow(max(dot(reflect(-V, -N), uSunDir), 0.0), 500.0);
-        c += uBubbleGlint * glint * uSunColor * uSunIntensity + s.emissive;
-        c = mix(behind, c, clamp((1.0 - vColor.a) > 0.999 ? 0.0 : vColor.a * 5.0, 0.0, 1.0));
-        alpha = 1.0;
+    vec3 haze = ApplyAtmosphere(vec3(0.0), vWorldPos), clear = ApplyAtmosphere(vec3(1.0), vWorldPos) - haze; // What the air or water in front lets through
+    if (pattern == 21) {
+        vec4 bubble = SoapBubble(screen, N, V, s.emissive);
+        c = bubble.rgb;
+        alpha = bubble.a;
     } else {
         ShadeParts(s, vWorldPos, body, shine);
+        if (pattern == 23) {
+            vec4 window = Gel(vColor.rgb * picture.rgb, N, V, body);
+            shine = mix(shine, max(shine, window.rgb), window.a);
+            alpha = mix(alpha, 1.0, window.a * 0.8);
+        }
+        shine *= clear;
         // Reflections stay at full strength, however clear the glass is
         float cover = clamp(max(shine.r, max(shine.g, shine.b)), 0.0, 1.0);
-        c = ApplyAtmosphere(body, vWorldPos) * alpha + shine * step(0.001, alpha);
+        c = (body * clear + haze) * alpha + shine * step(0.001, alpha);
         alpha = alpha + (1.0 - alpha) * min(0.9, 0.04 + 0.96 * Pow5(f)) * cover;
     }
     if (vIds.y != 0u) { c = mix(c, vec3(0.05, 0.45, 1.0), 0.24); alpha = max(alpha, 0.24); }

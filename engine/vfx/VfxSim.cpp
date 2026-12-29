@@ -47,6 +47,33 @@ glm::mat4 WithoutScale(glm::mat4 m) {
     return m;
 }
 
+glm::mat4 Between(const glm::mat4& a, const glm::mat4& b, float share) { // Without scale
+    glm::mat4 m = glm::mat4_cast(glm::slerp(glm::quat_cast(glm::mat3(a)), glm::quat_cast(glm::mat3(b)), share));
+    m[3] = glm::mix(a[3], b[3], share);
+    return m;
+}
+
+// Living particles follow when the size of an effect changes. Those that start at another Instance grow around that one
+void Resize(System& s, float factor) {
+    for (auto& l : s.layers) {
+        const bool own = l->config.origin.kind == VfxAnchorKind::Emitter;
+        const glm::vec3 center(own ? s.matrix[3] : l->origin[3]);
+        Pool& p = l->pool;
+        for (int axis = 0; axis < 3; ++axis) {
+            float *const pos = p.lanes[static_cast<size_t>(PosX + axis)], *const velocity = p.lanes[static_cast<size_t>(VelX + axis)];
+            for (int i = 0; i < p.count; ++i) { pos[i] = center[axis] + (pos[i] - center[axis]) * factor; velocity[i] *= factor; }
+        }
+        for (int i = 0; i < p.count; ++i) p.lanes[Size][i] *= factor;
+        const auto place = [&](TrailPoint& point) { point.pos = center + (point.pos - center) * factor; point.dist *= factor; };
+        for (int k = 0; k < kMaxStrands; ++k) {
+            Strand& strand = l->strands[static_cast<size_t>(k)];
+            for (int i = 0; i < strand.count; ++i) place(l->Point(k, i));
+            place(strand.head);
+        }
+        if (own) l->origin[3] = glm::vec4(center + (glm::vec3(l->origin[3]) - center) * factor, 1.0f);
+    }
+}
+
 glm::mat4 Turned(const glm::vec3& up, const glm::vec3& at) {
     glm::vec3 t, b;
     Tangents(up, t, b);
@@ -71,9 +98,20 @@ glm::mat4 PathMatrix(const VfxEmitterConfig& e, float time, int strand) {
         angle += glm::radians(e.pathAngle) * time;
         height = e.pathRise * time;
     }
+    if (e.path == VfxPath::Waves) { // A long oval that goes up and down twice on its way
+        const glm::vec3 at(std::sin(angle) * e.pathRadius, std::sin(angle * 2.0f) * e.pathRise, -std::cos(angle) * e.pathRadius * 0.5f);
+        const glm::vec3 along = Direction({std::cos(angle) * e.pathRadius, std::cos(angle * 2.0f) * e.pathRise * 2.0f, std::sin(angle) * e.pathRadius * 0.5f}, {1, 0, 0});
+        const glm::vec3 out = Direction(glm::cross(glm::vec3(0, 1, 0), along), {0, 0, -1});
+        return glm::mat4_cast(glm::quat(glm::radians(e.pathTilt))) * glm::mat4(glm::vec4(out, 0), glm::vec4(glm::cross(along, out), 0), glm::vec4(-along, 0), glm::vec4(at, 1));
+    }
     const glm::vec3 out(std::sin(angle), 0.0f, -std::cos(angle)), along(std::cos(angle), 0.0f, std::sin(angle));
     const glm::mat4 local(glm::vec4(out, 0), glm::vec4(0, 1, 0, 0), glm::vec4(-along, 0), glm::vec4(out * e.pathRadius + glm::vec3(0, height, 0), 1));
     return glm::mat4_cast(glm::quat(glm::radians(e.pathTilt))) * local;
+}
+
+// Ends where it starts, so that a ribbon stays in one piece when the effect repeats
+bool Closes(const VfxEmitterConfig& e, float duration) {
+    return glm::length(glm::vec3(PathMatrix(e, duration, 0)[3] - PathMatrix(e, 0.0f, 0)[3])) < 0.01f;
 }
 
 bool SpawnsParticles(const VfxEmitterConfig& e) {
@@ -94,16 +132,6 @@ bool VectorParam(const VfxSystemComponent& c, const std::string& name, glm::vec3
     if (it == c.params.end() || it->second.type == VfxParamType::Float) return false;
     out = it->second.v;
     return true;
-}
-
-glm::vec3 LinearHdr(const glm::vec3& srgb) {
-    const float bright = std::max({srgb.x, srgb.y, srgb.z, 1.0f});
-    glm::vec3 out;
-    for (int i = 0; i < 3; ++i) {
-        const float c = std::max(srgb[i], 0.0f) / bright;
-        out[i] = (c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f)) * bright;
-    }
-    return out;
 }
 
 // The curl of three value-noise potentials, with exact derivatives, so it costs a single lookup of 8 corners
@@ -191,25 +219,31 @@ void Simulator::ForgetMesh(const std::string& path) {
     ++m_surfaceVersion;
 }
 
-void Simulator::Compile(Layer& l, const VfxEmitterConfig& c, AnimationManager* anim) {
-    if (!(l.config == c)) l.config = c;
+void Simulator::Compile(const System& s, Layer& l, const VfxEmitterConfig& given, AnimationManager* anim) {
+    if (!(l.source == given)) l.source = given;
+    l.config = l.source;
+    Adjust(l.config, s.scale, s.amount);
+    l.perOne = MakesOne(given) ? s.amount : 1.0f;
+    const VfxEmitterConfig& c = l.config;
     for (size_t i = 0; i < kVfxPropertyCount; ++i) l.properties[i].Compile(c.properties.values[i]);
     float sizeHigh = 0.0f;
     for (int i = 0; i < kTableSize + 2; ++i) {
         const float t = std::min(static_cast<float>(i) / kTableSize, 1.0f);
-        const size_t s = static_cast<size_t>(i);
-        l.size.values[s] = EvaluateCurve(c.sizeOverLife, t, 1.0f);
-        l.dissolve.values[s] = EvaluateCurve(c.dissolveOverLife, t, 0.0f);
+        const size_t at = static_cast<size_t>(i);
+        l.size.values[at] = EvaluateCurve(c.sizeOverLife, t, 1.0f);
+        l.dissolve.values[at] = EvaluateCurve(c.dissolveOverLife, t, 0.0f);
         const glm::vec4 color = EvaluateGradient(c.colorOverLife, t);
-        l.color.values[s] = glm::vec4(LinearHdr(glm::vec3(color)), color.a);
-        sizeHigh = std::max(sizeHigh, std::abs(l.size.values[s]));
+        const glm::vec3 light = LinearHdr(glm::vec3(color));
+        l.color.values[at] = glm::vec4(c.customFragPath.empty() ? light : Retint(light, s.tint), color.a); // The built-in shaders do it per pixel
+        sizeHigh = std::max(sizeHigh, std::abs(l.size.values[at]));
     }
     l.largest = sizeHigh * std::max({l.Property(VfxProperty::ScaleX).Highest(), l.Property(VfxProperty::ScaleY).Highest(), l.Property(VfxProperty::ScaleZ).Highest()});
     l.forces.resize(c.forces.size());
     for (size_t i = 0; i < c.forces.size(); ++i) l.forces[i].strength.Compile(c.forces[i].strength);
     l.burstsFired.resize(c.bursts.size(), 0);
 
-    l.pool.Resize(SpawnsParticles(c) ? c.maxParticles : 0);
+    const int room = s.amount > 1.0f ? std::max(c.maxParticles, static_cast<int>(std::min(static_cast<float>(c.maxParticles) * std::ceil(s.amount), static_cast<float>(kVfxMaxLayerParticles)))) : c.maxParticles;
+    l.pool.Resize(SpawnsParticles(c) ? room : 0);
     const int trail = c.rendererType == VfxRendererType::Ribbon ? c.ribbonMaxPoints : 0;
     if (trail != l.trailCapacity) {
         l.trail = trail > 0 ? std::make_unique<TrailPoint[]>(static_cast<size_t>(trail) * kMaxStrands) : nullptr;
@@ -243,11 +277,19 @@ void Simulator::Prepare(System& s, const VfxSystemComponent& c, AnimationManager
             s.layers[i]->rng.Seed(s.seed + static_cast<uint32_t>(i) * 7919u);
         }
     }
+    const float scale = SizeOf(c), amount = AmountOf(c);
+    const Tint tint = TintOf(c);
+    const bool adjusted = scale != s.scale || amount != s.amount, tinted = !(tint == s.tint);
+    if (scale != s.scale && s.hasMatrix) Resize(s, scale / s.scale);
+    s.scale = scale;
+    s.amount = amount;
+    s.tint = tint;
+
     int largest = 0;
     for (size_t i = 0; i < c.emitters.size(); ++i) {
         Layer& l = *s.layers[i];
-        if (!l.prepared || !(l.config == c.emitters[i]) || (l.config.shape == VfxSpawnShape::MeshSurface && l.surfaceVersion != m_surfaceVersion) || (l.surfaceMissing && anim)) {
-            Compile(l, c.emitters[i], anim);
+        if (!l.prepared || adjusted || (tinted && !l.config.customFragPath.empty()) || !(l.source == c.emitters[i]) || (l.config.shape == VfxSpawnShape::MeshSurface && l.surfaceVersion != m_surfaceVersion) || (l.surfaceMissing && anim)) {
+            Compile(s, l, c.emitters[i], anim);
             changed = true;
         }
         l.sizeScale = std::max(0.0f, FloatParam(c, l.config.sizeParamName, 1.0f));
@@ -324,7 +366,8 @@ void Simulator::AddEvents(Layer& l, VfxSubEmitterTrigger trigger, const glm::vec
         const VfxSubEmitter& sub = l.config.subEmitters[i];
         if (sub.trigger != trigger || l.subTargets[i] < 0 || sub.count <= 0) continue;
         if (sub.chance < 1.0f && l.rng.Next01() >= sub.chance) continue;
-        if (m_events.size() < kMaxEvents) m_events.push_back({l.subTargets[i], sub.count, depth, pos, normal, velocity * sub.inheritVelocity});
+        const int count = l.perOne == 1.0f ? sub.count : std::max(1, static_cast<int>(std::lround(static_cast<float>(sub.count) * l.perOne)));
+        if (m_events.size() < kMaxEvents) m_events.push_back({l.subTargets[i], count, depth, pos, normal, velocity * sub.inheritVelocity});
     }
 }
 
@@ -463,7 +506,7 @@ void Simulator::Emit(System& s, Layer& l, const VfxSystemComponent& c, const Fra
     float end = e.emitTime > 0.0f ? e.emitTime : 1e9f;
     if (e.path == VfxPath::Swing) end = std::min(end, e.pathTime);
     l.age = now;
-    l.active = e.enabled && now > 0.0f && before < end;
+    l.active = e.enabled && now > 0.0f && before < end && s.amount > 0.0f;
     if (e.rendererType == VfxRendererType::Ribbon) return Trail(s, l, f, before, now);
     if (!l.active || !SpawnsParticles(e)) return;
 
@@ -478,7 +521,7 @@ void Simulator::Emit(System& s, Layer& l, const VfxSystemComponent& c, const Fra
     };
 
     const float a = std::max(before, 0.0f), b = std::min(now, end);
-    const float expected = std::max(0.0f, e.spawnRate * FloatParam(c, e.rateParamName, 1.0f) * f.spawnScale) * (b - a);
+    const float expected = std::max(0.0f, e.spawnRate * FloatParam(c, e.rateParamName, 1.0f) * f.spawnScale * s.amount) * (b - a);
     if (expected > 0.0f) {
         const float rest = l.spawnRest, sum = rest + expected;
         const int count = static_cast<int>(sum);
@@ -486,7 +529,7 @@ void Simulator::Emit(System& s, Layer& l, const VfxSystemComponent& c, const Fra
         for (int i = std::max(0, count - l.pool.capacity); i < count; ++i) spawnAt(a + (b - a) * std::clamp((static_cast<float>(i + 1) - rest) / expected, 0.0f, 1.0f));
     }
     if (e.spawnPerMeter > 0.0f) {
-        const float rest = l.moveRest, amount = glm::length(travel) * e.spawnPerMeter * f.spawnScale, sum = std::min(rest + amount, 4096.0f);
+        const float rest = l.moveRest, amount = glm::length(travel) * e.spawnPerMeter * f.spawnScale * s.amount, sum = std::min(rest + amount, 4096.0f);
         const int count = static_cast<int>(sum);
         l.moveRest = sum - static_cast<float>(count);
         for (int i = 0; i < count; ++i) spawnAt(before + (now - before) * std::clamp((static_cast<float>(i + 1) - rest) / amount, 0.0f, 1.0f));
@@ -498,7 +541,7 @@ void Simulator::Emit(System& s, Layer& l, const VfxSystemComponent& c, const Fra
             const float time = burst.time + static_cast<float>(fired) * std::max(burst.interval, 0.01f);
             if (time > b) break;
             if (++fired > 1 && time < before) continue; // Missed while it did not run
-            const float scaled = static_cast<float>(burst.count) * std::max(0.0f, FloatParam(c, e.burstScaleParamName, 1.0f)) * f.spawnScale;
+            const float scaled = static_cast<float>(burst.count) * std::max(0.0f, FloatParam(c, e.burstScaleParamName, 1.0f)) * f.spawnScale * (burst.count > 1 ? s.amount : 1.0f);
             for (int n = std::clamp(static_cast<int>(std::lround(scaled)), 1, std::max(1, l.pool.capacity)); n > 0; --n) spawnAt(std::max(time, before));
         }
     }
@@ -506,14 +549,16 @@ void Simulator::Emit(System& s, Layer& l, const VfxSystemComponent& c, const Fra
 
 void Simulator::Burst(System& s, const VfxSystemComponent& c, entt::entity e, const Frame& f, int count, const std::string& layer) {
     m_entity = e;
+    if (s.amount <= 0.0f) return;
     if (!s.hasMatrix) {
         s.matrix = SystemMatrix(c, e, f);
+        s.start = glm::vec3(s.matrix[3]);
         s.hasMatrix = true;
     }
     for (auto& l : s.layers) {
         if (!l->config.enabled || !SpawnsParticles(l->config) || (!layer.empty() && l->config.name != layer)) continue;
         const glm::mat4 at = Anchor(l->config.origin, c, s, f);
-        const float scaled = static_cast<float>(count) * std::max(0.0f, FloatParam(c, l->config.burstScaleParamName, 1.0f));
+        const float scaled = static_cast<float>(count) * std::max(0.0f, FloatParam(c, l->config.burstScaleParamName, 1.0f)) * (count > 1 ? s.amount : 1.0f);
         for (int n = std::clamp(static_cast<int>(std::lround(scaled)), 1, std::max(1, l->pool.capacity)); n > 0; --n) Spawn(s, *l, f, at, {}, 0.0f, nullptr);
     }
     RunEvents(s, f);
@@ -569,7 +614,7 @@ void Simulator::Evaluate(const Value& v, int salt, const Pool& p, std::vector<fl
     else for (int i = 0; i < n; ++i) out[i] = v.At(0.0f, p.lanes[Seed][i], salt);
 }
 
-void Simulator::Collide(Layer& l, const VfxForce& force, const Frame& f, bool shifted) {
+void Simulator::Collide(Layer& l, const VfxForce& force, const Frame& f, bool shifted, float scale) {
     Pool& p = l.pool;
     auto& lane = p.lanes;
     const bool mesh = l.config.rendererType == VfxRendererType::Mesh;
@@ -581,7 +626,7 @@ void Simulator::Collide(Layer& l, const VfxForce& force, const Frame& f, bool sh
         if (shifted) move += glm::vec3(m_shift[0][at], m_shift[1][at], m_shift[2][at]);
         const float length = glm::length(move);
         if (length < 1e-5f) { ++i; continue; }
-        const float skin = mesh ? std::max(kSkin, lane[Size][i] * l.size.At(m_ages[at]) * l.sizeScale * 0.3f) : kSkin;
+        const float skin = mesh ? std::max(kSkin * scale, lane[Size][i] * l.size.At(m_ages[at]) * l.sizeScale * 0.3f) : kSkin * scale;
         glm::vec3 next = pos + move;
         Hit hit;
         bool gone = false;
@@ -593,8 +638,8 @@ void Simulator::Collide(Layer& l, const VfxForce& force, const Frame& f, bool sh
                 case VfxCollisionMode::Bounce: {
                     const float keep = std::clamp(1.0f - force.friction, 0.0f, 1.0f);
                     after *= keep;
-                    if (into < -0.8f) after -= hit.normal * (into * std::clamp(force.bounce, 0.0f, 1.2f));
-                    else if (hit.normal.y > 0.6f && glm::dot(after, after) < 0.04f) { after = glm::vec3(0.0f); lane[Stuck][i] = 1.0f; } // Came to rest
+                    if (into < -0.8f * scale) after -= hit.normal * (into * std::clamp(force.bounce, 0.0f, 1.2f));
+                    else if (hit.normal.y > 0.6f && glm::dot(after, after) < 0.04f * scale * scale) { after = glm::vec3(0.0f); lane[Stuck][i] = 1.0f; } // Came to rest
                     for (const Lane spin : {SpinX, SpinY, SpinZ}) lane[spin][i] *= lane[Stuck][i] > 0.0f ? 0.0f : keep;
                     break;
                 }
@@ -603,15 +648,15 @@ void Simulator::Collide(Layer& l, const VfxForce& force, const Frame& f, bool sh
                     break;
                 case VfxCollisionMode::Stick:
                     after = glm::vec3(0.0f);
-                    next = hit.pos + hit.normal * 0.02f;
+                    next = hit.pos + hit.normal * (0.02f * scale);
                     lane[Stuck][i] = 1.0f;
                     lane[SpinX][i] = lane[SpinY][i] = lane[SpinZ][i] = 0.0f;
                     break;
             }
             if (force.alignToNormal) AlignRotation(p, i, hit.normal);
-            if (into < -0.8f || force.killOnHit) AddEvents(l, VfxSubEmitterTrigger::OnCollision, hit.pos + hit.normal * 0.04f, hit.normal, after, 0);
+            if (into < -0.8f * scale || force.killOnHit) AddEvents(l, VfxSubEmitterTrigger::OnCollision, hit.pos + hit.normal * (0.04f * scale), hit.normal, after, 0);
             if (force.killOnHit) {
-                AddEvents(l, VfxSubEmitterTrigger::OnDeath, hit.pos + hit.normal * 0.04f, hit.normal, after, 0);
+                AddEvents(l, VfxSubEmitterTrigger::OnDeath, hit.pos + hit.normal * (0.04f * scale), hit.normal, after, 0);
                 gone = true;
             }
             lane[VelX][i] = after.x; lane[VelY][i] = after.y; lane[VelZ][i] = after.z;
@@ -664,7 +709,7 @@ void Simulator::Simulate(System& s, Layer& l, const VfxSystemComponent& c, const
         for (size_t k = 0; k < e.subEmitters.size(); ++k) {
             const VfxSubEmitter& sub = e.subEmitters[k];
             if (sub.trigger != VfxSubEmitterTrigger::OnInterval || l.subTargets[k] < 0 || sub.count <= 0) continue;
-            const float perSecond = 1.0f / std::max(sub.interval, 0.005f);
+            const float perSecond = l.perOne / std::max(sub.interval, 0.005f);
             for (int i = 0; i < n; ++i) {
                 const int times = static_cast<int>(age[i] * perSecond) - static_cast<int>((age[i] - dt) * perSecond);
                 for (int t = 0; t < std::min(times, 8) && m_events.size() < kMaxEvents; ++t) {
@@ -684,7 +729,8 @@ void Simulator::Simulate(System& s, Layer& l, const VfxSystemComponent& c, const
     // Strength of a force per particle, with the layer's multiplier
     const auto strengthOf = [&](size_t index, VfxProperty multiplier) {
         const VfxForce& force = e.forces[index];
-        const float param = FloatParam(c, force.strengthParam, NAN);
+        const bool pushes = force.type == VfxForceType::CurlNoise || force.type == VfxForceType::Vortex || force.type == VfxForceType::Attractor;
+        const float param = FloatParam(c, force.strengthParam, NAN) * (pushes ? s.scale : 1.0f);
         if (std::isnan(param)) Evaluate(l.forces[index].strength, 32 + static_cast<int>(index), p, m_strength);
         else std::fill_n(strength, n, param);
         if (multiplier == VfxProperty::Count) return;
@@ -736,7 +782,10 @@ void Simulator::Simulate(System& s, Layer& l, const VfxSystemComponent& c, const
                 for (int octave = 0; octave < octaves; ++octave, amount *= 0.5f, frequency *= 2.0f) {
                     const glm::vec3 scroll(static_cast<float>(octave) * 17.3f, s.elapsed * force.scrollSpeed + static_cast<float>(index) * 31.7f, static_cast<float>(octave) * 9.1f);
                     for (int i = 0; i < n; ++i) {
-                        const glm::vec3 curl = CurlNoise(glm::vec3(px[i], py[i], pz[i] + p.lanes[Seed][i] * 0.5f) * frequency + scroll) * (strength[i] * amount);
+                        glm::vec3 at(px[i], py[i], pz[i]);
+                        if (s.scale != 1.0f) at = s.start + (at - s.start) / s.scale; // The same swirls, only bigger
+                        at.z += p.lanes[Seed][i] * 0.5f;
+                        const glm::vec3 curl = CurlNoise(at * frequency + scroll) * (strength[i] * amount);
                         vx[i] += curl.x; vy[i] += curl.y; vz[i] += curl.z;
                     }
                 }
@@ -749,7 +798,7 @@ void Simulator::Simulate(System& s, Layer& l, const VfxSystemComponent& c, const
                     glm::vec3 away = glm::vec3(px[i], py[i], pz[i]) - center;
                     away -= axis * glm::dot(away, axis);
                     const float distance = glm::length(away);
-                    if (distance < 0.04f) continue;
+                    if (distance < 0.04f * s.scale) continue;
                     away /= distance;
                     const float reach = std::max(0.0f, 1.0f - distance * invRadius) * dt;
                     const glm::vec3 a = (glm::cross(axis, away) * strength[i] - away * force.pull + axis * force.lift) * reach;
@@ -763,7 +812,7 @@ void Simulator::Simulate(System& s, Layer& l, const VfxSystemComponent& c, const
                     const glm::vec3 to = center - glm::vec3(px[i], py[i], pz[i]);
                     const float distance = glm::length(to);
                     if (distance < force.killRadius) { age[i] = 1e9f; continue; } // Gone with the next step
-                    if (distance < 0.08f) continue;
+                    if (distance < 0.08f * s.scale) continue;
                     const float a = strength[i] * std::max(0.0f, 1.0f - distance * invRadius) * dt / distance;
                     vx[i] += to.x * a; vy[i] += to.y * a; vz[i] += to.z * a;
                 }
@@ -819,7 +868,7 @@ void Simulator::Simulate(System& s, Layer& l, const VfxSystemComponent& c, const
     if (collision) {
         const float* const stuck = p.lanes[Stuck];
         for (int i = 0; i < n; ++i) { const float keep = 1.0f - stuck[i]; vx[i] *= keep; vy[i] *= keep; vz[i] *= keep; }
-        Collide(l, *collision, f, shifted);
+        Collide(l, *collision, f, shifted, s.scale);
         return;
     }
     for (int i = 0; i < n; ++i) { px[i] += vx[i] * speed[i] * dt; py[i] += vy[i] * speed[i] * dt; pz[i] += vz[i] * speed[i] * dt; }
@@ -875,13 +924,27 @@ void Simulator::Step(System& s, const VfxSystemComponent& c, entt::entity e, con
         if (c.prewarm > 0.0f && c.playing) {
             Frame early = f;
             early.dt = 1.0f / 30.0f;
-            for (int i = static_cast<int>(std::min(c.prewarm, 20.0f) * 30.0f); i > 0; --i) Step(s, c, e, early);
+            for (int i = static_cast<int>(std::min(c.prewarm, 20.0f) * 30.0f); i > 0; --i) Advance(s, c, e, early);
         }
     }
+    const float speed = SpeedOf(c);
+    if (speed == 1.0f) return Advance(s, c, e, f);
+    const int parts = std::max(1, static_cast<int>(std::ceil(speed - 0.001f))); // Faster time also needs more steps
+    Frame part = f;
+    part.dt = f.dt * speed / static_cast<float>(parts);
+    for (int left = parts; left > 0; --left) {
+        part.share = 1.0f / static_cast<float>(left);
+        Advance(s, c, e, part);
+    }
+}
+
+void Simulator::Advance(System& s, const VfxSystemComponent& c, entt::entity e, const Frame& f) {
     m_entity = e;
     m_events.clear();
     const glm::mat4 before = s.matrix;
     s.matrix = SystemMatrix(c, e, f);
+    if (!s.hasMatrix) s.start = glm::vec3(s.matrix[3]);
+    else if (f.share < 1.0f) s.matrix = Between(before, s.matrix, f.share);
     const glm::mat4 moved = s.hasMatrix && s.matrix != before ? s.matrix * glm::inverse(before) : glm::mat4(1.0f);
     s.hasMatrix = true;
     s.elapsed += f.dt;
@@ -890,6 +953,7 @@ void Simulator::Step(System& s, const VfxSystemComponent& c, entt::entity e, con
         l->lastOrigin = l->origin;
         l->origin = Anchor(l->config.origin, c, s, f);
         if (!l->hasLastOrigin) l->lastOrigin = l->origin;
+        else if (f.share < 1.0f && l->config.origin.kind != VfxAnchorKind::Emitter) l->origin = Between(l->lastOrigin, l->origin, f.share);
         l->hasLastOrigin = true;
         if (l->config.rendererType == VfxRendererType::Beam) {
             l->beamStart = glm::vec3(Anchor(l->config.beamStart, c, s, f)[3]);
@@ -911,7 +975,7 @@ void Simulator::Step(System& s, const VfxSystemComponent& c, entt::entity e, con
                 s.time = std::fmod(to, c.duration);
                 for (auto& l : s.layers) {
                     std::fill(l->burstsFired.begin(), l->burstsFired.end(), 0);
-                    if (l->config.path != VfxPath::None) for (Strand& strand : l->strands) strand.open = false;
+                    if (l->config.path != VfxPath::None && !Closes(l->config, c.duration)) for (Strand& strand : l->strands) strand.open = false;
                     l->lastOrigin = l->origin;
                     Emit(s, *l, c, f, 0.0f, s.time, 0.0f);
                 }

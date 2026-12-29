@@ -15,23 +15,20 @@ void main(){
         total+=weight;
         weight*=decay;
     }
-    // Modulate the radial mask at low resolution, so open water still has light shafts.
-    vec2 deltaSun=vUV-sun;
-    float angle=atan(deltaSun.y,deltaSun.x+.000001);
-    float streak=.47+.19*sin(17.*angle)+.15*sin(39.*angle+1.3)+.12*sin(67.*angle);
-    float spread=smoothstep(.03,.24,length(deltaSun));
-    mask=sum/max(total,.001)*mix(1.,streak,spread);
+    mask=sum/max(total,.001)*mix(1.,.5,smoothstep(.03,.24,length(vUV-sun)));
 }
 )GLSL";
 const char* kCompositeFragSrc=R"GLSL(#version 330 core
 in vec2 vUV;
 out vec4 FragColor;
 uniform sampler2D uHdrTex,uBloomTex,rays,depthMap,uEye;
-uniform bool forSmoothing;
+uniform samplerCube sky; // Alpha: how much of the sky shows between the clouds
+uniform bool forSmoothing,hasSky;
 uniform float uAdapt; // How far the exposure follows the light, 0 to 1
 uniform int uBloomEnabled,op;
 uniform float glintThreshold,glintPower;
 uniform vec2 sun;
+uniform vec3 toSun;
 uniform float time,flare,shafts,uBloomIntensity,Exposure,Brightness,Contrast,Saturation,Vibrance,Temperature,Tint;
 uniform float VignetteIntensity,VignetteSmoothness,ChromaticAberration,Sharpen,UnderwaterWaveIntensity;
 uniform vec3 BloomTint,ColorFilter,Shadows,Midtones,Highlights,VignetteColor,GodRaysColor,SunColor;
@@ -57,6 +54,30 @@ vec3 tone(vec3 c){
     float knee=op==4?.65:.85;
     float high=max(peak-knee,0.);
     return mix(c*((peak-high+high/(1.+high/(1.-knee)))/max(.00001,peak)),vec3(1.),high/(high+3.)*.56);
+}
+// The sun in a lens: a white star of many fine rays, a thin rainbow ring, and pale disks on the line through the middle
+float Rays(float turn,float count,float thin,float seed){
+    float x=turn*count,cell=mod(floor(x),count),away=abs(fract(x)-.5)*2.;
+    float size=fract(sin((cell+seed)*91.73)*4758.545);
+    return (.15+.85*size*size)*pow(1.-away,thin);
+}
+vec3 LensFlare(vec2 p,vec2 s,vec2 toMiddle){
+    vec2 d=p-s;
+    float r=length(d),turn=atan(d.y,d.x)/6.2831853+.5;
+    float star=Rays(turn,23.,5.,3.)*exp(-r*3.4)+.8*Rays(turn,61.,3.,11.)*exp(-r*6.5)+.5*Rays(turn,9.,16.,29.)*exp(-r*1.7);
+    vec3 c=SunColor*(.0035/(r*r+.0016)+.05*exp(-r*3.2)+star*(.34+.03/(r+.05)));
+    float ring=(r-.40)*22.;
+    c+=.05*exp(-vec3(ring+.8,ring,ring-.8)*vec3(ring+.8,ring,ring-.8))*(.5+.5*Rays(turn,37.,1.,7.));
+    const vec4 disks[7]=vec4[7](vec4(.52,.030,.16,0.),vec4(.80,.062,.10,1.),vec4(1.18,.022,.26,2.),vec4(1.36,.105,.07,0.),vec4(1.62,.046,.15,1.),vec4(1.94,.165,.055,2.),vec4(.30,.014,.22,1.));
+    for(int i=0;i<7;i++){
+        vec2 at=p-s-toMiddle*disks[i].x;
+        float a=length(at),size=disks[i].y,soft=.004+size*.06;
+        // Six blades make the opening of the lens a little angular
+        a*=mix(1.,cos(mod(atan(at.y,at.x)+.4,1.0471976)-.5235988)/.9330127,.55);
+        vec3 tint=disks[i].w<.5?vec3(.55,.95,1.):disks[i].w<1.5?vec3(.75,1.,.62):vec3(.72,.82,1.);
+        c+=tint*disks[i].z*(1.-smoothstep(size-soft,size+soft,a))*(.35+.65*smoothstep(size*.2,size,a));
+    }
+    return c;
 }
 void main(){
     vec2 uv=vUV,p=uv-.5;
@@ -87,21 +108,12 @@ void main(){
     }
     if(uBloomEnabled!=0)c+=texture(uBloomTex,uv).rgb*BloomTint*uBloomIntensity;
     if(shafts>0.) c+=texture(rays,uv).r*shafts*GodRaysColor*.46;
-    if(flare>0. && texture(depthMap,sun).r>.999999){
-        // Nothing when a cloud hides the sun
-        float open=smoothstep(2.,8.,luma(texture(uHdrTex,sun).rgb));
-        float glare=flare*open;
+    if(flare>0.){
         vec2 aspect=vec2(texel.y/texel.x,1.);
-        vec2 axis=sun-.5;
-        float d=length((uv-sun)*aspect);
-        c+=glare*SunColor*(.014/(d+.026)+.28*exp(-abs(d-.135)*160.));
-        for(int i=0;i<4;i++){
-            float t=float(i);
-            float r=length((p+axis*(t*.43-.2))*aspect);
-            float rad=.024+t*.018;
-            c+=glare*mix(vec3(.32,.88,1.),vec3(1.,.77,.45),t/3.)*
-                (.28*(1.-smoothstep(rad-.008,rad,r))+.5*exp(-abs(r-rad)*340.));
-        }
+        // Nothing when something stands in front of the sun or a cloud hides it
+        float open=step(.999999,texture(depthMap,clamp(sun,vec2(.004),vec2(.996))).r);
+        if(hasSky) open*=smoothstep(.1,.9,textureLod(sky,toSun,0.).a);
+        if(open>0.) c+=flare*open*LensFlare(p*aspect,(sun-.5)*aspect,(.5-sun)*aspect);
     }
     // 0.18 is the gray a camera aims for
     float follow=uAdapt>0.?exp2(clamp((log2(.18)-texelFetch(uEye,ivec2(0),0).r)*uAdapt,-2.,2.)):1.;

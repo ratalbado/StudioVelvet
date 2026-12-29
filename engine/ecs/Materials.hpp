@@ -11,7 +11,7 @@ namespace velvet {
 enum class MaterialPattern : int {
     Smooth = 0, Grass, Foliage, Sand, Dirt, Stone, Wood, Fabric, Brushed, Ice, Marble, Brick, Snow,
     Concrete, Rock, Planks, Cobble, Plate, Rust, Asphalt, Granite = 22,
-    Water = 20, Bubble = 21
+    Water = 20, Bubble = 21, Gel = 23
 };
 
 // One Enum.Material item with the values a Part gets when the material is chosen.

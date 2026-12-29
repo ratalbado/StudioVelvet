@@ -44,7 +44,7 @@ vec3 SkyColor(vec3 dir) {
     sky += uSunIntensity * uHaloIntensity * uHaloColor * exp(-6.5 * away) * smoothstep(-0.10, 0.02, dir.y);
 
     float daylightOnGround = 0.35 + 0.65 * clamp(uSunIntensity * max(uSunDir.y, 0.0) + 0.25, 0.0, 1.0);
-    return mix(sky, uGroundColor * daylightOnGround, 1.0 - exp(-9.0 * max(-dir.y, 0.0)));
+    return mix(sky, uGroundColor * daylightOnGround, 1.0 - exp(-9.0 * max(-dir.y - 0.05, 0.0)));
 }
 
 vec3 SunDisk(vec3 dir) {
@@ -65,7 +65,8 @@ float CloudShape(vec3 p, float height, float blur) {
     vec3 q = (p + vec3(uCloudWind.x, 0.0, uCloudWind.z) * 1000.0) * f;
     float wide = textureLod(uCloudNoise, vec3(q.xz * 0.21, 0.37), 0.0).a;
     float billow = textureLod(uCloudNoise, q, blur).r;
-    float cover = clamp(uCloudCoverage + (wide - 0.5) * 0.55, 0.0, 1.0);
+    float bank = uWaterLine.z * (smoothstep(4.0, 16.0, length(p.xz - uCamPos.xz) / max(uCloudShape.z, 50.0)) * 0.42 - 0.12); // More of them towards the horizon
+    float cover = clamp(uCloudCoverage + bank + (wide - 0.5) * 0.55, 0.0, 1.0);
     float limit = mix(0.70, 0.06, cover);
     float body = smoothstep(0.0, 0.12, height) * (1.0 - smoothstep(0.25 + 0.55 * wide, 1.05, height) * 0.8);
     return clamp((billow - limit - (1.0 - body) * 0.34) / (0.85 - limit), 0.0, 1.0) * smoothstep(0.0, 0.05, height) * (1.0 - smoothstep(0.9, 1.0, height));
@@ -138,9 +139,10 @@ vec4 MarchClouds(vec3 dir, int steps, float noise) {
     return vec4(light, hidden) * smoothstep(0.0, 0.045, dir.y);
 }
 
-vec3 SkyWithClouds(vec3 dir) {
+// In alpha: how much of it shows between the clouds
+vec4 SkyWithClouds(vec3 dir) {
     vec4 c = MarchClouds(dir, int(uScreenInfo.y * 0.5), 0.5);
-    return SkyColor(dir) * (1.0 - c.a) + c.rgb;
+    return vec4(SkyColor(dir) * (1.0 - c.a) + c.rgb, 1.0 - c.a);
 }
 
 // Shadows of the clouds, drifting over the land
@@ -152,9 +154,13 @@ float CloudShade(vec3 worldPos) {
 }
 
 // Reflections of the live sky, clouds, sun glow and ground, blurred by roughness
+vec3 WaterGlow(vec3 dir);
 vec3 Reflection(vec3 dir, float roughness) {
     float r = clamp(roughness, 0.0, 1.0);
-    return textureLod(uEnvCube, dir, sqrt(r) * 5.0 * smoothstep(0.0, 0.10, r)).rgb * uEnvironmentIntensity;
+    vec3 sky = textureLod(uEnvCube, dir, sqrt(r) * 5.0 * smoothstep(0.0, 0.10, r)).rgb;
+    // Under water the sky is only a round window overhead, and everything else is water
+    if (uUnderwaterDensity > 0.0) sky = mix(WaterGlow(dir) / (1.0 - 0.62 * dir.y), sky * 0.7, smoothstep(0.62 - 0.4 * r, 0.72 + 0.3 * r, dir.y));
+    return sky * uEnvironmentIntensity;
 }
 
 )GLSL" R"GLSL(// ------------------------------------------------------------ shadows ---
@@ -297,12 +303,28 @@ void MicroDetail(inout SurfaceData s, vec3 worldPos, float scale, float bump, fl
 
 // Dry and lush patches, dry and lush blades, never one flat green. `tone` is around 0, `open` how
 // much sky a spot sees, `blade` a random number of the blade, `wide` and `mid` are soft noise.
+vec3 GrassTinted(vec3 albedo) { // Lighting can make everything green greener, but not a lawn painted red
+    float green = smoothstep(0.0, 0.25, (albedo.g - max(albedo.r, albedo.b)) / max(albedo.g, 0.001));
+    return mix(albedo, uGrassTint * clamp(Luma(albedo) / 0.13, 0.55, 1.35), uGrassTintStrength * green);
+}
 vec3 GrassColor(vec3 albedo, float macro, float tone, float open, float blade, vec4 wide, float mid) {
+    albedo = GrassTinted(albedo);
     albedo *= clamp(1.0 + macro * tone, 0.30, 1.75) * mix(1.0, 0.42 + 0.86 * open, macro);
     float dry = smoothstep(0.46, 0.78, wide.g * 0.6 + mid * 0.4) * 0.6 + smoothstep(0.50, 0.95, blade) * 0.9;
     albedo = mix(albedo, albedo * vec3(1.55, 1.10, 0.75), macro * min(dry, 1.2) * 0.75);
     return mix(albedo, albedo * vec3(0.68, 0.92, 0.78), macro * smoothstep(0.55, 0.85, wide.b) * 0.6);
 }
+
+// Where real blades grow (Vegetation.cpp) the lawn below lies in their shade, and their roots have
+// the same color: 1 far away, where only the lawn is left.
+const float kGrassShade = 0.66;
+float GrassEnd() { return uModes.x < 1.5 || uGrassHeight <= 0.01 ? 0.0 : (uModes.x > 2.5 ? 32.0 : 20.0) * clamp(0.6 + uGrassHeight * 2.0, 0.7, 1.6); }
+float GrassStands(float away) { float end = GrassEnd(); return end > 0.0 ? 1.0 - smoothstep(end * 0.15, end * 0.85, away) : 0.0; }
+float LawnShade(vec3 worldPos, float up) { return mix(1.0, kGrassShade, GrassStands(distance(worldPos, uCamPos)) * smoothstep(0.6, 0.75, up)); }
+
+// How much sun shines through grass on ground that faces it by `facing`. Less and less where a hill
+// turns away from the sun, or its shadow would begin with a hard edge. Flat ground always gets all of it.
+float GrassGlow(float facing) { return smoothstep(0.0, clamp(uSunDir.y, 0.08, 0.35), facing); }
 
 // Damp ground around Terrain water: darker, smooth and coated
 void ApplyShoreline(inout SurfaceData s, vec3 worldPos) {
@@ -416,7 +438,56 @@ void EvaluateWaterImpacts(vec3 worldPos, out vec2 rippleSlope, out float impactF
     }
 }
 
-)GLSL" R"GLSL(// ------------------------------------------------------------ shading ---
+)GLSL" R"GLSL(// ------------------------------------------------------- under water ---
+
+vec3 SunInWater() { return -refract(-uSunDir, vec3(0.0, 1.0, 0.0), 1.0 / max(1.01, uWaterIOR)); } // Towards it
+vec3 WaterLoss() { return uUnderwaterDensity * (uAbsorption + 0.30); } // Per meter: red goes first, blue last
+float WaterDay() { return 0.10 + 0.90 * clamp(uSunIntensity * smoothstep(-0.05, 0.55, uSunDir.y), 0.0, 2.0); }
+
+// What is left of a color after `dist` meters of water, plus the light the water itself sends back on the way.
+// There is more light above than below, so looking up is bright and looking down a deep blue.
+vec3 WaterGlow(vec3 dir) { // Pale and bright towards the surface, a dark pure blue into the deep
+    float sun = max(dot(dir, SunInWater()), 0.0);
+    return pow(uUnderwaterColor, vec3(1.18 - 0.50 * dir.y)) * WaterDay() * exp(1.35 * dir.y) * (0.40 + 0.34 * sun * sun + 1.1 * pow(sun, 8.0));
+}
+vec3 ThroughWater(vec3 c, vec3 dir, float dist) {
+    vec3 loss = WaterLoss(), rate = loss * (1.0 - 0.62 * dir.y);
+    float deep = max(uWaterLine.x - uCamPos.y, 0.0);
+    return c * exp(-loss * dist) + WaterGlow(dir) * exp(-loss * 0.62 * deep) * loss / rate * (1.0 - exp(-rate * dist));
+}
+
+// The surface from below: a round window to the sky overhead and a mirror of the deep around it, broken up by waves
+vec3 WaterCeiling(vec3 p, vec3 dir, vec2 dx, vec2 dy) {
+    float t = uTime * max(abs(uCausticsShape.y), 0.15);
+    vec2 uv = p.xz * 0.085;
+    vec2 slope = WaterCurrent(uv, t, dx, dy) + 0.75 * WaterCurrent(uv * 0.31 + 0.4, t * 0.6, dx * 0.31, dy * 0.31) + 0.30 * WaterCurrent(uv * 3.3, t * 1.7, dx * 3.3, dy * 3.3);
+    float ior = max(1.01, uWaterIOR), rough = 0.055 + 0.225 * smoothstep(3.0, 60.0, distance(p, uCamPos)), spin = ScreenNoise() * 6.2831853;
+    vec3 loss = WaterLoss(), sum = vec3(0.0);
+    for (int i = 0; i < 8; ++i) { // Ripples too small to see blur what the big waves show
+        float turn = spin * 0.25 + float(i) * 0.7854;
+        vec2 ripple = vec2(cos(turn), sin(turn)) * rough * (0.5 + 0.5 * float(i & 1));
+        vec3 n = normalize(vec3(slope + ripple, -1.0 / (0.35 + 1.4 * uWaterShape.x)).xzy), out_ = refract(dir, n, ior), back = reflect(dir, n);
+        back.y = -abs(back.y);
+        vec3 deep = WaterGlow(back) * loss / (loss * (1.0 - 0.62 * back.y));
+        if (dot(out_, out_) < 0.5) { sum += deep; continue; }
+        float in_ = abs(dot(dir, n)), away = abs(dot(out_, n));
+        float a = (ior * in_ - away) / (ior * in_ + away), b = (in_ - ior * away) / (in_ + ior * away), mirror = 0.5 * (a * a + b * b);
+        out_.y = max(out_.y, 0.02);
+        out_ = normalize(out_);
+        float sun = max(dot(out_, uSunDir), 0.0);
+        sum += mix(SkyColor(out_) + uSunColor * uSunIntensity * (30.0 * pow(sun, 700.0) + 1.6 * pow(sun, 24.0)), deep, mirror);
+    }
+    return sum * 0.125;
+}
+vec3 WaterSky(vec3 dir) { // Instead of the sky
+    float t = max(uWaterLine.x - uCamPos.y, 0.0) / max(dir.y, 0.0001);
+    vec3 p = uCamPos + dir * t;
+    vec2 dx = dFdx(p.xz * 0.085), dy = dFdy(p.xz * 0.085);
+    if (dir.y < 0.004) return ThroughWater(vec3(0.0), dir, 2000.0);
+    return ThroughWater(WaterCeiling(p, dir, dx, dy), dir, t);
+}
+
+// ------------------------------------------------------------ shading ---
 
 float LampVisible(vec3 origin, vec3 segment) {
     for (int i = 0; i < uLightCounts.y; ++i) {
@@ -497,9 +568,9 @@ void LampLight(SurfaceData s, Shading k, vec3 worldPos, inout vec3 body, inout v
 }
 
 // Blades and leaves are smaller than most details, so their light is worked out at their corners:
-// `still` is always there, `sunny` only where the sun gets to (see PlantShadow).
+// `still` is always there, `sunny` only where the sun gets to (see PlantShadow). `wrap` as in OneLight.
 const vec3 kThroughLeaf = vec3(1.15, 1.25, 0.55);
-void PlantLight(SurfaceData s, vec3 worldPos, out vec3 still, out vec3 sunny) {
+void PlantLight(SurfaceData s, vec3 worldPos, float wrap, out vec3 still, out vec3 sunny) {
     Shading k;
     k.V = normalize(uCamPos - worldPos);
     k.ndv = clamp(abs(dot(s.normal, k.V)), 0.001, 1.0);
@@ -510,12 +581,17 @@ void PlantLight(SurfaceData s, vec3 worldPos, out vec3 still, out vec3 sunny) {
     k.tightness = 1.0;
     vec3 shine = vec3(0.0);
     sunny = still = vec3(0.0);
-    OneLight(s, k, uSunDir, uSunColor * uSunIntensity * PI, 1.0, 0.0, sunny, shine);
+    OneLight(s, k, uSunDir, uSunColor * uSunIntensity * PI, 1.0, wrap, sunny, shine);
     sunny = (sunny + shine + s.albedo * kThroughLeaf * uSunColor * uSunIntensity * s.through) * CloudShade(worldPos);
     shine = vec3(0.0);
+    if (uShadingBlend > 0.0) { // Cel bands do not go all the way to black in the shade
+        OneLight(s, k, uSunDir, uSunColor * uSunIntensity * PI, 0.0, wrap, still, shine);
+        still *= CloudShade(worldPos);
+        sunny = max(sunny - still, 0.0);
+    }
     LampLight(s, k, worldPos, still, shine);
     float up = clamp(reflect(-k.V, s.normal).y * 0.5 + 0.5, 0.0, 1.0);
-    still += shine + SkyLight(s.normal, 0.5) * (s.albedo * mix(uAOColor * 0.6, vec3(1.0), s.ao) + (0.02 + 0.25 * Pow5(1.0 - k.ndv)) * up * s.specular * s.ao);
+    still += shine + SkyLight(s.normal, 1.0 - 0.5 * clamp(dot(s.normal, uSunDir), 0.0, 1.0)) * (s.albedo * mix(uAOColor * 0.6, vec3(1.0), s.ao) + (0.02 + 0.25 * Pow5(1.0 - k.ndv)) * up * s.specular * s.ao);
 }
 float PlantShadow(vec3 worldPos) {
     int count = int(uModes.y + 0.5);
@@ -625,7 +701,11 @@ vec3 ApplyAtmosphere(vec3 c, vec3 worldPos) {
         vec3 glow = uSunScatterColor * uSunIntensity * pow(max(dot(-toCamera / max(dist, 0.001), uSunDir), 0.0), uFogShape.y);
         c = mix(c, uFogColor + glow, fog);
     }
-    if (uUnderwaterDensity > 0.0) c = mix(uUnderwaterColor, c, exp(-uAbsorption * uUnderwaterDensity * dist));
+    if (uUnderwaterDensity > 0.0) {
+        vec3 dir = -toCamera / max(dist, 0.001);
+        c *= exp(-WaterLoss() * 0.62 * max(uWaterLine.x - worldPos.y, 0.0)); // Down there it is darker, too
+        c = ThroughWater(c, dir, worldPos.y > uWaterLine.x ? min(dist, max(uWaterLine.x - uCamPos.y, 0.0) / max(dir.y, 0.0001)) : dist);
+    }
     return c;
 }
 )GLSL";

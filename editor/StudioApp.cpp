@@ -179,12 +179,14 @@ void StudioApp::BuildDefaultDockLayout(ImGuiID dockspaceId) {
 
     ImGuiID dockMain = dockspaceId;
     ImGuiID dockRight = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, 0.27f, nullptr, &dockMain);
+    const float vfxShare = std::clamp(440.0f * UiScale() / (ImGui::GetMainViewport()->Size.x * 0.73f), 0.3f, 0.5f);
+    ImGuiID dockVfx = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Right, vfxShare, nullptr, &dockMain); // Takes no room while it is closed
     ImGuiID dockBottom = ImGui::DockBuilderSplitNode(dockMain, ImGuiDir_Down, 0.25f, nullptr, &dockMain);
     ImGuiID dockRightBottom = ImGui::DockBuilderSplitNode(dockRight, ImGuiDir_Down, 0.62f, nullptr, &dockRight);
     ImGuiID dockBottomRight = ImGui::DockBuilderSplitNode(dockBottom, ImGuiDir_Right, 0.50f, nullptr, &dockBottom);
 
     ImGui::DockBuilderDockWindow("3D Viewport", dockMain);
-    ImGui::DockBuilderDockWindow("VFX Studio", dockMain);
+    ImGui::DockBuilderDockWindow("VFX Studio", dockVfx);
     ImGui::DockBuilderDockWindow("Explorer", dockRight);
     ImGui::DockBuilderDockWindow("Properties", dockRightBottom);
     ImGui::DockBuilderDockWindow("Asset Browser", dockBottom);

@@ -52,7 +52,7 @@ struct TweenPropertyTrack {
     std::string   attrName; // Used only for Attr* tracks
 
     // Used only for Field* tracks: which component, and where the value is inside it
-    uint8_t  fieldOwner  = 0; // 1 = Lighting, 2 = light, 3 = Part, 4 = Terrain
+    uint8_t  fieldOwner  = 0; // 1 = Lighting, 2 = light, 3 = Part, 4 = Terrain, 5 = VfxSystem
     uint32_t fieldOffset = 0;
     float    fieldMin = 0.0f, fieldMax = 0.0f;
     bool     isDirection = false, updatesSun = false;
@@ -89,7 +89,7 @@ public:
     TweenService() = default;
 
     // Finds a number or color/direction property of the target by its public name
-    // (every field of Lighting.inc, Light.inc and Surface.inc). False if there is none.
+    // (every field of Lighting.inc, Light.inc and Surface.inc, the look of a VfxSystem). False if there is none.
     static bool ResolveField(entt::registry& reg, entt::entity target, const char* name, TweenPropertyTrack& out);
 
     // Evaluates Roblox-exact easing curve for alpha in [0, 1].

@@ -59,6 +59,7 @@ template <class F> void Fields(F&& f, const VfxEmitterConfig*) {
 template <class F> void Fields(F&& f, const VfxSystemComponent*) {
 #define M(name) f(#name, &VfxSystemComponent::name)
     M(attachBone); M(localOffset); M(playing); M(looping); M(autoDestroy); M(duration); M(prewarm); M(seed);
+    M(sizeScale); M(speedScale); M(amountScale); M(brightness); M(tint); M(tintStrength); M(placeHeight);
     M(lodNear); M(lodFar); M(lodMinRate); M(hasTarget); M(target); M(emitters);
 #undef M
 }
@@ -209,7 +210,7 @@ private:
     static int Highest(VfxSpawnShape) { return 8; }
     static int Highest(VfxSubEmitterTrigger) { return 4; }
     static int Highest(VfxFacing) { return 1; }
-    static int Highest(VfxPath) { return 2; }
+    static int Highest(VfxPath) { return 3; }
     static int Highest(VfxLitStyle) { return 3; }
     static int Highest(VfxAnchorKind) { return 3; }
     static int Highest(VfxForceType) { return 7; }

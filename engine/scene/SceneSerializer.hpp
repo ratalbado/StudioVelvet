@@ -14,10 +14,14 @@ namespace velvet {
 struct JsonValue;
 bool DecodeLightingPreset(const std::string& json, LightingConfig& result);
 std::string EncodeLightingPreset(const LightingConfig& config);
+// Leaves only the settings that differ in both, for an undo step that does not touch the others
+void KeepLightingChanges(std::string& before, std::string& after);
 LightingConfig BlendLighting(const LightingConfig& from, const LightingConfig& to, float amount);
 LightingConfig BuiltinLighting(int index);
 // The looks have fog for a small baseplate, which would hide a whole terrain. Moves it back if there is one.
 bool FitFogToTerrain(const World& world, LightingConfig& lighting);
+// If and how high 3D grass grows is up to the scene. A look never changes it.
+void KeepGrass(const LightingConfig& scene, LightingConfig& look);
 inline constexpr const char* kPresetNames[]{"FrutigerAero","Aqua","Anime","Cyber","Sunset","Noir","Studio","Natural"};
 
 inline constexpr float kNearPlane = 0.1f, kFarPlane = 1500.0f; // Of the camera, in Studio and in games

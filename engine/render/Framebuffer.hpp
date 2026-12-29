@@ -39,6 +39,9 @@ public:
 
     void CopyDepthForSoftParticles() const;
 
+    // SceneRenderer::SkyCube(). Without it a lens flare does not know about clouds.
+    void UseSky(GLuint cube) { m_sky = cube; }
+
     // `vp` is the view-projection the frame was drawn with
     void ResolvePostProcess(
         const LightingComponent& l, const GraphicsSettings& graphics, const glm::mat4& vp, float seconds,
@@ -83,6 +86,7 @@ private:
     GLuint m_displayTex = 0;
 
     GLuint m_rayFbo = 0, m_rayTex = 0;
+    GLuint m_sky = 0;
     GLuint m_quadVao = 0;
     Shader m_brightDown, m_blurDown, m_blurUp, m_rays, m_composite, m_smooth;
     GLuint m_smoothFbo = 0, m_smoothTex = 0; // The finished picture before its edges are smoothed

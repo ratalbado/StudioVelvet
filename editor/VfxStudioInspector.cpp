@@ -26,7 +26,7 @@ static_assert(std::size(kModuleNames) == static_cast<size_t>(VfxModule::Count));
 constexpr const char* kRenderers[] = {"Sprite", "3D Mesh", "Ribbon Trail", "Ring / Shockwave", "Beam / Lightning"};
 constexpr const char* kBlends[] = {"Additive", "Alpha", "Premultiplied", "Soft Additive", "Multiply", "Distortion / Heat Haze"};
 constexpr const char* kShapes[] = {"Point", "Sphere", "Box", "Cone", "Torus / Ring", "Mesh Surface", "Hemisphere", "Skinned Bone", "Terrain Surface"};
-constexpr const char* kPaths[] = {"None", "Swing", "Spiral"};
+constexpr const char* kPaths[] = {"None", "Swing", "Spiral", "Waves"};
 constexpr const char* kFacings[] = {"Camera", "Fixed"};
 constexpr const char* kLitStyles[] = {"Like the Scene", "PBR", "Cel", "Iridescent"};
 constexpr const char* kAnchors[] = {"This Effect", "Target", "World Point", "Instance / Bone"};
@@ -58,6 +58,8 @@ std::string MeshName(const std::string& path) {
     if (path == "__rune__") return "Rune Disc";
     if (path == "__sphere__") return "Sphere";
     if (path == "__cube__") return "Cube";
+    if (path == "__cylinder__") return "Cylinder";
+    if (path == "__leaf__") return "Leaf";
     return AssetDisplayName(path);
 }
 
@@ -283,12 +285,22 @@ bool VfxStudioPanel::Anchor(const char* label, VfxAnchor& a, const char* help) {
 
 // ----------------------------------------------------------------- modules ---
 
-bool VfxStudioPanel::BeginModule(VfxModule module, const char* title, bool open) {
+bool VfxStudioPanel::BeginModule(VfxModule module, const char* title, const char* about) {
     const float s = UiScale(), size = ImGui::GetFrameHeight();
     VfxEmitterConfig& e = m_system->emitters[static_cast<size_t>(m_layer)];
     ImGui::PushID(static_cast<int>(module));
-    const bool shown = ImGui::CollapsingHeader(title, (open ? ImGuiTreeNodeFlags_DefaultOpen : 0) | ImGuiTreeNodeFlags_AllowOverlap);
+    bool& open = m_openModules[static_cast<size_t>(module)];
+    ImGui::SetNextItemOpen(open); // The same for all layers
+    const bool shown = open = ImGui::CollapsingHeader(title, ImGuiTreeNodeFlags_AllowOverlap);
     ImGui::OpenPopupOnItemClick("Module", ImGuiPopupFlags_MouseButtonRight);
+    const ImVec2 low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax(); // What it is for, in plain words
+    const float from = low.x + ImGui::GetTreeNodeToLabelSpacing() + ImGui::CalcTextSize(title, nullptr, true).x + 14.0f * s, to = high.x - size - 8.0f * s, y = low.y + ImGui::GetStyle().FramePadding.y;
+    if (to - from > 40.0f * s) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::RenderTextEllipsis(ImGui::GetWindowDrawList(), ImVec2(from, y), ImVec2(to, high.y), to, about, nullptr, nullptr);
+        ImGui::PopStyleColor();
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal) && ImGui::CalcTextSize(about).x > to - from) ImGui::SetTooltip("%s", about);
     ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - size - 2.0f * s);
     if (IconButton("More", Icon::More, "Copy, paste or reset")) ImGui::OpenPopup("Module");
     if (ImGui::BeginPopup("Module")) {
@@ -309,6 +321,16 @@ bool VfxStudioPanel::BeginModule(VfxModule module, const char* title, bool open)
     return false;
 }
 
+// Settings that few effects need. They show by themselves when one of them is used
+bool VfxStudioPanel::More(bool used) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    const bool open = ImGui::TreeNodeEx("More###Rare", ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_NoTreePushOnOpen | (used ? ImGuiTreeNodeFlags_DefaultOpen : 0));
+    ImGui::PopStyleColor();
+    return open;
+}
+
 void VfxStudioPanel::EndModule() {
     ImGui::EndTable();
     ImGui::PopID();
@@ -318,34 +340,32 @@ void VfxStudioPanel::EndModule() {
 void VfxStudioPanel::DrawInspector() {
     if (m_system->emitters.empty()) { ImGui::TextDisabled("This effect has no layers yet."); return; }
     VfxEmitterConfig& e = m_system->emitters[static_cast<size_t>(m_layer)];
-    ImGui::PushID(m_layer);
     ImGui::PushFont(m_app->m_fonts.bold, 0.0f);
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(e.name.c_str());
     ImGui::PopFont();
     if (ImGui::BeginChild("Modules", ImVec2(0.0f, 0.0f))) {
-        if (BeginModule(VfxModule::Renderer, "Renderer", true)) { DrawRenderer(e); EndModule(); }
-        if (BeginModule(VfxModule::Spawn, "Spawn", true)) { DrawSpawn(e); EndModule(); }
-        if (BeginModule(VfxModule::Shape, "Shape & Path", false)) { DrawShape(e); EndModule(); }
-        if (BeginModule(VfxModule::Start, "Start of a Particle", true)) { DrawStart(e); EndModule(); }
-        if (BeginModule(VfxModule::Color, "Color over Life", true)) { DrawColor(e); EndModule(); }
-        if (BeginModule(VfxModule::Material, "Material", true)) { DrawMaterial(e); EndModule(); }
-        if (BeginModule(VfxModule::Values, "Values over Life", false)) { DrawValues(e); EndModule(); }
-        if (BeginModule(VfxModule::Forces, e.forces.empty() ? "Forces###Forces" : ("Forces (" + std::to_string(e.forces.size()) + ")###Forces").c_str(), true)) { DrawForces(e); EndModule(); }
-        if (BeginModule(VfxModule::SubEmitters, e.subEmitters.empty() ? "Sub-Emitters###Subs" : ("Sub-Emitters (" + std::to_string(e.subEmitters.size()) + ")###Subs").c_str(), false)) { DrawSubEmitters(e); EndModule(); }
-        if (BeginModule(VfxModule::Parameters, "Script Parameters", false)) { DrawParameters(e); EndModule(); }
+        ImGui::PushID(m_layer);
+        const auto counted = [](const char* title, size_t count, const char* id) { return count ? std::string(title) + " (" + std::to_string(count) + ")" + id : std::string(title) + id; };
+        if (BeginModule(VfxModule::Spawn, "Spawn", "How many and how often")) { DrawSpawn(e); EndModule(); }
+        if (BeginModule(VfxModule::Start, "Start of a Particle", "How big, how fast and how long it lives")) { DrawStart(e); EndModule(); }
+        if (BeginModule(VfxModule::Color, "Color over Life", "From its first moment to its last")) { DrawColor(e); EndModule(); }
+        if (BeginModule(VfxModule::Shape, "Shape & Path", "Where they start")) { DrawShape(e); EndModule(); }
+        if (BeginModule(VfxModule::Renderer, "Renderer", "What one of them looks like")) { DrawRenderer(e); EndModule(); }
+        if (BeginModule(VfxModule::Material, "Material", "How it glows, its pictures and holes")) { DrawMaterial(e); EndModule(); }
+        if (BeginModule(VfxModule::Values, "Values over Life", "What changes while it lives")) { DrawValues(e); EndModule(); }
+        if (BeginModule(VfxModule::Forces, counted("Forces", e.forces.size(), "###Forces").c_str(), "What moves them: gravity, wind, swirls")) { DrawForces(e); EndModule(); }
+        if (BeginModule(VfxModule::SubEmitters, counted("Sub-Emitters", e.subEmitters.size(), "###Subs").c_str(), "Starts another layer where these are")) { DrawSubEmitters(e); EndModule(); }
+        if (BeginModule(VfxModule::Parameters, "Script Parameters", "Names that scripts can change")) { DrawParameters(e); EndModule(); }
+        ImGui::PopID();
     }
     ImGui::EndChild();
-    ImGui::PopID();
 }
 
 void VfxStudioPanel::DrawSpawn(VfxEmitterConfig& e) {
     const float s = UiScale();
     Float("Rate", e.spawnRate, 0.5f, 0.0f, 5000.0f, "%.1f per s", "Particles per second");
-    Float("Per Stud Moved", e.spawnPerMeter, 0.05f, 0.0f, 100.0f, "%.2f", "Particles for each stud the effect moves");
-    Int("Max Particles", e.maxParticles, 1, kVfxMaxLayerParticles, "Memory is reserved for this many. When full, nothing new spawns");
     Float("Start Delay", e.startDelay, 0.01f, 0.0f, 60.0f, "%.2f s");
-    Float("Emit For", e.emitTime, 0.01f, 0.0f, 60.0f, e.emitTime > 0.0f ? "%.2f s" : "whole duration");
 
     Label("Bursts", "Many particles at one moment");
     if (ImGui::Button("Add Burst", ImVec2(-1.0f, 0.0f))) {
@@ -383,6 +403,10 @@ void VfxStudioPanel::DrawSpawn(VfxEmitterConfig& e) {
         ImGui::PopID();
     }
     if (remove >= 0) { Edit("Remove Burst"); e.bursts.erase(e.bursts.begin() + remove); }
+    if (!More(e.spawnPerMeter > 0.0f || e.emitTime > 0.0f)) return;
+    Int("Max Particles", e.maxParticles, 1, kVfxMaxLayerParticles, "Memory is reserved for this many. When full, nothing new spawns");
+    Float("Per Stud Moved", e.spawnPerMeter, 0.05f, 0.0f, 100.0f, "%.2f", "Particles for each stud the effect moves");
+    Float("Emit For", e.emitTime, 0.01f, 0.0f, 60.0f, e.emitTime > 0.0f ? "%.2f s" : "whole duration");
 }
 
 void VfxStudioPanel::DrawShape(VfxEmitterConfig& e) {
@@ -397,7 +421,7 @@ void VfxStudioPanel::DrawShape(VfxEmitterConfig& e) {
     if (shape == VfxSpawnShape::MeshSurface) MeshField("Mesh", e.shapeMeshPath, false);
     if (shape == VfxSpawnShape::SkinnedBone) {
         World& w = m_app->ActiveWorld();
-        const entt::entity owner = e.origin.kind == VfxAnchorKind::Instance ? w.FindByUuid(e.origin.instance) : w.Registry().get<HierarchyComponent>(m_entity).parent;
+        const entt::entity owner = e.origin.kind == VfxAnchorKind::Instance ? w.FindByUuid(e.origin.instance) : m_entity != entt::null ? w.Registry().get<HierarchyComponent>(m_entity).parent : entt::null;
         const auto bones = w.IsValid(owner) ? m_app->m_anim.GetBoneNames(w, owner) : std::vector<std::string>{};
         Label("Bone", "Of the MeshPart this effect is in, or of the Instance chosen in Place");
         bool picked = false;
@@ -410,15 +434,16 @@ void VfxStudioPanel::DrawShape(VfxEmitterConfig& e) {
         Done(picked, "Bone");
     }
     if (shape != VfxSpawnShape::Point) Bool("Fly Outward", e.shapeNormalDir, "Away from the surface instead of along Direction");
-    Anchor("Place", e.origin, "Where the shape is");
     Choice("Path", e.path, kPaths, "Moves the place where it spawns, so trails work on an effect that stands still");
     if (e.path != VfxPath::None) {
         Float("  Radius", e.pathRadius, 0.02f, 0.0f, 200.0f);
         Float(e.path == VfxPath::Swing ? "  Angle" : "  Turn Speed", e.pathAngle, 1.0f, -3600.0f, 3600.0f, e.path == VfxPath::Swing ? "%.0f\xC2\xB0" : "%.0f\xC2\xB0 per s");
         if (e.path == VfxPath::Swing) Float("  Time", e.pathTime, 0.005f, 0.01f, 30.0f, "%.2f s");
+        else if (e.path == VfxPath::Waves) Float("  Wave Height", e.pathRise, 0.02f, -100.0f, 100.0f, "%.2f");
         else Float("  Rise", e.pathRise, 0.02f, -100.0f, 100.0f, "%.2f per s");
         Vec3("  Tilt", e.pathTilt, 1.0f, "In degrees");
     }
+    if (More(!(e.origin == VfxAnchor{}))) Anchor("Place", e.origin, "Where the shape is");
 }
 
 void VfxStudioPanel::DrawStart(VfxEmitterConfig& e) {
@@ -428,9 +453,6 @@ void VfxStudioPanel::DrawStart(VfxEmitterConfig& e) {
     Range("Speed", e.speedMin, e.speedMax, 0.03f, -200.0f, 200.0f);
     Vec3("Direction", e.baseDirection, 0.01f);
     Float("Spread", e.dirSpreadDeg, 0.5f, 0.0f, 180.0f, "%.0f\xC2\xB0", "180 = every direction");
-    Float("Inherit Velocity", e.inheritVelocity, 0.005f, -2.0f, 2.0f, "%.2f", "Part of the speed the effect itself moves with");
-    Bool("Move with Effect", e.localSpace, "Living particles stay attached to the effect");
-    Bool("Lie on Surface", e.alignToNormal, "Turned like the surface they spawn on");
     const bool flat = e.rendererType == VfxRendererType::Sprite && e.facing == VfxFacing::Camera;
     if (flat) {
         Range("Rotation", e.rotationMin.z, e.rotationMax.z, 1.0f, -360.0f, 360.0f, "%.0f\xC2\xB0");
@@ -441,6 +463,10 @@ void VfxStudioPanel::DrawStart(VfxEmitterConfig& e) {
         Vec3("Spin Min", e.angVelMin, 2.0f, "Degrees per second");
         Vec3("Spin Max", e.angVelMax, 2.0f, "Degrees per second");
     }
+    if (!More(e.inheritVelocity != 0.0f || e.localSpace || e.alignToNormal)) return;
+    Float("Inherit Velocity", e.inheritVelocity, 0.005f, -2.0f, 2.0f, "%.2f", "Part of the speed the effect itself moves with");
+    Bool("Move with Effect", e.localSpace, "Living particles stay attached to the effect");
+    Bool("Lie on Surface", e.alignToNormal, "Turned like the surface they spawn on");
 }
 
 void VfxStudioPanel::DrawRenderer(VfxEmitterConfig& e) {
@@ -451,6 +477,7 @@ void VfxStudioPanel::DrawRenderer(VfxEmitterConfig& e) {
             Choice("Facing", e.facing, kFacings, "Fixed: lies flat, turned by its rotation");
             Bool("Stretch by Speed", e.velocityAligned);
             if (e.velocityAligned) Float("  Amount", e.stretchFactor, 0.005f, 0.0f, 10.0f);
+            if (!More(e.flipbookCols * e.flipbookRows > 1)) break;
             Int("Flipbook Columns", e.flipbookCols, 1, 64);
             Int("Flipbook Rows", e.flipbookRows, 1, 64);
             if (e.flipbookCols * e.flipbookRows > 1) {
@@ -463,6 +490,7 @@ void VfxStudioPanel::DrawRenderer(VfxEmitterConfig& e) {
         case VfxRendererType::Mesh:
             MeshField("Mesh", e.meshPath, true);
             Bool("Stretch by Speed", e.velocityAligned, "Points along its movement");
+            if (!More(false)) break;
             Bool("Solid", e.depthWrite, "Hides what is behind it");
             Bool("Sort by Distance", e.sortParticles);
             break;
@@ -470,6 +498,7 @@ void VfxStudioPanel::DrawRenderer(VfxEmitterConfig& e) {
             Float("Width", e.ribbonWidth, 0.005f, 0.0f, 100.0f, "%.2f", "Size over Life and Scale X change it along the trail");
             Float("Pointed Ends", e.ribbonTaper, 0.005f, 0.0f, 0.5f, "%.2f");
             Int("Ribbons", e.strands, 1, 16, "Side by side around the path");
+            if (!More(e.ribbonUseCustomAxis)) break;
             Bool("Own Axis", e.ribbonUseCustomAxis, "Lies along an axis instead of facing the camera");
             if (e.ribbonUseCustomAxis) Vec3("  Axis", e.ribbonCustomAxis, 0.01f);
             Int("Max Points", e.ribbonMaxPoints, 4, 512);
@@ -486,14 +515,15 @@ void VfxStudioPanel::DrawRenderer(VfxEmitterConfig& e) {
             Anchor("To", e.beamEnd);
             Float("Width", e.ribbonWidth, 0.005f, 0.0f, 100.0f);
             Bool("Always On", e.beamContinuous, "Off: one bolt for each particle that spawns");
-            Int("Segments", e.beamSegments, 2, 128);
             Float("Noise", e.beamNoise, 0.01f, 0.0f, 50.0f, "%.2f studs", "How far it strays from the straight line");
-            Float("Bends", e.beamNoiseFrequency, 0.01f, 0.01f, 20.0f, "%.2f per stud");
             Float("Jagged", e.beamJagged, 0.005f, 0.0f, 1.0f, "%.2f", "0 = flowing energy, 1 = lightning");
-            Float("Flicker", e.beamFlicker, 0.1f, 0.0f, 60.0f, "%.0f per s", "New shapes per second");
-            Float("Arc", e.beamArc, 0.02f, -100.0f, 100.0f, "%.2f studs", "Lifts the middle");
             Int("Branches", e.beamBranches, 0, 16);
             if (e.beamBranches > 0) Float("  Length", e.beamBranchLength, 0.005f, 0.05f, 1.0f);
+            if (!More(false)) break;
+            Float("Arc", e.beamArc, 0.02f, -100.0f, 100.0f, "%.2f studs", "Lifts the middle");
+            Float("Flicker", e.beamFlicker, 0.1f, 0.0f, 60.0f, "%.0f per s", "New shapes per second");
+            Float("Bends", e.beamNoiseFrequency, 0.01f, 0.01f, 20.0f, "%.2f per stud");
+            Int("Segments", e.beamSegments, 2, 128);
             Float("Texture Repeat", e.ribbonUvTile, 0.01f, 0.0f, 50.0f, "%.2f per stud");
             break;
     }
@@ -504,23 +534,6 @@ void VfxStudioPanel::DrawMaterial(VfxEmitterConfig& e) {
     if (e.blendMode != VfxBlendMode::Multiply && e.blendMode != VfxBlendMode::Distortion)
         Float("Glow", e.emissiveBoost, 0.02f, 0.0f, 50.0f, "%.2fx", "Brightness of its own light. Above 1 feeds Bloom");
     Texture("Main Texture", e.texturePath, "Color and alpha");
-    Texture("Dissolve Noise", e.noiseTexPath, "Without one, noise is calculated");
-    Texture("Distortion", e.distortionTexPath, "Red and green push the other textures around");
-    Texture("Color Ramp", e.rampTexPath, "Brightness from left to right, life from bottom to top");
-    Bool("Polar Coordinates", e.polarUv, "Wraps the textures around the middle");
-    Vec2("Tiling", e.uvTile, 0.01f);
-    Vec2("Scroll", e.uvScroll, 0.01f, "Per second");
-    Float(e.blendMode == VfxBlendMode::Distortion ? "Heat Haze" : "Distortion Amount", e.distortionStrength, 0.001f, 0.0f, 2.0f, "%.3f");
-    Bool("Dissolve", e.dissolveEnabled, "Eats holes into it, by Dissolve over Life and Erosion Threshold");
-    if (e.dissolveEnabled || e.distortionStrength > 0.0f) {
-        Float("  Noise Scale", e.noiseScale, 0.01f, 0.01f, 50.0f);
-        Vec2("  Noise Scroll", e.noiseScroll, 0.01f, "Per second");
-    }
-    if (e.dissolveEnabled) {
-        Float("  Edge Width", e.dissolveEdgeWidth, 0.002f, 0.0f, 1.0f);
-        Label("  Edge Color");
-        Done(ImGui::ColorEdit3("##v", &e.dissolveEdgeColor.x, ImGuiColorEditFlags_NoInputs), "Edge Color");
-    }
     if (Bool("Lit Particles", e.litParticles, "Lit by the sun, sky and lamps of the scene") && e.litParticles) e.emissiveBoost = 0.0f;
     if (e.litParticles) {
         Choice("  Shading", e.litStyle, kLitStyles);
@@ -528,7 +541,24 @@ void VfxStudioPanel::DrawMaterial(VfxEmitterConfig& e) {
         Float("  Metallic", e.metallic, 0.004f, 0.0f, 1.0f);
     }
     if (e.litParticles || (e.rendererType == VfxRendererType::Sprite && e.proceduralShape == 5)) Float("  Iridescence", e.iridescence, 0.004f, 0.0f, 1.0f, "%.2f", "Colors of a soap film");
-
+    Bool("Dissolve", e.dissolveEnabled, "Eats holes into it, by Dissolve over Life and Erosion Threshold");
+    if (e.dissolveEnabled) {
+        Float("  Edge Width", e.dissolveEdgeWidth, 0.002f, 0.0f, 1.0f);
+        Label("  Edge Color");
+        Done(ImGui::ColorEdit3("##v", &e.dissolveEdgeColor.x, ImGuiColorEditFlags_NoInputs), "Edge Color");
+    }
+    Float(e.blendMode == VfxBlendMode::Distortion ? "Heat Haze" : "Distortion Amount", e.distortionStrength, 0.001f, 0.0f, 2.0f, "%.3f", "How far the picture is pushed around");
+    if (e.dissolveEnabled || e.distortionStrength > 0.0f) {
+        Float("  Noise Scale", e.noiseScale, 0.01f, 0.01f, 50.0f);
+        Vec2("  Noise Scroll", e.noiseScroll, 0.01f, "Per second");
+    }
+    if (!More(!e.noiseTexPath.empty() || !e.distortionTexPath.empty() || !e.rampTexPath.empty() || !e.customFragPath.empty() || e.polarUv || e.uvTile != glm::vec2(1.0f) || e.uvScroll != glm::vec2(0.0f))) return;
+    Texture("Dissolve Noise", e.noiseTexPath, "Without one, noise is calculated");
+    Texture("Distortion", e.distortionTexPath, "Red and green push the other textures around");
+    Texture("Color Ramp", e.rampTexPath, "Brightness from left to right, life from bottom to top");
+    Bool("Polar Coordinates", e.polarUv, "Wraps the textures around the middle");
+    Vec2("Tiling", e.uvTile, 0.01f);
+    Vec2("Scroll", e.uvScroll, 0.01f, "Per second");
     Label("Own Shader", "A .frag file that draws this layer. Saved changes show at once");
     Done(m_app->DrawAssetPicker(e.customFragPath, AssetKind::Shader), "Own Shader");
     if (e.customFragPath.empty() && m_app->m_project.IsOpen()) {
@@ -578,7 +608,7 @@ void VfxStudioPanel::DrawValues(VfxEmitterConfig& e) {
     if (e.dissolveEnabled) curve("Dissolve over Life", e.dissolveOverLife, {CurveKind::Dissolve, 0});
     for (size_t i = 0; i < kVfxPropertyCount; ++i) {
         const VfxPropertyInfo& info = GetVfxPropertyInfo(static_cast<VfxProperty>(i));
-        Value(info.name, e.properties.values[i], info.low, info.high, {CurveKind::Property, static_cast<int>(i)}, info.help);
+        Value(VfxDisplayName(info.name).c_str(), e.properties.values[i], info.low, info.high, {CurveKind::Property, static_cast<int>(i)}, info.help);
     }
 }
 
@@ -734,6 +764,14 @@ void VfxStudioPanel::DrawSystemSettings() {
         VfxSystemComponent& c = *m_system;
         Bool("Looping", c.looping);
         Float("Duration", c.duration, 0.02f, 0.05f, 120.0f, "%.2f s");
+        Float("Size", c.sizeScale, 0.005f, 0.05f, 20.0f, "%.2fx", "Of the whole effect, whatever its layers say");
+        Float("Speed", c.speedScale, 0.005f, 0.0f, 10.0f, "%.2fx", "How fast its time runs");
+        Float("Amount", c.amountScale, 0.005f, 0.0f, 20.0f, "%.2fx", "Particles, ribbons and lightning bolts");
+        Float("Brightness", c.brightness, 0.005f, 0.0f, 20.0f, "%.2fx");
+        Label("Tint", "All colors turn into this one, white-hot and gray parts stay as they are");
+        if (Done(ImGui::ColorEdit3("##v", &c.tint.x, ImGuiColorEditFlags_NoInputs), "Tint") && c.tintStrength == 0.0f) c.tintStrength = 1.0f;
+        Float("  Strength", c.tintStrength, 0.004f, 0.0f, 1.0f, c.tintStrength > 0.0f ? "%.2f" : "off");
+        if (!More(c.hasTarget || c.localOffset != glm::vec3(0.0f))) { ImGui::EndTable(); ImGui::EndChild(); return; }
         Float("Prewarm", c.prewarm, 0.02f, 0.0f, 20.0f, "%.2f s", "Seconds already gone when it first appears");
         int seed = static_cast<int>(c.seed & 0x7FFFFFFFu);
         Label("Seed", "The same number gives the same effect every time. 0 = different for every Instance");
@@ -743,6 +781,7 @@ void VfxStudioPanel::DrawSystemSettings() {
         if (c.hasTarget) {
             Anchor("  Follows", c.target);
         }
+        Float("Height", c.placeHeight, 0.02f, 0.0f, 50.0f, c.placeHeight > 0.0f ? "%.2f studs" : "automatic", "Above the ground when it is put into a scene");
         Float("Full Until", c.lodNear, 0.5f, 0.0f, 5000.0f, "%.0f studs", "Farther away, fewer particles spawn");
         Float("Fewest From", c.lodFar, 0.5f, 0.0f, 5000.0f, "%.0f studs");
         Float("Fewest", c.lodMinRate, 0.004f, 0.0f, 1.0f, "%.2f", "Part of the particles that still spawn at that distance");
@@ -764,7 +803,7 @@ VfxCurve* VfxStudioPanel::PickedCurve(CurvePick pick, float& low, float& high, s
             VfxValue& v = e.properties[static_cast<VfxProperty>(std::clamp(pick.index, 0, static_cast<int>(kVfxPropertyCount) - 1))];
             low = info.low;
             high = info.high;
-            name = info.name;
+            name = VfxDisplayName(info.name);
             return v.mode == VfxValueMode::Curve ? &v.curve : nullptr;
         }
         case CurveKind::Force: {

@@ -40,6 +40,7 @@ void StudioApp::BeginPropertyEdit() {
     m_undo.Begin("Edit", m_selection.Uuids());
     for (const entt::entity e : m_selection.Entities(m_editWorld)) if (!LockedByTeammate(e)) m_undo.Track(m_editWorld, m_editWorld.GetUuid(e));
     if (m_editWorld.IsValid(m_activeScript) && !LockedByTeammate(m_activeScript)) m_undo.Track(m_editWorld, m_editWorld.GetUuid(m_activeScript));
+    if (const entt::entity lighting = m_editWorld.GetLighting(); m_showLighting && !LockedByTeammate(lighting)) m_undo.Track(m_editWorld, m_editWorld.GetUuid(lighting));
 }
 
 void StudioApp::EndPropertyEdit() {

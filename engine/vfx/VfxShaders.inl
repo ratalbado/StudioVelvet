@@ -167,6 +167,8 @@ uniform float uDistortion;
 uniform int   uBlend;
 uniform vec4  uMaterial;     // Roughness, metallic, iridescence, glow
 uniform float uCullBack;
+uniform vec4  uTint;         // The new color and how much of it, see vfx::Tint
+uniform float uTintLeast;
 
 float VfxHash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -185,6 +187,15 @@ float VfxFbm(vec2 p) {
         a *= 0.5;
     }
     return v;
+}
+// Changes the hue and leaves white-hot and gray parts alone, like vfx::Retint
+vec3 Retint(vec3 c) {
+    float high = max(c.r, max(c.g, c.b));
+    if (uTint.a <= 0.0 || high < 0.00001) return c;
+    float hot = clamp((min(c.r, c.g) - c.b) / high, 0.0, 1.0);
+    float gray = 1.0 - (high - min(c.r, min(c.g, c.b))) / high * (1.0 - 0.35 * hot);
+    float color = max(1.0 - gray * mix(1.0, gray, min(high, 1.0)), uTintLeast);
+    return mix(c, high * mix(vec3(1.0), uTint.rgb, color), uTint.a);
 }
 float VfxEyeDepth(float z) { return uDepthShape.y / min(-0.000001, z * 2.0 - 1.0 + uDepthShape.x); }
 float Line(float d, float width) { return 1.0 - smoothstep(width * 0.4, width, abs(d)); }
@@ -223,8 +234,17 @@ vec4 ProceduralSprite(vec2 uv, vec2 moved) {
         vec2 p = vec2(c.x, c.y * 0.8) * 1.5 + vSeed * 23.0;
         float n = VfxFbm(p + vec2(0.0, -uVfxTime * 1.7) + 0.7 * VfxNoise(p * 1.7 - uVfxTime));
         float m = 1.0 - r - (1.0 - n) * (0.35 + 0.55 * vAge01);
-        float body = smoothstep(0.0, 0.16, m), hot = smoothstep(0.10, 0.55, m);
-        return vec4(mix(vec3(0.75, 0.42, 0.30), vec3(1.6, 1.45, 1.2), hot), body);
+        float body = smoothstep(0.0, 0.34, m), hot = smoothstep(0.04, 0.55, m);
+        return vec4(mix(vec3(0.85, 0.50, 0.30), vec3(1.6, 1.45, 1.2), hot), body * (0.55 + 0.45 * body));
+    }
+    if (uProceduralShape == 11) { // One flame: wide below, its tip sways and frays
+        float y = uv.y, t = uVfxTime, sway = VfxNoise(vec2(vSeed * 31.0, y * 1.3 - t * 1.6)) - 0.5;
+        float x = c.x + sway * 1.1 * y * y;
+        float wide = 0.92 * sqrt(clamp(y * 4.5, 0.0, 1.0)) * pow(max(1.0 - y, 0.0), 0.72);
+        float n = VfxFbm(vec2(x * 1.9, y * 1.5 - t * 1.5) + vSeed * 23.0);
+        float m = 1.0 - abs(x) / max(wide, 0.03) - (1.0 - n) * (0.20 + 0.95 * y + 0.5 * vAge01);
+        float body = smoothstep(0.0, 0.60, m), hot = smoothstep(0.10, 0.95, m) * (1.0 - 0.65 * y);
+        return vec4(mix(vec3(0.95, 0.55, 0.32), vec3(1.7, 1.5, 1.2), hot), body);
     }
     if (uProceduralShape == 7) { // Magic circle
         c *= 1.14;
@@ -244,6 +264,10 @@ vec4 ProceduralSprite(vec2 uv, vec2 moved) {
         float a = atan(c.y, c.x), n = VfxNoise(vec2(a * 2.0, r * 3.0) + vSeed * 9.0);
         float arms = 0.5 + 0.5 * sin(a * 3.0 - log(max(r, 0.02)) * 5.5 + n * 1.6);
         return vec4(vec3(1.0 + arms * arms * 0.6), pow(arms, 2.2) * smoothstep(1.0, 0.55, r) * smoothstep(0.02, 0.22, r));
+    }
+    if (uProceduralShape == 10) { // A light far out of focus: even inside, a little brighter at its rim
+        float soft = 0.05 + fwidth(r);
+        return vec4(vec3(1.0), (1.0 - smoothstep(1.0 - soft, 1.0, r)) * (0.70 + 0.30 * smoothstep(0.72, 0.93, r)));
     }
     if (uProceduralShape == 9) return vec4(vec3(1.0), 1.0 - smoothstep(1.0 - fwidth(r) * 1.5, 1.0, r));
     float m = max(0.0, 1.0 - r);
@@ -278,6 +302,7 @@ vec4 ProceduralSurface(vec2 uv, vec2 moved) {
 const char* const kVfxFragMain = R"GLSL(
 #if VFX_LIT
 uniform vec2 uLit; // 1 = soft puff; cel shading, below 0 as the scene has it
+uniform float uLitBrightness;
 
 // Thick smoke: light wraps around it and shines through its thin parts
 vec3 ShadePuff(vec3 albedo, vec3 N, float cover) {
@@ -330,7 +355,7 @@ void main() {
         float bright = dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722)) * tex.a;
         tex.rgb = texture(uRampTex, vec2(clamp(bright, 0.01, 0.99), clamp(vAge01, 0.01, 0.99))).rgb;
     }
-    vec3 rgb = color.rgb * tex.rgb;
+    vec3 rgb = Retint(color.rgb * tex.rgb);
     float alpha = color.a * tex.a;
     vec3 burn = vec3(0.0);
 
@@ -389,6 +414,7 @@ void main() {
             vec3 V = normalize(uCamPos - vWorldPos);
             float ndv = clamp(dot(N, V), 0.0, 1.0), rim = pow(1.0 - ndv, 2.6);
             vec3 film = mix(vec3(1.0), ThinFilm(ndv, 2.2 + 1.3 * VfxNoise(centered * 1.6 + vSeed * 11.0 + vec2(uVfxTime * 0.12, uVfxTime * 0.07)) + centered.y * 0.5), uMaterial.z);
+            film = mix(film, dot(film, vec3(0.45)) * uTint.rgb, 0.6 * uTint.a); // Its highlights stay white
             vec3 sky = Reflection(reflect(-V, N), max(uMaterial.x, 0.121));
             vec3 back = Reflection(reflect(-V, normalize(N * vec3(-1.0, -1.0, -1.0) + 2.0 * V * ndv)), 0.2); // The far wall mirrors upside down
             float sheen = 0.05 + 0.95 * rim;
@@ -401,14 +427,14 @@ void main() {
             light = (sky * sheen * 1.25 + back * rim * 0.45) * film * (rgb / over);
             light += film * rgb * rim * 0.30 * (uAmbientColor + uSkyAmbientColor * uBounceIntensity + uSunColor * uSunIntensity * 0.25);
             light += (min(glint * 5.0, 9.0) * uSunColor + window * 0.55 * max(sky, vec3(0.35))) * uSunIntensity;
-            light = ApplyAtmosphere(light, vWorldPos) - ApplyAtmosphere(vec3(0.0), vWorldPos);
+            light = ApplyAtmosphere(light * uLitBrightness, vWorldPos) - ApplyAtmosphere(vec3(0.0), vWorldPos);
             float cover = clamp(0.03 + 0.42 * rim + 0.3 * window, 0.0, 1.0) * alpha;
             FragColor = uBlend == 2 ? vec4(light * alpha + burn * alpha, cover) : vec4(light / max(cover / max(alpha, 0.001), 0.08) + burn, cover);
             return;
         }
         light = ShadeSurface(s, vWorldPos);
     }
-    light += rgb * uMaterial.w + burn;
+    light = light * uLitBrightness + rgb * uMaterial.w + burn;
 #else
     if (ball) { // Glowing rim of a bubble or a force field
         float rim = pow(1.0 - bulge, 1.8);

@@ -74,6 +74,7 @@ struct FrameData {
     float quality = 3, cascades = 2, cloudSteps = 32;
     float cascadeSplit = 35, shadowEnd = 160, cascadeTexel[2]{0.02f, 0.1f};
     float causticsTop = 0;             // Highest point the water light reaches
+    float waterLine = 0;               // Where the surface is, seen from under water
     float wetLevel = 0; bool wetEnabled = false; // Terrain water
     bool panorama = false, aoReady = false;
     glm::mat4 cascadeMatrix[2]{glm::mat4(1), glm::mat4(1)};

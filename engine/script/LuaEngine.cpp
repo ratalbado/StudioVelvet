@@ -1307,6 +1307,8 @@ int TweenService_Create(lua_State* L) {
     cfg.delayTime       = std::max(0.0f, ti->delayTime);
 
     std::vector<TweenPropertyTrack> tracks;
+    const auto* vfx = world->Registry().try_get<VfxSystemComponent>(target);
+    bool tint = false, strength = false; // Of an effect
     lua_pushnil(L);
     while (lua_next(L, 4) != 0) {
         if (lua_type(L, -2) != LUA_TSTRING) {
@@ -1340,11 +1342,13 @@ int TweenService_Create(lua_State* L) {
             trk.qGoal  = glm::normalize(glm::quat_cast(glm::mat3(cf)));
             tracks.push_back(std::move(trk));
         }
-        else if (std::strcmp(prop, "Size") == 0)              makeVec3(TweenPropKind::Size);
+        else if (std::strcmp(prop, "Size") == 0 && !vfx)      makeVec3(TweenPropKind::Size);
         else if (std::strcmp(prop, "Color") == 0 && world->Registry().all_of<PartComponent>(target)) makeColor3(TweenPropKind::Color);
         else if (std::strcmp(prop, "Volume") == 0)            makeFloat(TweenPropKind::Volume);
         else if (std::strcmp(prop, "Pitch") == 0)             makeFloat(TweenPropKind::Pitch);
         else if (TweenService::ResolveField(world->Registry(), target, prop, trk)) {
+            tint |= vfx && std::strcmp(prop, "Tint") == 0;
+            strength |= vfx && std::strcmp(prop, "TintStrength") == 0;
             if (trk.kind == TweenPropKind::FieldNumber) {
                 const float goal = static_cast<float>(luaL_checknumber(L, -1));
                 trk.fGoal = trk.isInverted ? 1.0f - goal : goal;
@@ -1381,6 +1385,10 @@ int TweenService_Create(lua_State* L) {
         }
 
         lua_pop(L, 1);
+    }
+    if (TweenPropertyTrack trk; tint && !strength && TweenService::ResolveField(world->Registry(), target, "TintStrength", trk)) { // Or the color would not show
+        trk.fGoal = 1.0f;
+        tracks.push_back(std::move(trk));
     }
 
     const uint32_t id = eng->GetTweenService().Create(target, cfg, std::move(tracks));
@@ -2758,6 +2766,18 @@ int Instance_IsPlaying(lua_State* L) {
     return 1;
 }
 
+// The numbers that change a whole effect
+struct VfxNumber { const char* name; float VfxSystemComponent::* member; float low, high; };
+constexpr VfxNumber kVfxNumbers[] = {
+    {"Size", &VfxSystemComponent::sizeScale, 0.01f, 100.0f},     {"Speed", &VfxSystemComponent::speedScale, 0.0f, 10.0f},
+    {"Amount", &VfxSystemComponent::amountScale, 0.0f, 100.0f},  {"Brightness", &VfxSystemComponent::brightness, 0.0f, 100.0f},
+    {"TintStrength", &VfxSystemComponent::tintStrength, 0.0f, 1.0f},
+};
+const VfxNumber* FindVfxNumber(const char* name) {
+    for (const VfxNumber& n : kVfxNumbers) if (std::strcmp(n.name, name) == 0) return &n;
+    return nullptr;
+}
+
 int Instance_VfxClear(lua_State* L) {
     const entt::entity self = CheckInstance(L, 1);
     LuaEngine* eng = GetEngine(L);
@@ -3250,6 +3270,8 @@ int Instance_Index(lua_State* L) {
         if (std::strcmp(key, "PresetPath") == 0) { lua_pushlstring(L, vfx->presetPath.data(), vfx->presetPath.size()); return 1; }
         if (std::strcmp(key, "Playing") == 0)    { lua_pushboolean(L, vfx->playing ? 1 : 0); return 1; }
         if (std::strcmp(key, "Looping") == 0)    { lua_pushboolean(L, vfx->looping ? 1 : 0); return 1; }
+        if (std::strcmp(key, "Tint") == 0)       { PushColor3(L, vfx->tint); return 1; }
+        if (const VfxNumber* n = FindVfxNumber(key)) { lua_pushnumber(L, vfx->*n->member); return 1; }
     }
 
     if (auto* tr = reg.try_get<TransformComponent>(self)) {
@@ -3411,6 +3433,17 @@ int Instance_NewIndex(lua_State* L) {
     }
 
     if (auto* vfx = reg.try_get<VfxSystemComponent>(self)) {
+        if (const VfxNumber* n = FindVfxNumber(key)) {
+            vfx->*n->member = std::clamp(static_cast<float>(luaL_checknumber(L, 3)), n->low, n->high);
+            eng->NotifyPropertyChanged(self, n->name);
+            return 0;
+        }
+        if (std::strcmp(key, "Tint") == 0) {
+            vfx->tint = glm::clamp(CheckColor3(L, 3), glm::vec3(0.0f), glm::vec3(1.0f));
+            if (vfx->tintStrength <= 0.0f) { vfx->tintStrength = 1.0f; eng->NotifyPropertyChanged(self, "TintStrength"); } // Or the color would not show
+            eng->NotifyPropertyChanged(self, "Tint");
+            return 0;
+        }
         if (std::strcmp(key, "AttachBone") == 0) { vfx->attachBone = luaL_checkstring(L, 3); eng->NotifyPropertyChanged(self, "AttachBone"); return 0; }
         if (std::strcmp(key, "Looping") == 0)    { vfx->looping = lua_toboolean(L, 3) != 0; eng->NotifyPropertyChanged(self, "Looping"); return 0; }
         if (std::strcmp(key, "Playing") == 0) {
@@ -4094,9 +4127,10 @@ double LuaEngine::ElapsedSeconds() const {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - m_startTime).count();
 }
 
-void LuaEngine::ApplyPreset(const LightingConfig& target,float duration){
+void LuaEngine::ApplyPreset(LightingConfig target,float duration){
     if(!m_world) return;
     auto& current=m_world->Registry().get<LightingComponent>(m_world->GetLighting());
+    KeepGrass(current,target);
     if(duration>0 && std::isfinite(duration)) m_transition=Transition{current,target,0,duration};
     else { m_transition.reset(); current=target; }
 }
@@ -4451,8 +4485,10 @@ void LuaEngine::Step(float dt) {
         auto& state=*m_transition;
         state.elapsed+=std::max(dt,0.f);
         float t=std::min(1.f,state.elapsed/state.duration);
-        m_world->Registry().get<LightingComponent>(m_world->GetLighting())=
-            BlendLighting(state.from,state.to,t*t*(3-2*t));
+        auto& current=m_world->Registry().get<LightingComponent>(m_world->GetLighting());
+        LightingConfig look=BlendLighting(state.from,state.to,t*t*(3-2*t));
+        KeepGrass(current,look); // Scripts may have changed it since
+        current=look;
         if(t>=1)m_transition.reset();
     }
     if (!m_L) return;
