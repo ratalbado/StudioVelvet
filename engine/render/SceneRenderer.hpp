@@ -25,6 +25,8 @@
 
 namespace velvet {
 
+class DestructionManager;
+
 // Draw info provided by AnimationManager for .glb / procedural skinned MeshParts.
 struct CustomMeshDraw {
     GLuint           vao          = 0;
@@ -51,6 +53,7 @@ public:
     void Shutdown();
 
     void SetMeshDrawProvider(MeshDrawProvider provider);
+    void SetDestructionManager(DestructionManager* destruction) { m_destruction = destruction; }
     void ReloadShaders();
 
     // Limits shadows & outlines without touching the scene's own Lighting properties.
@@ -173,6 +176,7 @@ private:
     unsigned m_frameNumber = 0;
 
     MeshDrawProvider m_meshDrawProvider;
+    DestructionManager* m_destruction = nullptr;
     GraphicsSettings m_graphics;
 };
 

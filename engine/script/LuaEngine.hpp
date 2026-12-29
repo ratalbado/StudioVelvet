@@ -22,6 +22,7 @@
 #include "engine/scripting/TaskScheduler.hpp"
 #include "engine/scripting/TweenService.hpp"
 #include "engine/ui/UiSystem.hpp"
+#include "engine/vfx/DestructionSystem.hpp"
 #include "engine/vfx/VfxSystem.hpp"
 
 namespace velvet {
@@ -72,7 +73,8 @@ public:
         InputService* input = nullptr,
         GLFWwindow* window = nullptr,
         GraphicsSettings* graphics = nullptr, // Written by the Luau `Settings` API; the host applies it
-        SceneCamera* camera = nullptr         // workspace.CurrentCamera; the host renders from it
+        SceneCamera* camera = nullptr,        // workspace.CurrentCamera; the host renders from it
+        DestructionManager* destruction = nullptr
     );
     void Step(float dt);
     void DispatchTouchEvents(const std::vector<TouchEvent>& events);
@@ -99,6 +101,7 @@ public:
     GLFWwindow* GetWindow() const { return m_window; }
     GraphicsSettings* GetGraphics() const { return m_graphics; }
     SceneCamera* GetCamera() const { return m_camera; }
+    DestructionManager* GetDestruction() const { return m_destruction; }
 
     struct SignalConnection {
         int          id        = 0;
@@ -219,6 +222,7 @@ private:
     GLFWwindow*       m_window   = nullptr;
     GraphicsSettings* m_graphics = nullptr;
     SceneCamera*      m_camera   = nullptr;
+    DestructionManager* m_destruction = nullptr;
 
     int m_nextConnId = 1;
     int m_dispatchDepth = 0;

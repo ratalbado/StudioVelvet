@@ -30,7 +30,7 @@ enum class NetChannel : uint8_t {
 // Why a connection ended. Sent to the other side, so only add at the end.
 enum class NetCloseReason : uint32_t {
     Lost = 0, Left, HostStopped, Kicked, WrongPassword, WrongVersion, RoomFull, BadData, AddressNotFound,
-    CodeNotFound, NoInternet
+    CodeNotFound, NoInternet, HostConflict
 };
 
 struct NetEvent {

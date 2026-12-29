@@ -41,7 +41,7 @@ enum TextureUnit : int {
     kShadowMap = 8, kEnvironment = 9, kCloudNoise = 10, kDetailNoise = 11,
     kWaterNoise = 12, kPanorama = 13, kAmbientOcclusion = 14, kShadowDepth = 15
 };
-enum BlockBinding : unsigned { kCameraBlock = 0, kLightingBlock = 1, kLightsBlock = 2 };
+enum BlockBinding : unsigned { kCameraBlock = 0, kLightingBlock = 1, kLightsBlock = 2, kDestructionBlock = 4 };
 
 const std::string& Blocks();
 const std::string& Surface();
@@ -50,6 +50,16 @@ void Attach(const Shader& shader); // Leaves the shader in use
 
 inline constexpr int kMaxLights = 16;
 inline constexpr int kMaxBlockers = 12;
+inline constexpr int kMaxCraters = 16;
+inline constexpr int kMaxWaterImpacts = 16;
+
+struct DestructionData {
+    glm::vec4 craters[kMaxCraters]{};           // xyz = center, w = radius
+    glm::vec4 craterMeta[kMaxCraters]{};        // x = seed, y = jag, z = fade, w = depth
+    glm::vec4 waterImpacts[kMaxWaterImpacts]{}; // xyz = center, w = radius
+    glm::vec4 waterMeta[kMaxWaterImpacts]{};    // x = age, y = strength, z = speed, w = seed
+    glm::ivec4 counts{0, 0, 0, 0};              // x = craterCount, y = waterCount
+};
 
 struct CameraData {
     glm::mat4 viewProj, view, projection, invViewProj;
@@ -76,6 +86,7 @@ void UploadCamera(const CameraData& camera);
 void AdvanceClouds(const LightingComponent& lighting, double seconds); // Once per frame: moves them with the wind
 void UploadLighting(const LightingComponent& lighting, const FrameData& frame);
 void UploadLights(const LightData* lights, int count, const glm::mat4* blockers, int blockerCount);
+void UploadDestruction(const DestructionData& data);
 void DestroyBuffers();
 
 glm::vec3 Lin(const glm::vec3& srgb);        // sRGB color -> linear light

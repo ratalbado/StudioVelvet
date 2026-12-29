@@ -74,9 +74,10 @@ bool StudioApp::Init(const std::string& projectToOpen) {
     ImGui_ImplGlfw_InitForOpenGL(m_window, true);
     ImGui_ImplOpenGL3_Init("#version 330 core");
 
-    if (!m_vfx.Init() || !m_renderer.Init()) return false; // In this order, see player_main.cpp
+    if (!m_vfx.Init() || !m_destruction.Init() || !m_renderer.Init()) return false; // In this order, see player_main.cpp
     m_audio.Init();
     m_viewportFbo.Create(960, 540);
+    m_renderer.SetDestructionManager(&m_destruction);
 
     m_renderer.SetMeshDrawProvider([this](const World& w, entt::entity e, CustomMeshDraw& out) {
         return m_anim.FillMeshDraw(w, e, out);
@@ -125,6 +126,7 @@ void StudioApp::EnterPlayMode() {
     m_anim.ClearWorldRuntime(&m_playWorld);
     m_anim.Update(m_playWorld, 0.0f);
     m_vfx.ClearWorldRuntime(&m_playWorld);
+    m_destruction.ClearWorld(&m_playWorld);
 
     // Load RmlUi ScreenGui documents BEFORE Lua starts so startup scripts can bind OnClick / SetText!
     m_ui.Update(m_playWorld, static_cast<int>(m_lastViewportSize.x), static_cast<int>(m_lastViewportSize.y));
@@ -132,7 +134,7 @@ void StudioApp::EnterPlayMode() {
     m_physics.Start(m_playWorld);
     m_audio.StartPlayOnStartSounds(m_playWorld);
     m_lua.SetIsStudio(true);
-    m_lua.Start(m_playWorld, &m_physics, &m_anim, &m_vfx, &m_audio, &m_ui, &m_input, m_window, &m_playGraphics, &m_playCamera);
+    m_lua.Start(m_playWorld, &m_physics, &m_anim, &m_vfx, &m_audio, &m_ui, &m_input, m_window, &m_playGraphics, &m_playCamera, &m_destruction);
 }
 
 void StudioApp::ExitPlayMode() {
@@ -147,6 +149,7 @@ void StudioApp::ExitPlayMode() {
     m_audio.StopWorld(&m_playWorld);
     m_physics.Stop();
     m_vfx.ClearWorldRuntime(&m_playWorld);
+    m_destruction.ClearWorld(&m_playWorld);
     m_anim.ClearWorldRuntime(&m_playWorld);
     const uint64_t activeScript = m_playWorld.GetUuid(m_activeScript);
     m_playWorld.ResetEmpty();
@@ -164,6 +167,7 @@ void StudioApp::ExitPlayMode() {
     m_anim.ResetWorldPlayback(m_editWorld);
     m_anim.Update(m_editWorld, 0.0f);
     m_vfx.ClearWorldRuntime(&m_editWorld);
+    m_destruction.ClearWorld(&m_editWorld);
 }
 
 void StudioApp::BuildDefaultDockLayout(ImGuiID dockspaceId) {
@@ -232,11 +236,13 @@ void StudioApp::Run() {
                 SetEditorCamera(m_playCamera);
                 m_scriptMovedCamera = true;
             }
-            m_anim.Update(m_playWorld, dt);
+            m_anim.Update(m_playWorld, dt, &m_physics);
             m_vfx.Update(m_playWorld, dt, &m_physics, &m_anim);
+            m_destruction.Update(m_playWorld, dt, &m_physics);
         } else {
             m_anim.Update(m_editWorld, dt);
             m_vfx.Update(m_editWorld, dt, nullptr, &m_anim);
+            m_destruction.Update(m_editWorld, dt, nullptr);
         }
 
         m_audio.SetListener(m_camera.position, m_camera.GetForward(), m_camera.GetUp());
@@ -322,11 +328,13 @@ void StudioApp::Shutdown() {
     if (!m_window) return;
 
     CloseProject();
+    m_cloudWorker.Shutdown();
     if (m_settingsChanged) SaveSettings();
     m_backgrounds.Shutdown();
     m_audio.Shutdown();
     m_vfxStudio.Shutdown(*this);
     m_vfx.Shutdown();
+    m_destruction.Shutdown();
     m_anim.Shutdown();
     m_ring.Destroy();
     m_viewportFbo.Destroy();

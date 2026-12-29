@@ -46,7 +46,7 @@ void main() {
 }
 )GLSL";
 
-constexpr const char* kDepthGlsl = "#version 330 core\nvoid main() {}\n";
+constexpr const char* kDepthGlsl = "in vec3 vWorld;\nvoid main() { if (InsideCraterCutout(vWorld, 1.0)) discard; }\n";
 
 constexpr const char* kColorGlsl = R"GLSL(
 layout(location = 0) out vec4 oColor;
@@ -104,13 +104,14 @@ Lawn Grass(vec2 p, vec2 dx, vec2 dy, float eye) {
 
 void main() {
     vec2 uv = (vGrid + 0.5) / uSide;
-    vec2 packed = texture(uNormals, uv).rg;
-    vec3 N = normalize(vec3(packed.x, sqrt(max(0.0001, 1.0 - dot(packed, packed))), packed.y));
+    vec2 packedN = texture(uNormals, uv).rg;
+    vec3 N = normalize(vec3(packedN.x, sqrt(max(0.0001, 1.0 - dot(packedN, packedN))), packedN.y));
     float distanceToEye = distance(vWorld, uCamPos);
     if (vWall > 0.5) { // The cut side of the world
         N = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
         if (dot(N, uCamPos - vWorld) < 0.0) N = -N;
     }
+    if (vWall < 0.5 && InsideCraterCutout(vWorld, N.y)) discard;
 
     vec4 wide = texture(uMacro, vWorld.xz * 0.0021), middle = texture(uMacro, mat2(0.8, 0.6, -0.6, 0.8) * vWorld.xz * 0.0137);
     vec4 fine = texture(uMacro, mat2(0.6, -0.8, 0.8, 0.6) * vWorld.xz * 0.071);
@@ -197,6 +198,7 @@ void main() {
         if (flash > 0.002) s.emissive += uSunColor * uSunIntensity * flash * 5.0 * SunShadow(vWorld, N);
     }
 
+    s.albedo *= CraterRimShade(vWorld, N.y);
     vec3 color = ShadeSurface(s, vWorld);
     if (uSelected > 0.5) { // Only a line around it: tinting the ground would hide what one paints
         vec2 border = min(vGrid, uSide - 1.0 - vGrid) / max(fwidth(vGrid), vec2(0.00001));
@@ -423,7 +425,7 @@ bool TerrainRenderer::Init() {
     Impl& i = *m_impl;
     if (i.vao) return true;
     const std::string vertex = "#version 330 core\n" + shaderlib::Blocks() + kVertexGlsl;
-    i.depth.Start(vertex, kDepthGlsl, "terrain depth", [](const Shader& s) {
+    i.depth.Start(vertex, "#version 330 core\n" + shaderlib::Blocks() + kDepthGlsl, "terrain depth", [](const Shader& s) {
         shaderlib::Attach(s);
         s.Set("uUseOwnMatrix", true);
     });

@@ -216,6 +216,18 @@ glm::vec3 SceneCamera::GetForward() const {
     return glm::normalize(glm::vec3(std::cos(yaw) * std::cos(pitch), std::sin(pitch), std::sin(yaw) * std::cos(pitch)));
 }
 
+glm::vec3 SceneCamera::GetUp() const {
+    const glm::vec3 fwd = GetForward();
+    const glm::vec3 worldUp(0.0f, 1.0f, 0.0f);
+    glm::vec3 right0 = glm::cross(fwd, worldUp);
+    if (glm::length(right0) < 1e-5f) right0 = glm::vec3(1.0f, 0.0f, 0.0f);
+    else right0 = glm::normalize(right0);
+    const glm::vec3 up0 = glm::normalize(glm::cross(right0, fwd));
+    if (std::abs(rollDeg) < 1e-5f) return up0;
+    const float r = glm::radians(rollDeg);
+    return glm::normalize(-std::sin(r) * right0 + std::cos(r) * up0);
+}
+
 std::optional<ClassType> InstanceClassFromString(const std::string& name) {
     // Local lights use the same transform and hierarchy as other spatial instances.
     for (ClassType t : {ClassType::Folder, ClassType::Part, ClassType::MeshPart, ClassType::VfxSystem,
@@ -521,6 +533,23 @@ void SceneCamera::LookAlong(const glm::vec3& direction) {
     pitchDeg = glm::degrees(std::asin(glm::clamp(d.y, -1.0f, 1.0f)));
     pitchDeg = glm::clamp(pitchDeg, -89.0f, 89.0f);
     if (std::abs(d.x) + std::abs(d.z) > 1e-6f) yawDeg = glm::degrees(std::atan2(d.z, d.x));
+}
+
+void SceneCamera::SetFromCFrame(const glm::mat4& m) {
+    position = glm::vec3(m[3]);
+    LookAlong(-glm::vec3(m[2]));
+    const glm::vec3 fwd = GetForward();
+    glm::vec3 right0 = glm::cross(fwd, glm::vec3(0.0f, 1.0f, 0.0f));
+    if (glm::length(right0) < 1e-5f) right0 = glm::vec3(1.0f, 0.0f, 0.0f);
+    else right0 = glm::normalize(right0);
+    const glm::vec3 up0 = glm::normalize(glm::cross(right0, fwd));
+    glm::vec3 camUp = glm::vec3(m[1]);
+    if (glm::length(camUp) > 1e-5f) {
+        camUp = glm::normalize(camUp);
+        rollDeg = glm::degrees(std::atan2(-glm::dot(camUp, right0), glm::dot(camUp, up0)));
+    } else {
+        rollDeg = 0.0f;
+    }
 }
 
 std::string TerrainFilePath(const World& world, entt::entity terrain, const std::string& scenePath) {

@@ -17,6 +17,7 @@
 #include "engine/render/SceneRenderer.hpp"
 #include "engine/scene/SceneSerializer.hpp"
 #include "engine/script/LuaEngine.hpp"
+#include "engine/vfx/DestructionSystem.hpp"
 
 #ifdef _WIN32
     #define WIN32_LEAN_AND_MEAN
@@ -98,6 +99,7 @@ int main() {
 
     velvet::SceneRenderer renderer;
     velvet::VfxManager vfx;
+    velvet::DestructionManager destruction;
     velvet::AudioEngine audio;
     velvet::UiSystem ui;
     velvet::InputService input;
@@ -107,7 +109,8 @@ int main() {
     velvet::Framebuffer sceneFbo;
     sceneFbo.SetGameOnly(true);
     // Effects first: the renderer waits until the shaders of both are ready
-    if (!vfx.Init() || !renderer.Init()) return Fail("Could not set up the graphics shaders.");
+    if (!vfx.Init() || !destruction.Init() || !renderer.Init()) return Fail("Could not set up the graphics shaders.");
+    renderer.SetDestructionManager(&destruction);
     audio.Init();
     ui.Init();
 
@@ -125,7 +128,7 @@ int main() {
     ui.Update(world, std::max(1, winW), std::max(1, winH));
     physics.Start(world);
     audio.StartPlayOnStartSounds(world);
-    lua.Start(world, &physics, &anim, &vfx, &audio, &ui, &input, window, &settings, &camera);
+    lua.Start(world, &physics, &anim, &vfx, &audio, &ui, &input, window, &settings, &camera, &destruction);
 
     const glm::vec3 up(0.0f, 1.0f, 0.0f);
 
@@ -164,11 +167,13 @@ int main() {
         lua.DispatchTouchEvents(physics.ConsumeTouchEvents());
         lua.Step(dt);
         const glm::vec3 forward = camera.GetForward(); // Scripts can move workspace.CurrentCamera
-        const glm::mat4 view = glm::lookAt(camera.position, camera.position + forward, up);
-        anim.Update(world, dt);
+        const glm::vec3 camUp = camera.GetUp();
+        const glm::mat4 view = glm::lookAt(camera.position, camera.position + forward, camUp);
+        anim.Update(world, dt, &physics);
         vfx.SetMaxParticles(settings.maxParticles);
         vfx.Update(world, dt, &physics, &anim);
-        audio.SetListener(camera.position, forward, up);
+        destruction.Update(world, dt, &physics);
+        audio.SetListener(camera.position, forward, camUp);
         audio.Update(world);
 
         // Scripts can change Settings at any time
@@ -209,6 +214,7 @@ int main() {
     audio.Shutdown();
     physics.Stop();
     vfx.Shutdown();
+    destruction.Shutdown();
     anim.Shutdown();
     sceneFbo.Destroy();
     renderer.Shutdown();

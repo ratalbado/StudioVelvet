@@ -29,6 +29,11 @@ struct ProjectConfig {
     std::string createdAt;                 // ISO 8601, UTC
     std::string lastOpened;
     std::string templateName;
+    // Always-On Cloud Team Create (GitHub-backed)
+    std::string cloudRepo;
+    std::string cloudRoomCode;
+    std::string cloudBranch = "main";
+    bool IsCloudProject() const { return !cloudRepo.empty() && !cloudRoomCode.empty(); }
 };
 
 std::string SerializeProjectConfig(const ProjectConfig& config);

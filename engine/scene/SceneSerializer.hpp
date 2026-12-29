@@ -29,10 +29,13 @@ struct SceneCamera {
     float yawDeg   = -124.0f;
     float pitchDeg = -18.0f;
     float fovDeg   = 60.0f;
+    float rollDeg  = 0.0f;
 
     bool operator==(const SceneCamera&) const = default;
     glm::vec3 GetForward() const;
+    glm::vec3 GetUp() const;
     void LookAlong(const glm::vec3& direction); // Sets yaw and pitch
+    void SetFromCFrame(const glm::mat4& m);     // Sets position, yaw, pitch, and roll
 };
 
 // Everything stored about one Instance except its id and children: "name", "position", "part",

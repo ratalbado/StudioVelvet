@@ -152,7 +152,17 @@ void RecentProjects::Load() {
         if (auto* j = entry.Get("path")) p.path = j->AsStr("");
         if (auto* j = entry.Get("name")) p.name = j->AsStr("");
         if (auto* j = entry.Get("lastOpened")) p.lastOpened = j->AsStr("");
-        p.missing = Project::FileNameIn(PathFromUtf8(p.path)).empty();
+        const std::string fileName = Project::FileNameIn(PathFromUtf8(p.path));
+        p.missing = fileName.empty();
+        if (!p.missing) {
+            std::string cfgText;
+            JsonValue cfgRoot;
+            if (ReadFile(PathFromUtf8(p.path) / fileName, cfgText) && JsonParser(cfgText).Parse(cfgRoot)) {
+                const auto* repo = cfgRoot.Get("CloudRepo");
+                const auto* code = cfgRoot.Get("CloudRoomCode");
+                p.isCloud = repo && !repo->AsStr("").empty() && code && !code->AsStr("").empty();
+            }
+        }
         if (!p.path.empty() && m_items.size() < kMaxRecent) m_items.push_back(std::move(p));
     }
 }

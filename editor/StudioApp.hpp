@@ -26,6 +26,7 @@
 #include "editor/UserFiles.hpp"
 #include "editor/VfxStudioPanel.hpp"
 #include "editor/collab/CollabSession.hpp"
+#include "editor/collab/GitCloudSync.hpp"
 #include "editor/ui/AnimatedBackground.hpp"
 #include "editor/ui/ThemeManager.hpp"
 #include "editor/ui/Widgets.hpp"
@@ -39,6 +40,7 @@
 #include "engine/render/SceneRenderer.hpp"
 #include "engine/script/LuaEngine.hpp"
 #include "engine/ui/UiSystem.hpp"
+#include "engine/vfx/DestructionSystem.hpp"
 #include "engine/vfx/VfxSystem.hpp"
 
 namespace velvet {
@@ -229,6 +231,12 @@ private:
     void DrawTeamPanel();
     void DrawUserFields();
     void DrawJoinModal();
+    void DrawCloudProjectModal();
+    void StartCloudSession();
+    void StopCloudSession(bool pushFinal);
+    void UpdateCloud(float dt);
+    void TriggerCloudPush(const std::string& reason);
+    void EnableCloudOnProject();
     void DrawTeammates(const glm::mat4& viewProj, const ImVec2& origin, const ImVec2& size);
     bool IsGuest() const { return m_collab.GetState() == CollabSession::State::Joined; } // The host owns the project
     const CollabUser* LockedByTeammate(entt::entity entity) const; // Null if free, or during Play
@@ -250,6 +258,7 @@ private:
     AudioEngine m_audio;
     UiSystem m_ui;
     InputService m_input;
+    DestructionManager m_destruction;
     LuaEngine m_lua;
     EditorCamera m_camera;
 
@@ -355,6 +364,24 @@ private:
     bool m_editingScriptText = false;
     size_t m_teammateEditsAtPlay = 0;
     std::vector<std::string> m_assetsChangedDuringPlay;
+
+    // Always-On Cloud Team Create (GitHub-backed)
+    enum class CloudState { Off, Cloning, Enabling, Probing, Pulling, Hosting, Joined, Migrating, OfflineFallback };
+    CloudSyncWorker m_cloudWorker;
+    CloudState m_cloudState = CloudState::Off;
+    std::string m_cloudRepoInput;
+    std::string m_cloudBranchInput = "main";
+    std::string m_cloudToken;
+    std::string m_cloudCloneFolder;
+    std::string m_cloudError;
+    std::string m_cloudLastSyncText;
+    double m_cloudNextAutoSave = 0.0;
+    double m_cloudMigrateAt = 0.0;
+    UserId m_cloudPrevUserId = 0;
+    bool m_openCloudModal = false;
+    bool m_cloudDirty = false;
+    bool m_cloudPushQueued = false;
+    bool m_cloudMigratingPromote = false;
 
     Tool m_tool = Tool::Select;
     bool m_localSpace = false;

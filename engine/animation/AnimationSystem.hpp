@@ -15,6 +15,42 @@
 
 namespace velvet {
 
+struct FootIKLegConfig {
+    std::string hipBone;
+    std::string kneeBone;
+    std::string footBone;
+    float soleHeight = 0.11f;                      // Model-space vertical height from Foot bone to flat sole
+    float heelOffset = 0.055f;                     // Model-space distance behind ankle along footForwardAxis
+    float toeOffset  = 0.140f;                     // Model-space distance ahead of ankle along footForwardAxis
+    glm::vec3 footForwardAxis{0.0f, 0.0f, -1.0f};  // Foot bone local axis pointing toward toes
+    glm::vec3 kneePoleHint{0.0f, 0.0f, 1.0f};      // Model-space fallback knee pole when leg is nearly straight
+};
+
+struct FootIKConfig {
+    bool enabled = false;
+    std::string pelvisBone;
+    float maxPelvisDrop = 0.48f;          // Max downward pelvis shift in world meters
+    float maxPelvisLift = 0.06f;          // Max upward pelvis shift in world meters
+    float pelvisSmooth  = 20.0f;          // Exponential damping Hz for pelvis offset
+    float footSmooth    = 24.0f;          // Exponential damping Hz for foot height offset (step-up uses 1.45x)
+    float normalSmooth  = 18.0f;          // Exponential damping Hz for ground surface normal
+    float weightSmooth  = 18.0f;          // Exponential damping Hz for master IK & lock weights
+    float rayUp         = 0.70f;          // Ray start height above max(rootY, animFootY)
+    float rayDown       = 0.90f;          // Ray distance below rootY
+    float maxStepUp     = 0.50f;          // Max accepted ground height above rootY
+    float maxStepDown   = 0.60f;          // Max accepted ground height below rootY
+    float minWalkableNormalY = 0.65f;     // Reject steep walls (< ~49 deg from vertical)
+    float maxAnkleTiltDeg    = 38.0f;     // Anatomical ankle pitch/roll clamp
+    float soften             = 0.965f;    // Soft knee extension ratio (prevents robotic knee pop)
+    bool  footLockEnabled       = true;   // World-space horizontal stance foot locking
+    float footLockPlantHeight   = 0.026f; // Model units of animated sole lift to engage lock
+    float footLockReleaseHeight = 0.058f; // Hysteresis lift to release lock
+    float footLockMaxRadius     = 0.22f;  // Max horizontal leash in world meters before release
+    float groundContactWindow   = 0.22f;  // Model units over which ankle alignment blends 1 -> 0
+    std::vector<entt::entity> ignoreEntities; // Entities ignored by Foot IK raycasts (self always ignored)
+    std::vector<FootIKLegConfig> legs;
+};
+
 struct CustomMeshDraw;
 
 class AnimationManager {
@@ -32,7 +68,11 @@ public:
     bool PreloadMesh(const std::string& path);
     void ReloadMesh(const std::string& path);
 
-    void Update(World& world, float dt);
+    void Update(World& world, float dt, const PhysicsWorld* physics = nullptr);
+
+    void SetFootIK(World& world, entt::entity e, const FootIKConfig& config);
+    void ClearFootIK(World& world, entt::entity e);
+    void SetFootIKWeight(World& world, entt::entity e, float weight, float lockWeight = -1.0f);
 
     void PlayAnimation(World& world, entt::entity e, const std::string& clipName,
                        float fadeTime = 0.2f, float speed = 1.0f, bool looped = true);

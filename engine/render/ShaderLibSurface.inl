@@ -357,6 +357,65 @@ vec3 Caustics(vec3 worldPos, vec3 normal, float sunVisible) {
          * min(uSunIntensity, 2.0) * smoothstep(0.0, 0.09, uSunDir.y) * edge;
 }
 
+void EvaluateWaterImpacts(vec3 worldPos, out vec2 rippleSlope, out float impactFoam, out float cavityDip) {
+    rippleSlope = vec2(0.0);
+    impactFoam = 0.0;
+    cavityDip = 0.0;
+    if (uDestrCounts.y <= 0) return;
+    for (int i = 0; i < 16; ++i) {
+        if (i >= uDestrCounts.y) break;
+        vec4 w = uWaterImpacts[i];
+        vec4 m = uWaterMeta[i];
+        float age = m.x;
+        float strength = m.y;
+        float spd = m.z;
+        float seed = m.w;
+        if (age < 0.0 || strength <= 0.001) continue;
+        vec2 d = worldPos.xz - w.xz;
+        float dist = length(d);
+        float front = w.w * 0.35 + age * spd;
+        float maxReach = front + 12.0 + w.w * 2.5;
+        if (dist > maxReach) continue;
+
+        vec2 dir = dist > 0.001 ? d / dist : vec2(1.0, 0.0);
+        float ang = atan(d.y, d.x);
+        float wobble = 0.14 * sin(ang * 5.0 + seed * 1.9) + 0.09 * cos(ang * 9.0 - seed * 2.7);
+        float lifeFade = exp(-age * 0.58) * smoothstep(0.0, 0.06, age + 0.02);
+        float distAtt = 1.0 / (1.0 + dist * 0.065);
+
+        // Dispersive expanding concentric wave packet
+        float rel = dist - front + wobble * w.w * 0.35;
+        float env = exp(-(rel * rel) / max(1.8, (1.9 + age * 1.55) * (1.9 + age * 1.55)));
+        float freq = mix(2.35, 1.35, clamp(age * 0.25, 0.0, 1.0));
+        float phase = rel * freq;
+        float crest = cos(phase);
+        float slopeAmt = -sin(phase) * env * strength * lifeFade * distAtt * 2.4;
+
+        // Secondary trailing harmonic ripple
+        float front2 = max(0.0, front - w.w * 0.65 - age * spd * 0.36);
+        float rel2 = dist - front2;
+        float env2 = exp(-(rel2 * rel2) / max(1.5, (1.6 + age * 1.2) * (1.6 + age * 1.2)));
+        float trailSlope = -sin(rel2 * (freq * 1.55)) * env2 * strength * lifeFade * distAtt * 1.15;
+
+        // Concave blast depression followed by Worthington rebound oscillation
+        float cavR = max(0.65, w.w * (0.95 + age * 0.32));
+        float cavMask = exp(-(dist * dist) / (cavR * cavR));
+        float cavEnv = exp(-age * 2.15);
+        float rebound = cos(age * 11.5) * cavEnv;
+        float dip = cavMask * strength * rebound;
+        cavityDip += dip;
+        float cavSlope = (2.0 * dist / (cavR * cavR)) * dip * 1.35;
+
+        rippleSlope += dir * (slopeAmt + trailSlope + cavSlope);
+
+        // Whitewater foam ring on the primary wave crest + churning boil inside the cavity
+        float ringFoam = smoothstep(0.08, 0.92, crest) * env * exp(-age * 0.48) * distAtt * strength;
+        float coreFoam = cavMask * exp(-age * 0.85) * strength * (0.75 + 0.25 * sin(dist * 3.5 - age * 8.0));
+        float trailFoam = smoothstep(0.25, 0.95, cos(rel2 * (freq * 1.55))) * env2 * exp(-age * 0.65) * distAtt * strength * 0.55;
+        impactFoam += ringFoam * 1.35 + coreFoam * 1.25 + trailFoam;
+    }
+}
+
 )GLSL" R"GLSL(// ------------------------------------------------------------ shading ---
 
 float LampVisible(vec3 origin, vec3 segment) {

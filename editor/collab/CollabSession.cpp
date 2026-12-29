@@ -92,6 +92,7 @@ const char* Explain(NetCloseReason reason, bool wasConnected, bool online) {
         case NetCloseReason::AddressNotFound: return "That address was not found. Check the IP.";
         case NetCloseReason::CodeNotFound:    return "No session has this code. Check it with the host, and that they are hosting right now. Every session gets a new code.";
         case NetCloseReason::NoInternet:      return "Could not go online. Check your internet connection.";
+        case NetCloseReason::HostConflict:    return "Another teammate is already hosting this Cloud Project.";
         case NetCloseReason::Lost:            break;
     }
     if (wasConnected) return "The connection was lost.";
@@ -114,13 +115,15 @@ bool CollabSession::Host(const CollabRoute& route, const std::string& userName, 
                          const Project& project, const std::string& scenePath, std::string& error)
 {
     Leave();
+    m_lastCloseReason = NetCloseReason::Left;
     if (route.port != 0) {
         auto net = std::make_unique<DirectTransport>();
         if (!net->Listen(route.port, kMaxUsers - 1, error)) return false;
         m_net = std::move(net);
     } else {
         auto net = std::make_unique<OnlineTransport>();
-        if (!net->Host(route.servers, route.code, error)) return false;
+        const OnlineOptions opts{route.probeTimeoutSeconds > 0.0 ? route.probeTimeoutSeconds : 8.0, route.cloudMode};
+        if (!net->Host(route.servers, route.code, error, opts)) return false;
         m_net = std::move(net);
         m_code = route.code;
     }
@@ -144,6 +147,7 @@ bool CollabSession::Host(const CollabRoute& route, const std::string& userName, 
 
 bool CollabSession::Join(const CollabRoute& route, const std::string& userName, const glm::vec3& color, std::string& error) {
     Leave();
+    m_lastCloseReason = NetCloseReason::Left;
     if (route.port != 0) {
         if (route.address.empty()) { error = "Enter the host's IP address."; return false; }
         auto net = std::make_unique<DirectTransport>();
@@ -151,7 +155,8 @@ bool CollabSession::Join(const CollabRoute& route, const std::string& userName, 
         m_net = std::move(net);
     } else {
         auto net = std::make_unique<OnlineTransport>();
-        if (!net->Join(route.servers, route.code, error)) return false;
+        const OnlineOptions opts{route.probeTimeoutSeconds > 0.0 ? route.probeTimeoutSeconds : 8.0, route.cloudMode};
+        if (!net->Join(route.servers, route.code, error, opts)) return false;
         m_net = std::move(net);
         m_code = route.code;
     }
@@ -290,8 +295,16 @@ void CollabSession::HandleEvent(NetEvent& event) {
     }
 
     if (event.type == NetEvent::Type::Disconnected) {
-        if (IsHost()) RemovePeer(event.peer, event.reason == NetCloseReason::Lost ? " lost the connection." : " left.");
-        else End(Explain(event.reason, m_peers.contains(event.peer), !m_code.empty()));
+        m_lastCloseReason = event.reason;
+        if (IsHost()) {
+            if (event.reason == NetCloseReason::HostConflict) {
+                End(Explain(NetCloseReason::HostConflict, false, !m_code.empty()));
+            } else {
+                RemovePeer(event.peer, event.reason == NetCloseReason::Lost ? " lost the connection." : " left.");
+            }
+        } else {
+            End(Explain(event.reason, m_peers.contains(event.peer), !m_code.empty()));
+        }
         return;
     }
 

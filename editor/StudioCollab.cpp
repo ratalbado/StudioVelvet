@@ -97,6 +97,72 @@ CollabCallbacks StudioApp::MakeCollabCallbacks() {
         Logger::Info("The scene was saved by the host: " + path);
     };
     c.ended = [this](const std::string& reason) {
+        const NetCloseReason code = m_collab.LastCloseReason();
+        if (m_cloudState == CloudState::Probing) {
+            if (code == NetCloseReason::CodeNotFound) {
+                if (m_cloudMigratingPromote) {
+                    // Host left during live session -> promote our live in-memory world directly!
+                    m_cloudMigratingPromote = false;
+                    if (!m_scenePath.empty()) {
+                        for (entt::entity e : m_editWorld.Registry().view<InstanceComponent>()) MakeAssetPathsRelative(m_editWorld, e);
+                        SaveSceneFile(m_scenePath, m_editWorld, m_isPlaying ? m_cameraBeforePlay : CurrentSceneCamera());
+                        MarkSceneSaved();
+                    }
+                    CollabRoute route;
+                    route.servers = OnlineServers(m_collabServers);
+                    route.code = m_project.config.cloudRoomCode;
+                    route.cloudMode = true;
+                    std::string err;
+                    if (m_collab.Host(route, m_collabName, m_collabColor, m_project, m_scenePath, err)) {
+                        m_cloudState = CloudState::Hosting;
+                        m_cloudNextAutoSave = glfwGetTime() + 45.0;
+                        TriggerCloudPush("Host handoff to " + m_collabName);
+                        ShowPill("You are now hosting this Cloud Project.");
+                    } else {
+                        m_cloudError = err;
+                        m_cloudState = CloudState::OfflineFallback;
+                    }
+                    return;
+                }
+                // Nobody is hosting right now -> pull latest from GitHub and become host
+                m_cloudState = CloudState::Pulling;
+                m_cloudWorker.EnqueuePull(m_project.Root(), m_project.config.cloudBranch, m_collabName, m_cloudToken);
+                return;
+            }
+            if (code == NetCloseReason::NoInternet) {
+                m_cloudMigratingPromote = false;
+                m_cloudError = "Offline — editing locally. Click Reconnect when back online.";
+                m_cloudState = CloudState::OfflineFallback;
+                return;
+            }
+            m_cloudMigratingPromote = false;
+            m_cloudError = reason;
+            m_cloudState = CloudState::OfflineFallback;
+            return;
+        }
+        if (m_cloudState == CloudState::Hosting && code == NetCloseReason::HostConflict) {
+            Logger::Info("[Cloud Team Create] Another teammate is already hosting — joining them...");
+            m_cloudState = CloudState::Probing;
+            CollabRoute route;
+            route.servers = OnlineServers(m_collabServers);
+            route.code = m_project.config.cloudRoomCode;
+            route.cloudMode = true;
+            route.probeTimeoutSeconds = 3.0;
+            std::string err;
+            if (!m_collab.Join(route, m_collabName, m_collabColor, err)) {
+                m_cloudError = err;
+                m_cloudState = CloudState::OfflineFallback;
+            }
+            return;
+        }
+        if (m_cloudState == CloudState::Joined && (code == NetCloseReason::HostStopped || code == NetCloseReason::Lost)) {
+            m_cloudState = CloudState::Migrating;
+            m_cloudMigratingPromote = true;
+            m_cloudMigrateAt = glfwGetTime() + 0.6 + (m_cloudPrevUserId % 5) * 0.55;
+            ShowPill("Host left — migrating Cloud session...");
+            Logger::Info("[Cloud Team Create] Host disconnected — preparing seamless handoff...");
+            return;
+        }
         Logger::Warn("[Team Create] " + reason);
         m_collabEndReason = reason;
     };
@@ -105,6 +171,14 @@ CollabCallbacks StudioApp::MakeCollabCallbacks() {
 
 // A joined project gets a folder of its own, so it can never overwrite one of the user's projects.
 std::optional<fs::path> StudioApp::OpenTeamCopy(const ProjectConfig& config, std::string& error) {
+    if ((m_cloudState == CloudState::Probing || m_cloudState == CloudState::Joined || m_cloudState == CloudState::Migrating) &&
+        m_project.IsOpen() && m_project.config.projectId == config.projectId) {
+        m_project.config = config;
+        m_project.Save();
+        m_isTeamCopy = false;
+        m_teamCopyReady = true;
+        return m_project.Root();
+    }
     for (int i = 1; i <= 16; ++i) {
         const fs::path folder = GetStudioConfigDir() / "TeamCreate" / PathFromUtf8(config.projectId + (i > 1 ? "-" + std::to_string(i) : std::string()));
         std::error_code ec;
@@ -132,6 +206,7 @@ std::optional<fs::path> StudioApp::OpenTeamCopy(const ProjectConfig& config, std
 }
 
 void StudioApp::UpdateCollab(float dt) {
+    UpdateCloud(dt);
     if (m_collab.IsActive()) {
         CollabLocalState local;
         local.camera = CurrentSceneCamera();
@@ -177,13 +252,200 @@ void StudioApp::LoadCollabSettings() {
     if (const JsonValue* j = root.Get("LastAddress")) m_joinText = j->AsStr("");
     if (const JsonValue* j = root.Get("Servers")) m_collabServers = j->AsStr("");
     if (const JsonValue* j = root.Get("HostPort")) m_collabPort = std::clamp(j->AsInt(m_collabPort), 1, 65535);
+    if (const JsonValue* j = root.Get("GitToken")) m_cloudToken = j->AsStr("");
 }
 
-void StudioApp::SaveCollabSettings() const { // The password is not stored
+void StudioApp::SaveCollabSettings() const { // Room password is not stored; optional GitToken is local-only
     const glm::vec3& c = m_collabColor;
     WriteFileAtomic(SettingsFile(), "{ \"Name\": " + JsonEscape(m_collabName) + ", \"Color\": [" + std::to_string(c.r) + ", " + std::to_string(c.g) + ", " + std::to_string(c.b) +
                     "], \"LastAddress\": " + JsonEscape(m_joinText) + ", \"HostPort\": " + std::to_string(m_collabPort) +
-                    (m_collabServers.empty() ? std::string() : ", \"Servers\": " + JsonEscape(m_collabServers)) + " }\n");
+                    (m_collabServers.empty() ? std::string() : ", \"Servers\": " + JsonEscape(m_collabServers)) +
+                    (m_cloudToken.empty() ? std::string() : ", \"GitToken\": " + JsonEscape(m_cloudToken)) + " }\n");
+}
+
+// -----------------------------------------------------------------------------
+// Always-On Cloud Team Create (GitHub-backed)
+// -----------------------------------------------------------------------------
+
+void StudioApp::StartCloudSession() {
+    if (!m_project.IsOpen() || !m_project.config.IsCloudProject()) return;
+    m_cloudError.clear();
+    m_cloudDirty = false;
+    m_cloudPushQueued = false;
+    m_cloudMigratingPromote = false;
+    m_cloudState = CloudState::Probing;
+    CollabRoute route;
+    route.servers = OnlineServers(m_collabServers);
+    route.code = m_project.config.cloudRoomCode;
+    route.cloudMode = true;
+    route.probeTimeoutSeconds = 3.0;
+    std::string err;
+    if (!m_collab.Join(route, m_collabName, m_collabColor, err)) {
+        m_cloudError = err;
+        m_cloudState = CloudState::OfflineFallback;
+    }
+}
+
+void StudioApp::StopCloudSession(bool pushFinal) {
+    if (pushFinal && m_cloudState == CloudState::Hosting && m_project.IsOpen() && !m_scenePath.empty()) {
+        SaveAllFiles();
+        for (entt::entity e : m_editWorld.Registry().view<InstanceComponent>()) MakeAssetPathsRelative(m_editWorld, e);
+        SaveSceneFile(m_scenePath, m_editWorld, m_isPlaying ? m_cameraBeforePlay : CurrentSceneCamera());
+        MarkSceneSaved();
+        bool pushed = false;
+        std::string err;
+        GitCloudSync::PushAuthoritative(m_project.Root(), m_project.config.cloudBranch, m_collabName,
+                                        "Session save by " + m_collabName, m_cloudToken, pushed, err);
+        if (!err.empty()) Logger::Warn("[Cloud Team Create] Final push warning: " + err);
+        else if (pushed) Logger::Info("[Cloud Team Create] Final changes pushed to GitHub.");
+    }
+    m_cloudState = CloudState::Off;
+    m_cloudDirty = false;
+    m_cloudPushQueued = false;
+    m_cloudMigratingPromote = false;
+    m_cloudError.clear();
+}
+
+void StudioApp::TriggerCloudPush(const std::string& reason) {
+    if (!m_project.IsOpen() || !m_project.config.IsCloudProject()) return;
+    if (m_cloudWorker.IsBusy()) {
+        m_cloudPushQueued = true;
+        return;
+    }
+    m_cloudError.clear();
+    m_cloudWorker.EnqueuePush(m_project.Root(), m_project.config.cloudBranch, m_collabName, reason, m_cloudToken);
+}
+
+void StudioApp::EnableCloudOnProject() {
+    if (!m_project.IsOpen()) return;
+    m_cloudError.clear();
+    const std::string url = GitCloudSync::SanitizeRepoUrl(m_cloudRepoInput);
+    if (url.empty()) { m_cloudError = "Enter a GitHub repository URL."; return; }
+    if (!GitCloudSync::IsGitAvailable()) { m_cloudError = "Git is not installed or not in PATH."; return; }
+    const std::string branch = m_cloudBranchInput.empty() ? "main" : m_cloudBranchInput;
+    const std::string code = OnlineTransport::MakeCode();
+    if (code.empty()) { m_cloudError = "Could not generate a permanent room code."; return; }
+
+    SaveCollabSettings();
+    SaveAllFiles();
+    if (!m_scenePath.empty()) SaveScene();
+
+    m_project.config.cloudRepo = url;
+    m_project.config.cloudBranch = branch;
+    m_project.config.cloudRoomCode = code;
+    if (!m_project.Save()) {
+        m_cloudError = "Could not update project.velvet.json.";
+        return;
+    }
+    m_cloudState = CloudState::Enabling;
+    m_cloudWorker.EnqueueEnable(m_project.Root(), url, branch, m_collabName, m_cloudToken);
+}
+
+void StudioApp::UpdateCloud(float /*dt*/) {
+    CloudSyncResult res;
+    if (m_cloudWorker.TakeFinished(res)) {
+        switch (res.kind) {
+            case CloudTaskKind::Clone:
+                m_cloudState = CloudState::Off;
+                if (res.ok) {
+                    OpenProject(res.folder);
+                } else {
+                    m_cloudError = res.error;
+                    m_openCloudModal = true;
+                }
+                break;
+            case CloudTaskKind::Enable:
+                if (res.ok) {
+                    m_cloudLastSyncText = UtcTimestamp();
+                    Logger::Info("[Cloud Team Create] Enabled and pushed initial project snapshot.");
+                    StartCloudSession();
+                } else {
+                    m_cloudError = res.error;
+                    m_cloudState = CloudState::OfflineFallback;
+                }
+                break;
+            case CloudTaskKind::Pull:
+                if (res.ok) {
+                    if (!res.backupBranch.empty()) {
+                        Logger::Warn("[Cloud Team Create] Offline edits were safely backed up to branch: " + res.backupBranch);
+                        ShowPill("Offline edits saved to " + res.backupBranch);
+                    }
+                    if (res.updated && !m_scenePath.empty() && !m_isPlaying) {
+                        OpenScene(m_scenePath);
+                    }
+                    m_cloudLastSyncText = UtcTimestamp();
+                    CollabRoute route;
+                    route.servers = OnlineServers(m_collabServers);
+                    route.code = m_project.config.cloudRoomCode;
+                    route.cloudMode = true;
+                    std::string err;
+                    if (m_collab.Host(route, m_collabName, m_collabColor, m_project, m_scenePath, err)) {
+                        m_cloudState = CloudState::Hosting;
+                        m_cloudNextAutoSave = glfwGetTime() + 45.0;
+                        Logger::Info("[Cloud Team Create] Hosting permanent room " + m_project.config.cloudRoomCode);
+                    } else {
+                        m_cloudError = err;
+                        m_cloudState = CloudState::OfflineFallback;
+                    }
+                } else {
+                    m_cloudError = res.error;
+                    m_cloudState = CloudState::OfflineFallback;
+                }
+                break;
+            case CloudTaskKind::Push:
+                if (res.ok) {
+                    m_cloudLastSyncText = UtcTimestamp();
+                    if (!m_cloudPushQueued) m_cloudDirty = false;
+                    if (std::exchange(m_cloudPushQueued, false)) {
+                        TriggerCloudPush("Auto-save by " + m_collabName);
+                    }
+                } else {
+                    m_cloudError = res.error;
+                    Logger::Warn("[Cloud Team Create] Push failed: " + res.error);
+                }
+                break;
+            case CloudTaskKind::None:
+                break;
+        }
+    }
+
+    if (m_cloudState == CloudState::Probing && m_collab.GetState() == CollabSession::State::Joined) {
+        m_cloudState = CloudState::Joined;
+        m_cloudMigratingPromote = false;
+        m_cloudPrevUserId = m_collab.MyId();
+        Logger::Info("[Cloud Team Create] Joined active teammate session.");
+    }
+
+    if (m_cloudState == CloudState::Migrating && glfwGetTime() >= m_cloudMigrateAt) {
+        m_cloudState = CloudState::Probing;
+        CollabRoute route;
+        route.servers = OnlineServers(m_collabServers);
+        route.code = m_project.config.cloudRoomCode;
+        route.cloudMode = true;
+        route.probeTimeoutSeconds = 2.5;
+        std::string err;
+        if (!m_collab.Join(route, m_collabName, m_collabColor, err)) {
+            m_cloudError = err;
+            m_cloudState = CloudState::OfflineFallback;
+        }
+    }
+
+    if (m_cloudState == CloudState::Hosting && !m_isPlaying && !m_cloudWorker.IsBusy() && m_project.IsOpen()) {
+        if (glfwGetTime() >= m_cloudNextAutoSave) {
+            m_cloudNextAutoSave = glfwGetTime() + 45.0;
+            bool dirty = m_cloudDirty || HasUnsavedChanges();
+            for (const OpenTextFile& f : m_openFiles) dirty |= (f.text != f.saved);
+            if (dirty && !m_scenePath.empty()) {
+                SaveAllFiles();
+                for (entt::entity e : m_editWorld.Registry().view<InstanceComponent>()) MakeAssetPathsRelative(m_editWorld, e);
+                if (SaveSceneFile(m_scenePath, m_editWorld, CurrentSceneCamera())) {
+                    MarkSceneSaved();
+                    m_collab.SceneSaved(m_scenePath);
+                }
+                TriggerCloudPush("Auto-save by " + m_collabName);
+            }
+        }
+    }
 }
 
 void StudioApp::HostTeamSession(bool online) {
@@ -224,6 +486,10 @@ void StudioApp::JoinTeamSession() {
 }
 
 void StudioApp::LeaveTeamSession() {
+    if (m_project.config.IsCloudProject()) {
+        RunGuarded([this] { CloseProject(); ShowHub(); });
+        return;
+    }
     if (m_collab.IsHost()) {
         m_collab.Leave();
         Logger::Info("[Team Create] Stopped hosting.");
@@ -241,6 +507,11 @@ void StudioApp::DrawCollabMenu() {
     const bool active = m_collab.IsActive();
     if (ImGui::MenuItem("Invite Friends", nullptr, false, !active && m_project.IsOpen())) { HostTeamSession(true); m_focusTeamPanel = true; }
     if (ImGui::MenuItem("Join a Friend...", nullptr, false, !active)) m_openJoin = true;
+    if (ImGui::MenuItem("Open Cloud Project...", nullptr, false, !active)) {
+        m_cloudError.clear();
+        if (m_cloudCloneFolder.empty()) m_cloudCloneFolder = PathToUtf8(GetDefaultProjectsDir());
+        m_openCloudModal = true;
+    }
     if (ImGui::MenuItem("Team Create Panel")) m_focusTeamPanel = true;
     if (active) {
         ImGui::Separator();
@@ -286,8 +557,9 @@ void StudioApp::DrawJoinModal() {
         ImGui::EndPopup();
     }
 
-    // Blocks Studio until the scene has arrived
-    const bool joining = m_collab.GetState() == CollabSession::State::Connecting || m_collab.GetState() == CollabSession::State::Downloading;
+    // Blocks Studio until the scene has arrived (skipped while silently probing/migrating a Cloud Project)
+    const bool joining = (m_collab.GetState() == CollabSession::State::Connecting || m_collab.GetState() == CollabSession::State::Downloading)
+        && m_cloudState != CloudState::Probing && m_cloudState != CloudState::Migrating;
     if (joining && !ImGui::IsPopupOpen("Joining Session")) ImGui::OpenPopup("Joining Session");
     CenterNextModal(400.0f);
     if (ImGui::BeginPopupModal("Joining Session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -328,6 +600,66 @@ void StudioApp::DrawJoinModal() {
         if (again) m_openJoin = true; // The fields are still filled in
         if (hub) RunGuarded([this] { CloseProject(); ShowHub(); });
     }
+
+    DrawCloudProjectModal();
+}
+
+void StudioApp::DrawCloudProjectModal() {
+    if (m_openCloudModal) {
+        m_openCloudModal = false;
+        if (m_cloudCloneFolder.empty()) m_cloudCloneFolder = PathToUtf8(GetDefaultProjectsDir());
+        ImGui::OpenPopup("Open Cloud Project");
+    }
+    CenterNextModal(500.0f);
+    if (!ImGui::BeginPopupModal("Open Cloud Project", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+
+    const bool busy = m_cloudState == CloudState::Cloning || m_cloudWorker.IsBusy();
+    ImGui::BeginDisabled(busy);
+    ImGui::PushItemWidth(340.0f * UiScale());
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::InputTextWithHint("GitHub Repo URL", "https://github.com/you/my-game.git", &m_cloudRepoInput);
+    ImGui::InputTextWithHint("Branch", "main", &m_cloudBranchInput);
+    ImGui::InputTextWithHint("Token (optional)", "Only for private repos (kept local)", &m_cloudToken, ImGuiInputTextFlags_Password);
+    ImGui::InputText("Save Into", &m_cloudCloneFolder);
+    ImGui::PopItemWidth();
+    if (HasFileDialogs()) {
+        ImGui::SameLine();
+        if (ImGui::Button("Browse...")) {
+            if (const fs::path picked = PickFolder("Where should the Cloud Project be saved?"); !picked.empty()) {
+                m_cloudCloneFolder = PathToUtf8(picked);
+            }
+        }
+    }
+    ImGui::EndDisabled();
+
+    ImGui::PushTextWrapPos(480.0f * UiScale());
+    if (busy) {
+        ImGui::TextColored(IconColorOnTheme(kWait), "%s", m_cloudWorker.StatusText().c_str());
+    } else if (!m_cloudError.empty()) {
+        ImGui::TextColored(IconColorOnTheme(kBad), "%s", m_cloudError.c_str());
+    } else {
+        ImGui::TextDisabled("Clones the shared project and auto-joins Team Create. Anyone can open and edit anytime, even if the other person's PC is off.");
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+
+    ImGui::BeginDisabled(busy || m_cloudRepoInput.empty());
+    if (PrimaryButton("Clone & Join", Scaled(130, 0))) {
+        m_cloudError.clear();
+        SaveCollabSettings();
+        m_cloudState = CloudState::Cloning;
+        const std::string branch = m_cloudBranchInput.empty() ? "main" : m_cloudBranchInput;
+        m_cloudWorker.EnqueueClone(GitCloudSync::SanitizeRepoUrl(m_cloudRepoInput), PathFromUtf8(m_cloudCloneFolder), branch, m_cloudToken);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", Scaled(110, 0)) || (m_cloudState == CloudState::Off && !m_openCloudModal && m_project.IsOpen() && m_project.config.IsCloudProject() && !m_showHub)) {
+        ImGui::CloseCurrentPopup();
+    }
+    if (m_cloudState == CloudState::Probing || m_cloudState == CloudState::Pulling || m_cloudState == CloudState::Hosting || m_cloudState == CloudState::Joined) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
 }
 
 void StudioApp::DrawTeamPanel() {
@@ -339,6 +671,33 @@ void StudioApp::DrawTeamPanel() {
         DrawUserFields();
         ImGui::PopItemWidth();
         ImGui::Spacing();
+
+        if (m_project.IsOpen() && m_project.config.IsCloudProject()) {
+            const char* label = "Cloud Offline";
+            ImVec4 col = kBad;
+            switch (m_cloudState) {
+                case CloudState::Probing:   label = "Connecting to Cloud..."; col = kWait; break;
+                case CloudState::Pulling:   label = "Pulling latest Cloud changes..."; col = kWait; break;
+                case CloudState::Enabling:  label = "Enabling Cloud Team Create..."; col = kWait; break;
+                case CloudState::Migrating: label = "Migrating Host..."; col = kWait; break;
+                default: break;
+            }
+            ImGui::TextColored(IconColorOnTheme(col), "%s", label);
+            ImGui::TextDisabled("Room: %s  (%s)", m_project.config.cloudRoomCode.c_str(), m_project.config.cloudBranch.c_str());
+            if (!m_cloudError.empty()) {
+                ImGui::PushTextWrapPos();
+                ImGui::TextColored(IconColorOnTheme(kBad), "%s", m_cloudError.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            if (m_cloudState == CloudState::OfflineFallback) {
+                if (PrimaryButton("Reconnect", Scaled(130, 28))) StartCloudSession();
+                ImGui::SameLine();
+                if (ImGui::Button("Push Local", Scaled(110, 28))) TriggerCloudPush("Manual sync by " + m_collabName);
+            }
+            ImGui::End();
+            return;
+        }
+
         ImGui::BeginDisabled(m_collab.IsActive());
         if (PrimaryButton("Invite Friends", Scaled(150, 32))) HostTeamSession(true);
         ImGui::SameLine();
@@ -348,6 +707,32 @@ void StudioApp::DrawTeamPanel() {
         if (!m_collabError.empty()) ImGui::TextColored(IconColorOnTheme(kBad), "%s", m_collabError.c_str());
         ImGui::TextDisabled("You get a code to send to your friends. It works from anywhere, and everything is encrypted. Whoever has the code can edit this project while you host. Your PCs connect directly, so friends could see your internet address.");
         ImGui::PopTextWrapPos();
+
+        if (m_project.IsOpen() && !m_project.config.IsCloudProject()) {
+            ImGui::Spacing();
+            ImGui::SeparatorText("Always-On Cloud Team Create (GitHub)");
+            ImGui::PushTextWrapPos();
+            ImGui::TextDisabled("Collaborate anytime — even when your laptop is off. Whoever opens the project first auto-pulls and hosts the permanent room; edits auto-save and hand off seamlessly.");
+            ImGui::PopTextWrapPos();
+            const bool busy = m_cloudState == CloudState::Enabling || m_cloudWorker.IsBusy();
+            ImGui::BeginDisabled(busy);
+            ImGui::PushItemWidth(260.0f * UiScale());
+            ImGui::InputTextWithHint("Repo URL", "https://github.com/you/my-game.git", &m_cloudRepoInput);
+            if (ImGui::CollapsingHeader("Token & Branch")) {
+                ImGui::InputTextWithHint("Branch", "main", &m_cloudBranchInput);
+                ImGui::InputTextWithHint("GitHub Token", "Optional (private repos, local-only)", &m_cloudToken, ImGuiInputTextFlags_Password);
+            }
+            ImGui::PopItemWidth();
+            if (PrimaryButton("Enable Cloud Team Create", Scaled(220, 30))) EnableCloudOnProject();
+            ImGui::EndDisabled();
+            if (busy) ImGui::TextColored(IconColorOnTheme(kWait), "%s", m_cloudWorker.StatusText().c_str());
+            if (!m_cloudError.empty()) {
+                ImGui::PushTextWrapPos();
+                ImGui::TextColored(IconColorOnTheme(kBad), "%s", m_cloudError.c_str());
+                ImGui::PopTextWrapPos();
+            }
+        }
+
         if (ImGui::CollapsingHeader("Without internet (same network)")) {
             ImGui::PushItemWidth(220.0f * UiScale());
             ImGui::InputInt("Port", &m_collabPort, 0);
@@ -362,16 +747,33 @@ void StudioApp::DrawTeamPanel() {
     }
 
     const bool host = m_collab.IsHost();
+    const bool isCloud = m_project.config.IsCloudProject();
     const bool wide = ImGui::GetContentRegionAvail().x >= 420.0f; // Chat beside the users, or below them
     if (wide) ImGui::BeginChild("Session", ImVec2(std::max(290.0f, ImGui::GetContentRegionAvail().x * 0.4f), 0));
-    const bool leave = ImGui::SmallButton(host ? "End Session" : "Leave");
+    const bool leave = ImGui::SmallButton(isCloud ? "Sync & Close" : (host ? "End Session" : "Leave"));
     ImGui::SameLine();
     const NetTransport::Status connection = m_collab.Connection();
     const bool online = !m_collab.JoinCode().empty();
-    if (connection == NetTransport::Status::Online) ImGui::TextColored(IconColorOnTheme(kGood), "%s", host ? "Hosting" : "Joined");
+    if (isCloud) {
+        if (m_cloudWorker.IsBusy()) ImGui::TextColored(IconColorOnTheme(kWait), "%s", m_cloudWorker.StatusText().c_str());
+        else if (connection == NetTransport::Status::Online) ImGui::TextColored(IconColorOnTheme(kGood), "%s", host ? "Cloud Live (Hosting)" : "Cloud Live (Joined)");
+        else ImGui::TextColored(IconColorOnTheme(kWait), "Cloud Reconnecting...");
+    } else if (connection == NetTransport::Status::Online) ImGui::TextColored(IconColorOnTheme(kGood), "%s", host ? "Hosting" : "Joined");
     else if (connection == NetTransport::Status::Unreachable) ImGui::TextColored(IconColorOnTheme(kBad), "No connection");
     else ImGui::TextColored(IconColorOnTheme(kWait), "%s", connection == NetTransport::Status::Connecting ? "Going online..." : "Reconnecting...");
     ImGui::SameLine(); ImGui::TextDisabled("%s", m_project.config.name.c_str());
+    if (isCloud) {
+        ImGui::TextDisabled("Room: %s", m_project.config.cloudRoomCode.c_str());
+        if (!m_cloudLastSyncText.empty()) { ImGui::SameLine(); ImGui::TextDisabled("  Synced: %s", m_cloudLastSyncText.c_str()); }
+        if (host && ImGui::SmallButton("Sync Now")) { SaveScene(); }
+        if (host) ImGui::SameLine();
+        if (ImGui::SmallButton("Copy Repo URL")) ImGui::SetClipboardText(m_project.config.cloudRepo.c_str());
+        if (!m_cloudError.empty()) {
+            ImGui::PushTextWrapPos();
+            ImGui::TextColored(IconColorOnTheme(kBad), "%s", m_cloudError.c_str());
+            ImGui::PopTextWrapPos();
+        }
+    }
     if (connection == NetTransport::Status::Unreachable) {
         ImGui::PushTextWrapPos();
         ImGui::TextDisabled("Could not go online. Check your internet connection. Studio keeps trying.");

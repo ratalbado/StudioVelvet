@@ -18,6 +18,7 @@
 #include "engine/project/Project.hpp"
 #include "engine/render/NoiseTextures.hpp"
 #include "engine/render/RenderStats.hpp"
+#include "engine/vfx/DestructionSystem.hpp"
 
 namespace velvet {
 
@@ -641,6 +642,7 @@ void SceneRenderer::DrawShadows() {
         DrawDepth(m_shadowDraws[i], m_frame.cascadeMatrix[i]);
         m_vegetation.DrawShadows(m_frame.cascadeMatrix[i]);
         if (m_terrain.HasTerrain()) m_terrain.DrawDepth(m_frame.cascadeMatrix[i], Frustum::FromMatrix(m_frame.cascadeMatrix[i]).WithoutNear());
+        if (m_destruction) m_destruction->RenderShadows(m_frame.cascadeMatrix[i]);
     }
     glDisable(GL_POLYGON_OFFSET_FILL);
     glDisable(GL_DEPTH_CLAMP);
@@ -957,6 +959,9 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
     shaderlib::UploadCamera(m_camera);
     shaderlib::UploadLighting(l, m_frame);
     GatherLights(world, cameraPos, frustum);
+    shaderlib::DestructionData destrData{};
+    if (m_destruction) m_destruction->FillShaderData(destrData);
+    shaderlib::UploadDestruction(destrData);
 
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LESS);
@@ -975,6 +980,7 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
         glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
         DrawDepth(m_depthDraws, viewProj);
         if (m_terrain.HasTerrain()) m_terrain.DrawDepth(viewProj, frustum);
+        if (m_destruction) m_destruction->RenderShadows(viewProj);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         m_occlusion.Render(l, viewport[2], viewport[3], quality >= 3 ? 14 : 8, bounces && m_hasCopy ? m_opaqueColor : 0, 3.0f);
         glEnable(GL_CULL_FACE);
@@ -998,6 +1004,11 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
     m_vegetation.Draw();
     bound = nullptr;
     for (const Item& item : m_items) if (item.pass == Pass::Custom && item.visible) DrawCustom(item, time);
+    if (m_destruction) {
+        if (m_hasEntityIds) glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        m_destruction->RenderOpaque();
+        if (m_hasEntityIds) glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
     DrawOutlines();
 
     // 5. Sky behind it, then water, then see-through Parts from back to front
@@ -1019,6 +1030,11 @@ void SceneRenderer::Render(World& world, const glm::mat4& view, const glm::mat4&
         if (lake.enabled) DrawLake();
         bound = nullptr;
         for (const Draw& draw : m_waterDraws) drawSurface(draw);
+    }
+    if (m_destruction) {
+        if (m_hasEntityIds) glColorMaski(1, GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        m_destruction->RenderTransparent();
+        if (m_hasEntityIds) glColorMaski(1, GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
     if (bends) CaptureOpaque();
     if (!m_clearDraws.empty()) {

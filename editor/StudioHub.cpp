@@ -110,13 +110,17 @@ bool StudioApp::OpenProject(const fs::path& folderOrFile) {
     m_recoveryPending = ReadFile(AutosaveInfo(m_project), info);
     m_showHub = false;
     Logger::Info("Opened project: " + PathToUtf8(m_project.Root()));
+    if (m_project.config.IsCloudProject()) StartCloudSession();
     return true;
 }
 
 // Callers first deal with unsaved work (see RunGuarded).
 void StudioApp::CloseProject() {
     if (!m_project.IsOpen()) return;
-    if (!m_openingTeamCopy) m_collab.Leave(); // First: closing the scene is not an edit
+    if (!m_openingTeamCopy) {
+        StopCloudSession(true);
+        m_collab.Leave(); // First: closing the scene is not an edit
+    }
     m_isTeamCopy = false;
     ExitPlayMode();
     ClearEditRuntime();
@@ -294,6 +298,12 @@ void StudioApp::DrawHub() {
     ImGui::SameLine();
     ImGui::BeginDisabled(m_collab.IsActive());
     if (ImGui::Button("Join a Friend...", bigButton)) m_openJoin = true;
+    ImGui::SameLine();
+    if (ImGui::Button("Cloud Project...", bigButton)) {
+        m_cloudError.clear();
+        if (m_cloudCloneFolder.empty()) m_cloudCloneFolder = PathToUtf8(GetDefaultProjectsDir());
+        m_openCloudModal = true;
+    }
     ImGui::EndDisabled();
     if (m_project.IsOpen()) {
         ImGui::SameLine();
@@ -336,6 +346,10 @@ void StudioApp::DrawHub() {
             ImGui::PushFont(m_fonts.bold, 0.0f);
             ImGui::TextUnformatted(p.name.c_str());
             ImGui::PopFont();
+            if (p.isCloud) {
+                ImGui::SameLine();
+                ImGui::TextColored(IconColorOnTheme(ImVec4(0.35f, 0.92f, 0.45f, 1.0f)), "[Cloud]");
+            }
             if (p.missing) ImGui::TextColored(IconColorOnTheme(kErrorColor), "Not found: %s", p.path.c_str());
             else ImGui::TextDisabled("%s", p.path.c_str());
             ImGui::TableNextColumn();

@@ -73,16 +73,32 @@ void main() {
 const char* const kDepthVert = R"GLSL(
 invariant gl_Position;
 uniform mat4 uTarget;
+out vec3 vDepthWorld;
+out float vDepthNY;
 void main() {
-    vec3 p = aPos;
+    vec3 p = aPos, n = aNormal;
 #ifdef SKINNED
-    p = (Skin() * vec4(p, 1.0)).xyz;
+    mat4 skin = Skin();
+    p = (skin * vec4(p, 1.0)).xyz;
+    n = mat3(skin) * n;
 #endif
-    gl_Position = uTarget * vec4(WorldPosition(p), 1.0);
+    vec3 x = vec3(iRow0.x, iRow1.x, iRow2.x), y = vec3(iRow0.y, iRow1.y, iRow2.y), z = vec3(iRow0.z, iRow1.z, iRow2.z);
+    vec3 size = max(vec3(length(x), length(y), length(z)), vec3(0.00001));
+    n /= size;
+    vec3 wn = (x / size.x) * n.x + (y / size.y) * n.y + (z / size.z) * n.z;
+    vDepthWorld = WorldPosition(p);
+    vDepthNY = normalize(wn).y;
+    gl_Position = uTarget * vec4(vDepthWorld, 1.0);
 }
 )GLSL";
 
-const char* const kEmptyFrag = "#version 330 core\nvoid main() {}\n";
+const char* const kEmptyFrag = R"GLSL(
+in vec3 vDepthWorld;
+in float vDepthNY;
+void main() {
+    if (InsideCraterCutout(vDepthWorld, vDepthNY)) discard;
+}
+)GLSL";
 
 // Which kind is drawn: OPAQUE, SEE_THROUGH (glass and bubbles) or WATER
 const char* const kSurfaceFrag = R"GLSL(
@@ -352,6 +368,10 @@ void main() {
     if (uModes.x > 0.5) fine += 0.6 * (texture(uWaterNoise, wuv.yx * 7.3 - vec2(0.12, 0.05) * t).gr - 0.5);
     float far = 1.0 / (1.0 + EyeDepth(gl_FragCoord.z) * 0.02);
     vec2 ripple = (flow + uWaterShape.y * fine) * far;
+    vec2 impactSlope;
+    float impactFoam, cavityDip;
+    EvaluateWaterImpacts(vWorldPos, impactSlope, impactFoam, cavityDip);
+    ripple += impactSlope;
     float top = smoothstep(0.5, 0.9, N.y);
     s.normal = normalize(N + vec3(ripple.x, 0.0, ripple.y) * uWaterShape.x * 1.3 * top);
     s.caustics = 0.0;
@@ -369,6 +389,7 @@ void main() {
     vec3 lightIn = uSkyAmbientColor * 0.35 + uSunColor * uSunIntensity * max(uSunDir.y, 0.0) * 0.65 * shadow + uAmbientColor;
     vec3 deep = uWaterColor * vColor.rgb * mix(vec3(1.0), vec3(0.18, 0.42, 0.75), 1.0 - exp(-depth * 0.16 * uWaterDepthScale)) * lightIn * 0.75;
     vec3 body = mix(deep, through, left);
+    body *= mix(1.0, 0.62, clamp(cavityDip * 0.75, 0.0, 0.85));
 
     s.albedo = vec3(0.0);
     s.roughness = max(vPbr.x, 0.02);
@@ -384,8 +405,11 @@ void main() {
     // Foam where the water meets something, broken up by the ripples
     float foamLine = 1.0 - smoothstep(0.0, max(0.02, uFoamWidth * 9.0), path);
     float lace = texture(uWaterNoise, vWorldPos.xz * 0.42 + flow * 0.15 + t * 0.02).b * 2.2 + texture(uDetail, vWorldPos.xz * 0.55 - t * 0.03).r;
+    float impactLace = clamp(impactFoam * smoothstep(0.28, 1.12, lace * 0.68 + 0.48) * top, 0.0, 1.0);
     float foam = uFoamWidth > 0.0 ? foamLine * smoothstep(0.55, 1.05, lace * 0.62 + foamLine * 0.55 + 0.10 * sin(path * 14.0 - t * 5.0)) * top : 0.0;
-    c = mix(c, (uSunColor * uSunIntensity * shadow * 0.75 + uSkyAmbientColor * 0.45) * 0.9, clamp(foam, 0.0, 1.0) * 0.8);
+    foam = max(foam, impactLace);
+    c = mix(c, (uSunColor * uSunIntensity * shadow * 0.75 + uSkyAmbientColor * 0.45) * 0.98, clamp(foam, 0.0, 1.0) * 0.85);
+    edge = max(edge, clamp(impactLace * 0.9, 0.0, 1.0));
     c = mix(texture(uSceneColor, screen).rgb, c, edge * vColor.a);
     if (vIds.y != 0u) c = mix(c, vec3(0.05, 0.45, 1.0), 0.24);
     FragColor = vec4(ApplyAtmosphere(c, vWorldPos), 1.0);
@@ -393,6 +417,7 @@ void main() {
 #else
     int pattern = int(vPattern.y + 0.5);
   #if !defined(SEE_THROUGH)
+    if (InsideCraterCutout(vWorldPos, N.y)) discard;
     bool ground = fract(vPattern.w * 0.5) > 0.25;
     mat3 own = mat3(vAxisX, vAxisY, vAxisZ), turn = ground ? mat3(1.0) : own;
     vec3 p = vPatternPos, local = N * turn, eye = V * turn, sun = uSunDir * turn;
@@ -412,6 +437,7 @@ void main() {
     if (swap == 2) s.normal = s.normal.xzy;
     s.normal = normalize(turn * s.normal + own * RoundEdges(N * own, s));
     if (ground) ApplyShoreline(s, vWorldPos);
+    s.albedo *= CraterRimShade(vWorldPos, N.y);
     float smoothest = s.clearcoat > 0.05 ? min(s.roughness, s.clearcoatRoughness) : s.roughness;
     if (uHasLast > 0 && smoothest < 0.34) gNearby = FindNearby(vWorldPos, N, reflect(-V, s.normal), uLastViewProj);
     vec3 c = ShadeSurface(s, vWorldPos);

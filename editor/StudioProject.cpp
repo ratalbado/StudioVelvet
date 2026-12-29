@@ -21,7 +21,7 @@ constexpr const char* kSceneExtension = Project::kSceneExtension;
 } // namespace
 
 SceneCamera StudioApp::CurrentSceneCamera() const {
-    return SceneCamera{m_camera.position, m_camera.yawDeg, m_camera.pitchDeg, m_camera.fovDeg};
+    return SceneCamera{m_camera.position, m_camera.yawDeg, m_camera.pitchDeg, m_camera.fovDeg, m_camera.rollDeg};
 }
 
 void StudioApp::SetEditorCamera(const SceneCamera& camera) {
@@ -29,6 +29,7 @@ void StudioApp::SetEditorCamera(const SceneCamera& camera) {
     m_camera.yawDeg   = camera.yawDeg;
     m_camera.pitchDeg = camera.pitchDeg;
     m_camera.fovDeg   = camera.fovDeg;
+    m_camera.rollDeg  = camera.rollDeg;
     m_camera.Stop(); // No gliding on from before
 }
 
@@ -83,6 +84,7 @@ void StudioApp::SaveScene() {
     if (!SaveSceneFile(m_scenePath, m_editWorld, m_isPlaying ? m_cameraBeforePlay : CurrentSceneCamera())) return;
     MarkSceneSaved();
     m_collab.SceneSaved(m_scenePath);
+    if (m_cloudState == CloudState::Hosting) TriggerCloudPush("Save by " + m_collabName);
     Logger::Info("Saved scene: " + m_scenePath);
 }
 

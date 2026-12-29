@@ -108,6 +108,7 @@ bool StudioApp::SaveTextFile(OpenTextFile& file) {
     const auto full = m_project.ResolvePath(file.path);
     if (!full || !WriteFileAtomic(*full, file.text)) { Logger::Error("Could not save " + file.path); return false; }
     file.saved = file.text;
+    m_cloudDirty = true;
     Logger::Info("Saved " + file.path);
     m_collab.FilesChanged();
     OnAssetChanged(file.path);

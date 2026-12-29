@@ -32,7 +32,7 @@ constexpr size_t kSlowBatch = 40 * 1024;     // The slow way allows few messages
 constexpr size_t kMaxLinks = 32, kMaxTargets = 16;
 
 // What travels through the public server. To the host: the link's number, then this.
-enum class Packet : uint8_t { Hello = 1, Welcome, Secure, SecureBatch };
+enum class Packet : uint8_t { Hello = 1, Welcome, Secure, SecureBatch, HostBeacon };
 constexpr uint8_t kLinkVersion = 2;
 
 using Nonce16 = std::array<uint8_t, 16>;
@@ -114,6 +114,9 @@ struct OnlineTransport::Impl {
 
     OnlineTransport& net;
     const bool host;
+    OnlineOptions options{};
+    Nonce16 hostId{};
+    double nextBeacon = 0.0;
     std::string room; // Topic all messages of this session start with
     CryptoKey sessionKey{};
     std::unique_ptr<Cipher> hello;
@@ -130,7 +133,9 @@ struct OnlineTransport::Impl {
     PeerId nextPeer = 1;
     bool finished = false;
 
-    Impl(OnlineTransport& n, bool isHost) : net(n), host(isHost) {}
+    Impl(OnlineTransport& n, bool isHost, OnlineOptions opts) : net(n), host(isHost), options(opts) {
+        if (host && options.hostElection) RandomBytes(hostId.data(), hostId.size());
+    }
 
     void OpenSocket(std::vector<std::string> stun, bool useLocal) {
         PeerSocket::Events events;
@@ -164,6 +169,19 @@ struct OnlineTransport::Impl {
         message.push_back(static_cast<uint8_t>(type));
         message.insert(message.end(), body.begin(), body.end());
         servers[server]->Publish(room + (host ? "/" + Hex(link) : "/host"), message);
+    }
+
+    void PublishHostBeacon(size_t server) {
+        const bool hasGuests = std::any_of(links.begin(), links.end(), [](const auto& kv) {
+            return kv.second.secure != nullptr && !kv.second.closing;
+        });
+        ByteWriter content;
+        content.Number(kLinkVersion).Raw(hostId.data(), hostId.size()).Bool(hasGuests);
+        const Bytes sealed = SealWithRandom(*hello, content.Take());
+        Bytes message(sizeof(uint64_t), 0); // Host OnMessage strips 8-byte link id prefix
+        message.push_back(static_cast<uint8_t>(Packet::HostBeacon));
+        message.insert(message.end(), sealed.begin(), sealed.end());
+        servers[server]->Publish(room + "/host", message);
     }
 
     // Proves that the sender knows the code, and says where to reach them
@@ -233,6 +251,24 @@ struct OnlineTransport::Impl {
         const auto body = data.subspan(1);
         const auto it = links.find(id);
 
+        if (type == Packet::HostBeacon && host && options.hostElection) {
+            const auto content = OpenWithRandom(*hello, body);
+            if (!content) return;
+            ByteReader in(*content);
+            const uint8_t ver = in.Number<uint8_t>();
+            Nonce16 otherId{};
+            in.Raw(otherId.data(), otherId.size());
+            const bool otherHasGuests = in.Bool();
+            if (!in.Ok() || ver != kLinkVersion || otherId == hostId) return;
+            const bool myHasGuests = std::any_of(links.begin(), links.end(), [](const auto& kv) {
+                return kv.second.secure != nullptr && !kv.second.closing;
+            });
+            if ((otherHasGuests && !myHasGuests) || (otherHasGuests == myHasGuests && otherId < hostId)) {
+                finished = true;
+                net.PeerGone(0, NetCloseReason::HostConflict);
+            }
+            return;
+        }
         if (type == Packet::Hello && host) {
             Nonce16 guest{}, unused{};
             std::vector<UdpAddress> addresses;
@@ -420,10 +456,20 @@ struct OnlineTransport::Impl {
             if (server.Online() != wasOnline[i]) {
                 wasOnline[i] = server.Online();
                 nextHello = 0.0;
+                nextBeacon = 0.0;
                 if (!server.Online()) Logger::Info("[Team Create] A public server was lost (" + server.Problem() + "). Trying again...");
             }
         }
-        if (host || !AnyServerOnline() || now < nextHello) return;
+        if (host) {
+            if (options.hostElection && AnyServerOnline() && now >= nextBeacon) {
+                nextBeacon = now + 4.0;
+                for (size_t i = 0; i < servers.size(); ++i) {
+                    if (servers[i]->Online()) PublishHostBeacon(i);
+                }
+            }
+            return;
+        }
+        if (!AnyServerOnline() || now < nextHello) return;
         // The first hello should already contain our address on the internet, but don't wait long
         Link& link = links[myLink];
         if (!link.secure && socket && !socket->KnowsPublicAddress() && now - started < 3.0) return;
@@ -503,9 +549,10 @@ struct OnlineTransport::Impl {
             if (next) { lastSlow = next->id; FlushSlow(*next); servers[i]->Pump(now); }
         }
         if (host || links[myLink].secure) return;
-        const bool longEnough = std::any_of(servers.begin(), servers.end(), [&](const auto& s) { return s->Online() && now - s->OnlineSince() > kNoSuchCode; });
+        const double probeTimeout = options.noSuchCodeSeconds > 0.0 ? options.noSuchCodeSeconds : kNoSuchCode;
+        const bool longEnough = std::any_of(servers.begin(), servers.end(), [&](const auto& s) { return s->Online() && now - s->OnlineSince() > probeTimeout; });
         if (longEnough) Finish(NetCloseReason::CodeNotFound);
-        else if (now - started > kJoinTimeout) Finish(NetCloseReason::NoInternet);
+        else if (now - started > std::max(kJoinTimeout, probeTimeout + 4.0)) Finish(NetCloseReason::NoInternet);
     }
     uint64_t lastSlow = 0;
 
@@ -562,10 +609,10 @@ struct OnlineTransport::Impl {
     }
 };
 
-bool OnlineTransport::Host(const std::string& servers, const std::string& code, std::string& error) { return Start(servers, code, true, error); }
-bool OnlineTransport::Join(const std::string& servers, const std::string& code, std::string& error) { return Start(servers, code, false, error); }
+bool OnlineTransport::Host(const std::string& servers, const std::string& code, std::string& error, OnlineOptions options) { return Start(servers, code, true, error, options); }
+bool OnlineTransport::Join(const std::string& servers, const std::string& code, std::string& error, OnlineOptions options) { return Start(servers, code, false, error, options); }
 
-bool OnlineTransport::Start(const std::string& servers, const std::string& code, bool host, std::string& error) {
+bool OnlineTransport::Start(const std::string& servers, const std::string& code, bool host, std::string& error, OnlineOptions options) {
     Stop(NetCloseReason::Left);
     if (!WebSocketClient::IsSupported()) { error = "Online sessions need Windows for now."; return false; }
     if (servers.find("ws://") == std::string::npos && servers.find("wss://") == std::string::npos) { error = "No online server is set up. Remove \"Servers\" from collab.json."; return false; }
@@ -573,7 +620,7 @@ bool OnlineTransport::Start(const std::string& servers, const std::string& code,
     if (!clean) { error = "That is not a join code. It looks like K7QF-2M9X."; return false; }
     m_stop = false;
     m_status = Status::Connecting;
-    m_thread = std::thread(&OnlineTransport::Run, this, servers, *clean, host);
+    m_thread = std::thread(&OnlineTransport::Run, this, servers, *clean, host, options);
     return true;
 }
 
@@ -583,8 +630,8 @@ void OnlineTransport::Stop(NetCloseReason reason) {
     Clear();
 }
 
-void OnlineTransport::Run(std::string servers, std::string code, bool host) {
-    Impl net(*this, host);
+void OnlineTransport::Run(std::string servers, std::string code, bool host, OnlineOptions options) {
+    Impl net(*this, host, options);
     CryptoKey key{};
     Nonce16 guestNonce{};
     if (!KeyFromCode(code, key) || !RandomBytes(guestNonce.data(), guestNonce.size()) || !RandomBytes(&net.myLink, sizeof(net.myLink))) {

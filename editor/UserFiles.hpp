@@ -22,6 +22,7 @@ struct RecentProject {
     std::string name;
     std::string lastOpened;
     bool missing = false; // Moved or deleted since
+    bool isCloud = false; // GitHub-backed Always-On Cloud Team Create project
 };
 
 // recent.json, newest first

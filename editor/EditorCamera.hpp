@@ -14,6 +14,7 @@ public:
     float yawDeg   = -126.0f;
     float pitchDeg = -22.0f;
     float fovDeg   = 60.0f;
+    float rollDeg  = 0.0f;
     float moveSpeed = 12.0f;
     float mouseSensitivity = 0.16f;
 

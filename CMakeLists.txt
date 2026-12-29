@@ -260,6 +260,8 @@ add_library(VelvetEngineCore STATIC
     engine/vfx/VfxRender.cpp
     engine/vfx/VfxRender.hpp
     engine/vfx/VfxShaders.inl
+    engine/vfx/DestructionSystem.hpp
+    engine/vfx/DestructionSystem.cpp
     engine/audio/AudioEngine.hpp
     engine/audio/AudioEngine.cpp
     engine/ui/UiSystem.hpp
@@ -398,6 +400,8 @@ add_executable(StudioVelvet
     editor/collab/Crypto.cpp
     editor/collab/DirectTransport.hpp
     editor/collab/DirectTransport.cpp
+    editor/collab/GitCloudSync.hpp
+    editor/collab/GitCloudSync.cpp
     editor/collab/MqttClient.hpp
     editor/collab/MqttClient.cpp
     editor/collab/NetTransport.hpp
@@ -458,7 +462,11 @@ endif()
 # ------------------------------------------------------------------------------
 # Headless Runtime Verification Tests: VelvetRuntimeTests
 # ------------------------------------------------------------------------------
-add_executable(VelvetRuntimeTests tests/phase8a_test_runner.cpp)
+add_executable(VelvetRuntimeTests
+    tests/phase8a_test_runner.cpp
+    editor/collab/GitCloudSync.hpp
+    editor/collab/GitCloudSync.cpp
+)
 target_link_libraries(VelvetRuntimeTests PRIVATE VelvetEngineCore)
 if(MSVC)
     target_compile_options(VelvetRuntimeTests PRIVATE /W3 /utf-8)

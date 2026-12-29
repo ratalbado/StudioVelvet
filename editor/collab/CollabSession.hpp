@@ -60,6 +60,8 @@ struct CollabRoute {
     std::string address;      // Same network: the host's IP address...
     uint16_t port = 0;        // ...and port. 0 = online.
     std::string password;     // Same network only. Online, the code is the password.
+    bool cloudMode = false;   // Enables deterministic host election beacons for Cloud Team Create
+    double probeTimeoutSeconds = 0.0; // >0 overrides default CodeNotFound timeout
 };
 
 struct CollabCallbacks {
@@ -98,6 +100,7 @@ public:
     const std::string& JoinCode() const { return m_code; } // Empty if not online
     bool IsSlow() const { return m_net && m_net->IsSlow(); }
     NetTransport::Status Connection() const { return m_net ? m_net->GetStatus() : NetTransport::Status::Connecting; }
+    NetCloseReason LastCloseReason() const { return m_lastCloseReason; }
 
     UserId MyId() const { return m_myId; }
     const std::map<UserId, CollabUser>& Users() const { return m_users; } // Includes this one
@@ -209,6 +212,7 @@ private:
     Bytes m_sentLive;             // Without its number, to notice when nothing moves
     double m_nextFullLive = 0.0;
     std::unordered_map<UserId, Bytes> m_liveOf; // Host: newest live state of each teammate, to pass on
+    NetCloseReason m_lastCloseReason = NetCloseReason::Left;
 };
 
 } // namespace velvet

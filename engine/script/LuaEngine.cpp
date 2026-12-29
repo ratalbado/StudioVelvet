@@ -41,6 +41,7 @@ constexpr const char* kMtOverlapParams    = "Velvet.OverlapParams";
 constexpr const char* kMtInstance         = "Velvet.Instance";
 constexpr const char* kMtRunService       = "Velvet.RunService";
 constexpr const char* kMtVfxService       = "Velvet.VfxService";
+constexpr const char* kMtDestructionService = "Velvet.DestructionService";
 constexpr const char* kMtUserInputService = "Velvet.UserInputService";
 constexpr const char* kMtSettings         = "Velvet.Settings";
 constexpr const char* kMtCamera           = "Velvet.Camera";
@@ -1705,6 +1706,284 @@ int VfxService_Index(lua_State* L) {
     lua_pushnil(L); return 1;
 }
 
+// DestructionService (native C++20 GPU-instanced Terrain Destruction)
+int DestructionService_CreateCrater(lua_State* L) {
+    luaL_checkudata(L, 1, kMtDestructionService);
+    LuaEngine* eng = GetEngine(L);
+    if (!eng || !eng->GetDestruction() || !eng->GetWorld()) return 0;
+    luaL_checktype(L, 2, LUA_TTABLE);
+
+    CraterConfig cfg;
+    auto readVec = [&](const char* field, glm::vec3& dst) {
+        lua_getfield(L, 2, field);
+        glm::vec3 v; glm::mat4 cf;
+        if (TryGetVector3(L, -1, v)) dst = v;
+        else if (TryGetCFrame(L, -1, cf)) dst = glm::vec3(cf[3]);
+        lua_pop(L, 1);
+    };
+    readVec("Start", cfg.start);
+    readVec("End", cfg.end);
+
+    lua_getfield(L, 2, "Size");
+    if (lua_isnumber(L, -1)) cfg.size = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "Nodebris");
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); lua_getfield(L, 2, "NoDebris"); }
+    if (lua_isboolean(L, -1)) cfg.noDebris = lua_toboolean(L, -1) != 0;
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "DisperseFast");
+    if (lua_isnumber(L, -1)) cfg.disperseFast = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "ShatterOptions");
+    if (lua_istable(L, -1)) {
+        cfg.hasShatterOptions = true;
+        lua_getfield(L, -1, "Hold");
+        if (lua_isnumber(L, -1)) cfg.hold = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "Close");
+        if (lua_isnumber(L, -1)) cfg.closeDuration = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "CaveIn");
+        if (lua_isnumber(L, -1)) cfg.caveIn = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "Radius");
+        if (lua_isnumber(L, -1)) cfg.radiusOverride = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+
+    eng->GetDestruction()->CreateCrater(*eng->GetWorld(), eng->GetPhysics(), cfg);
+    return 0;
+}
+
+int DestructionService_CreateShatter(lua_State* L) {
+    luaL_checkudata(L, 1, kMtDestructionService);
+    LuaEngine* eng = GetEngine(L);
+    if (!eng || !eng->GetDestruction() || !eng->GetWorld()) return 0;
+
+    ShatterConfig cfg;
+    int optsIdx = 0;
+    glm::vec3 v; glm::mat4 cf;
+    if (TryGetVector3(L, 2, v)) {
+        cfg.center = v;
+        optsIdx = 3;
+    } else if (TryGetCFrame(L, 2, cf)) {
+        cfg.center = glm::vec3(cf[3]);
+        optsIdx = 3;
+    } else if (lua_istable(L, 2)) {
+        optsIdx = 2;
+        lua_getfield(L, 2, "Center");
+        if (TryGetVector3(L, -1, v)) cfg.center = v;
+        else if (TryGetCFrame(L, -1, cf)) cfg.center = glm::vec3(cf[3]);
+        lua_pop(L, 1);
+    }
+    if (optsIdx > 0 && lua_istable(L, optsIdx)) {
+        lua_getfield(L, optsIdx, "Radius");
+        if (lua_isnumber(L, -1)) cfg.radius = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, optsIdx, "Hold");
+        if (lua_isnumber(L, -1)) cfg.hold = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, optsIdx, "Close");
+        if (lua_isnumber(L, -1)) cfg.closeDuration = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, optsIdx, "CaveIn");
+        if (lua_isnumber(L, -1)) cfg.caveIn = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, optsIdx, "Depth");
+        if (lua_isnumber(L, -1)) cfg.depth = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, optsIdx, "Jag");
+        if (lua_isnumber(L, -1)) cfg.jag = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, optsIdx, "SpawnDebris");
+        if (lua_isboolean(L, -1)) cfg.spawnDebris = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+    }
+
+    eng->GetDestruction()->CreateShatter(*eng->GetWorld(), eng->GetPhysics(), cfg);
+    return 0;
+}
+
+int DestructionService_CreateDashRock(lua_State* L) {
+    luaL_checkudata(L, 1, kMtDestructionService);
+    LuaEngine* eng = GetEngine(L);
+    if (!eng || !eng->GetDestruction() || !eng->GetWorld()) return 0;
+    luaL_checktype(L, 2, LUA_TTABLE);
+
+    DashRockConfig cfg;
+    lua_getfield(L, 2, "Character");
+    entt::entity ent = entt::null;
+    if (TryGetInstance(L, -1, ent)) cfg.character = ent;
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "Origin");
+    glm::vec3 v; glm::mat4 cf;
+    if (TryGetVector3(L, -1, v)) { cfg.origin = v; cfg.hasOrigin = true; }
+    else if (TryGetCFrame(L, -1, cf)) { cfg.origin = glm::vec3(cf[3]); cfg.hasOrigin = true; }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "MoveDirection");
+    if (TryGetVector3(L, -1, v)) cfg.moveDirection = v;
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "Duration");
+    if (lua_isnumber(L, -1)) cfg.duration = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "SpawnRate");
+    if (lua_isnumber(L, -1)) cfg.spawnRate = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "Sizemulti");
+    if (lua_isnil(L, -1)) { lua_pop(L, 1); lua_getfield(L, 2, "SizeMulti"); }
+    if (lua_isnumber(L, -1)) cfg.sizeMulti = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    eng->GetDestruction()->CreateDashRock(*eng->GetWorld(), cfg);
+    return 0;
+}
+
+int DestructionService_CreateTrail(lua_State* L) {
+    luaL_checkudata(L, 1, kMtDestructionService);
+    LuaEngine* eng = GetEngine(L);
+    if (!eng || !eng->GetDestruction() || !eng->GetWorld()) return 0;
+    luaL_checktype(L, 2, LUA_TTABLE);
+
+    TrailConfig cfg;
+    lua_getfield(L, 2, "TargetPart");
+    entt::entity ent = entt::null;
+    if (TryGetInstance(L, -1, ent)) cfg.targetPart = ent;
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "Duration");
+    if (lua_isnumber(L, -1)) cfg.duration = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "SpawnRate");
+    if (lua_isnumber(L, -1)) cfg.spawnRate = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "RockLifetime");
+    if (lua_isnumber(L, -1)) cfg.rockLifetime = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "SizeMulti");
+    if (lua_isnumber(L, -1)) cfg.sizeMulti = static_cast<float>(lua_tonumber(L, -1));
+    lua_pop(L, 1);
+
+    eng->GetDestruction()->CreateTrail(*eng->GetWorld(), cfg);
+    return 0;
+}
+
+int DestructionService_CreateWaterSplash(lua_State* L) {
+    luaL_checkudata(L, 1, kMtDestructionService);
+    LuaEngine* eng = GetEngine(L);
+    if (!eng || !eng->GetDestruction() || !eng->GetWorld()) return 0;
+
+    WaterSplashConfig cfg;
+    int optsIdx = 0;
+    glm::vec3 v; glm::mat4 cf;
+    if (TryGetVector3(L, 2, v)) {
+        cfg.position = v;
+        optsIdx = 3;
+    } else if (TryGetCFrame(L, 2, cf)) {
+        cfg.position = glm::vec3(cf[3]);
+        optsIdx = 3;
+    } else if (lua_istable(L, 2)) {
+        optsIdx = 2;
+        lua_getfield(L, 2, "Position");
+        if (TryGetVector3(L, -1, v)) cfg.position = v;
+        else if (TryGetCFrame(L, -1, cf)) cfg.position = glm::vec3(cf[3]);
+        lua_pop(L, 1);
+    }
+    if (optsIdx > 0 && lua_istable(L, optsIdx)) {
+        lua_getfield(L, optsIdx, "Radius");
+        if (lua_isnumber(L, -1)) cfg.radius = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, optsIdx, "Intensity");
+        if (lua_isnumber(L, -1)) cfg.intensity = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+        lua_getfield(L, optsIdx, "WaterLevel");
+        if (lua_isnumber(L, -1)) { cfg.waterLevel = static_cast<float>(lua_tonumber(L, -1)); cfg.hasWaterLevel = true; }
+        lua_pop(L, 1);
+        lua_getfield(L, optsIdx, "SpawnJet");
+        if (lua_isboolean(L, -1)) cfg.spawnJet = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        lua_getfield(L, optsIdx, "SpawnDroplets");
+        if (lua_isboolean(L, -1)) cfg.spawnDroplets = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+    }
+
+    eng->GetDestruction()->CreateWaterSplash(*eng->GetWorld(), cfg);
+    return 0;
+}
+
+int DestructionService_SetIgnoreList(lua_State* L) {
+    luaL_checkudata(L, 1, kMtDestructionService);
+    LuaEngine* eng = GetEngine(L);
+    if (!eng || !eng->GetDestruction() || !eng->GetWorld()) return 0;
+    std::vector<entt::entity> list;
+    if (lua_istable(L, 2)) {
+        const int n = lua_objlen(L, 2);
+        list.reserve(static_cast<size_t>(n));
+        for (int i = 1; i <= n; ++i) {
+            lua_rawgeti(L, 2, i);
+            entt::entity e = entt::null;
+            if (TryGetInstance(L, -1, e) && eng->GetWorld()->IsValid(e)) list.push_back(e);
+            lua_pop(L, 1);
+        }
+    }
+    eng->GetDestruction()->SetIgnoreList(list);
+    return 0;
+}
+
+int DestructionService_Clear(lua_State* L) {
+    luaL_checkudata(L, 1, kMtDestructionService);
+    LuaEngine* eng = GetEngine(L);
+    if (eng && eng->GetDestruction()) eng->GetDestruction()->Clear();
+    return 0;
+}
+
+int DestructionService_GetStats(lua_State* L) {
+    luaL_checkudata(L, 1, kMtDestructionService);
+    LuaEngine* eng = GetEngine(L);
+    lua_newtable(L);
+    if (eng && eng->GetDestruction()) {
+        const DestructionStats st = eng->GetDestruction()->GetStats();
+        lua_pushinteger(L, st.activeCraters);        lua_setfield(L, -2, "ActiveCraters");
+        lua_pushinteger(L, st.activeWaterImpacts);   lua_setfield(L, -2, "ActiveWaterImpacts");
+        lua_pushinteger(L, st.solidInstances);       lua_setfield(L, -2, "SolidInstances");
+        lua_pushinteger(L, st.transInstances);       lua_setfield(L, -2, "TransInstances");
+        lua_pushinteger(L, st.ballisticRocks);       lua_setfield(L, -2, "BallisticRocks");
+        lua_pushinteger(L, st.waterPlumes);          lua_setfield(L, -2, "WaterPlumes");
+        lua_pushinteger(L, st.dustPuffs);            lua_setfield(L, -2, "DustPuffs");
+        lua_pushinteger(L, st.terrainSlabInstances); lua_setfield(L, -2, "TerrainSlabInstances");
+    }
+    return 1;
+}
+
+void PushDestructionService(lua_State* L) {
+    lua_newuserdata(L, 1); luaL_getmetatable(L, kMtDestructionService); lua_setmetatable(L, -2);
+}
+
+int DestructionService_Index(lua_State* L) {
+    const char* key = luaL_checkstring(L, 2);
+    if (std::strcmp(key, "CreateCrater") == 0)      { lua_pushcfunction(L, DestructionService_CreateCrater, "DestructionService.CreateCrater"); return 1; }
+    if (std::strcmp(key, "CreateShatter") == 0)     { lua_pushcfunction(L, DestructionService_CreateShatter, "DestructionService.CreateShatter"); return 1; }
+    if (std::strcmp(key, "CreateDashRock") == 0)    { lua_pushcfunction(L, DestructionService_CreateDashRock, "DestructionService.CreateDashRock"); return 1; }
+    if (std::strcmp(key, "CreateTrail") == 0)       { lua_pushcfunction(L, DestructionService_CreateTrail, "DestructionService.CreateTrail"); return 1; }
+    if (std::strcmp(key, "CreateWaterSplash") == 0) { lua_pushcfunction(L, DestructionService_CreateWaterSplash, "DestructionService.CreateWaterSplash"); return 1; }
+    if (std::strcmp(key, "SetIgnoreList") == 0)     { lua_pushcfunction(L, DestructionService_SetIgnoreList, "DestructionService.SetIgnoreList"); return 1; }
+    if (std::strcmp(key, "Clear") == 0)             { lua_pushcfunction(L, DestructionService_Clear, "DestructionService.Clear"); return 1; }
+    if (std::strcmp(key, "GetStats") == 0)          { lua_pushcfunction(L, DestructionService_GetStats, "DestructionService.GetStats"); return 1; }
+    if (std::strcmp(key, "Name") == 0 || std::strcmp(key, "ClassName") == 0) { lua_pushstring(L, "DestructionService"); return 1; }
+    lua_pushnil(L); return 1;
+}
+
 // UserInputService (accepts both Enum.KeyCode / Enum.UserInputType and legacy strings!)
 int UIS_IsKeyDown(lua_State* L) {
     luaL_checkudata(L, 1, kMtUserInputService);
@@ -1852,7 +2131,7 @@ int Camera_Index(lua_State* L) {
     if (std::strcmp(key, "Name") == 0 || std::strcmp(key, "ClassName") == 0) { lua_pushliteral(L, "Camera"); return 1; }
     const SceneCamera& c = CheckCamera(L);
     if (std::strcmp(key, "CFrame") == 0) {
-        PushCFrame(L, glm::inverse(glm::lookAt(c.position, c.position + c.GetForward(), glm::vec3(0.0f, 1.0f, 0.0f))));
+        PushCFrame(L, glm::inverse(glm::lookAt(c.position, c.position + c.GetForward(), c.GetUp())));
         return 1;
     }
     if (std::strcmp(key, "Position") == 0)    { PushVector3(L, c.position); return 1; }
@@ -1868,8 +2147,7 @@ int Camera_NewIndex(lua_State* L) {
         const glm::mat4 m = CheckCFrame(L, 3);
         const glm::vec3 position(m[3]);
         if (!std::isfinite(position.x + position.y + position.z)) luaL_error(L, "Camera position is not a number");
-        c.position = position;
-        c.LookAlong(-glm::vec3(m[2]));
+        c.SetFromCFrame(m);
     }
     else if (std::strcmp(key, "Position") == 0)    c.position = CheckVector3(L, 3);
     else if (std::strcmp(key, "FieldOfView") == 0) c.fovDeg = static_cast<float>(std::clamp(luaL_checknumber(L, 3), 10.0, 120.0));
@@ -2301,6 +2579,148 @@ int Instance_SetAnimationSpeed(lua_State* L) {
     return 0;
 }
 
+int Instance_SetFootIK(lua_State* L) {
+    const entt::entity self = CheckInstance(L, 1);
+    LuaEngine* eng = GetEngine(L);
+    if (!eng->GetWorld()->IsValid(self) || !eng->GetAnimation()) return 0;
+    if (lua_isnoneornil(L, 2)) {
+        eng->GetAnimation()->ClearFootIK(*eng->GetWorld(), self);
+        return 0;
+    }
+    luaL_checktype(L, 2, LUA_TTABLE);
+
+    FootIKConfig cfg;
+    auto readBool = [&](int tblIdx, const char* key, bool& dst) {
+        lua_getfield(L, tblIdx, key);
+        if (!lua_isnil(L, -1)) dst = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+    };
+    auto readFloat = [&](int tblIdx, const char* key, float& dst) {
+        lua_getfield(L, tblIdx, key);
+        if (lua_isnumber(L, -1)) dst = static_cast<float>(lua_tonumber(L, -1));
+        lua_pop(L, 1);
+    };
+    auto readString = [&](int tblIdx, const char* key, std::string& dst) {
+        lua_getfield(L, tblIdx, key);
+        if (lua_isstring(L, -1)) dst = lua_tostring(L, -1);
+        lua_pop(L, 1);
+    };
+    auto readVec3 = [&](int tblIdx, const char* key, glm::vec3& dst) {
+        lua_getfield(L, tblIdx, key);
+        glm::vec3 v;
+        if (TryGetVector3(L, -1, v)) dst = v;
+        lua_pop(L, 1);
+    };
+
+    readBool(2, "Enabled", cfg.enabled);
+    readString(2, "PelvisBone", cfg.pelvisBone);
+    readFloat(2, "MaxPelvisDrop", cfg.maxPelvisDrop);
+    readFloat(2, "MaxPelvisLift", cfg.maxPelvisLift);
+    readFloat(2, "PelvisSmooth", cfg.pelvisSmooth);
+    readFloat(2, "FootSmooth", cfg.footSmooth);
+    readFloat(2, "NormalSmooth", cfg.normalSmooth);
+    readFloat(2, "WeightSmooth", cfg.weightSmooth);
+    readFloat(2, "RayUp", cfg.rayUp);
+    readFloat(2, "RayDown", cfg.rayDown);
+    readFloat(2, "MaxStepUp", cfg.maxStepUp);
+    readFloat(2, "MaxStepDown", cfg.maxStepDown);
+    readFloat(2, "MinWalkableNormalY", cfg.minWalkableNormalY);
+    readFloat(2, "MaxAnkleTiltDeg", cfg.maxAnkleTiltDeg);
+    readFloat(2, "Soften", cfg.soften);
+    readBool(2, "FootLockEnabled", cfg.footLockEnabled);
+    readFloat(2, "FootLockPlantHeight", cfg.footLockPlantHeight);
+    readFloat(2, "FootLockReleaseHeight", cfg.footLockReleaseHeight);
+    readFloat(2, "FootLockMaxRadius", cfg.footLockMaxRadius);
+    readFloat(2, "GroundContactWindow", cfg.groundContactWindow);
+
+    lua_getfield(L, 2, "IgnoreInstances");
+    if (lua_istable(L, -1)) {
+        const int arrIdx = lua_absindex(L, -1);
+        const int n = lua_objlen(L, arrIdx);
+        for (int i = 1; i <= n; ++i) {
+            lua_rawgeti(L, arrIdx, i);
+            entt::entity e = entt::null;
+            if (TryGetInstance(L, -1, e) && e != entt::null) {
+                cfg.ignoreEntities.push_back(e);
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+
+    lua_getfield(L, 2, "Legs");
+    if (lua_istable(L, -1)) {
+        const int arrIdx = lua_absindex(L, -1);
+        const int n = lua_objlen(L, arrIdx);
+        cfg.legs.reserve(static_cast<size_t>(std::max(0, n)));
+        for (int i = 1; i <= n; ++i) {
+            lua_rawgeti(L, arrIdx, i);
+            if (lua_istable(L, -1)) {
+                const int legIdx = lua_absindex(L, -1);
+                FootIKLegConfig leg;
+                readString(legIdx, "Hip", leg.hipBone);
+                readString(legIdx, "Knee", leg.kneeBone);
+                readString(legIdx, "Foot", leg.footBone);
+                readFloat(legIdx, "SoleHeight", leg.soleHeight);
+                readFloat(legIdx, "HeelOffset", leg.heelOffset);
+                readFloat(legIdx, "ToeOffset", leg.toeOffset);
+                readVec3(legIdx, "FootForwardAxis", leg.footForwardAxis);
+                readVec3(legIdx, "KneePoleHint", leg.kneePoleHint);
+                cfg.legs.push_back(std::move(leg));
+            }
+            lua_pop(L, 1);
+        }
+    }
+    lua_pop(L, 1);
+
+    eng->GetAnimation()->SetFootIK(*eng->GetWorld(), self, cfg);
+    return 0;
+}
+
+int Instance_SetFootIKWeight(lua_State* L) {
+    const entt::entity self = CheckInstance(L, 1);
+    const float weight = static_cast<float>(luaL_checknumber(L, 2));
+    const float lockWeight = lua_isnoneornil(L, 3) ? -1.0f : static_cast<float>(luaL_checknumber(L, 3));
+    LuaEngine* eng = GetEngine(L);
+    if (eng->GetWorld()->IsValid(self) && eng->GetAnimation()) {
+        eng->GetAnimation()->SetFootIKWeight(*eng->GetWorld(), self, weight, lockWeight);
+    }
+    return 0;
+}
+
+int Instance_GetBoneCFrame(lua_State* L) {
+    const entt::entity self = CheckInstance(L, 1);
+    const char* boneName = luaL_checkstring(L, 2);
+    LuaEngine* eng = GetEngine(L);
+    glm::mat4 mat(1.0f);
+    if (eng->GetWorld()->IsValid(self) && eng->GetAnimation() &&
+        eng->GetAnimation()->GetBoneWorldMatrix(*eng->GetWorld(), self, boneName, mat)) {
+        for (int c = 0; c < 3; ++c) {
+            const float len = glm::length(glm::vec3(mat[c]));
+            if (len > 1e-6f) mat[c] = glm::vec4(glm::vec3(mat[c]) / len, 0.0f);
+            else mat[c] = glm::vec4(c == 0 ? 1.0f : 0.0f, c == 1 ? 1.0f : 0.0f, c == 2 ? 1.0f : 0.0f, 0.0f);
+        }
+        PushCFrame(L, mat);
+        return 1;
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
+int Instance_GetBones(lua_State* L) {
+    const entt::entity self = CheckInstance(L, 1);
+    LuaEngine* eng = GetEngine(L);
+    lua_newtable(L);
+    if (eng->GetWorld()->IsValid(self) && eng->GetAnimation()) {
+        const auto names = eng->GetAnimation()->GetBoneNames(*eng->GetWorld(), self);
+        for (size_t i = 0; i < names.size(); ++i) {
+            lua_pushlstring(L, names[i].data(), names[i].size());
+            lua_rawseti(L, -2, static_cast<int>(i + 1));
+        }
+    }
+    return 1;
+}
+
 int Instance_Play(lua_State* L) {
     const entt::entity self = CheckInstance(L, 1);
     LuaEngine* eng = GetEngine(L); World* w = eng->GetWorld();
@@ -2651,7 +3071,8 @@ int Instance_GetService(lua_State* L) {
     if (std::strcmp(s, "TweenService") == 0)      { PushTweenService(L); return 1; }
     if (std::strcmp(s, "Debris") == 0)            { PushDebris(L); return 1; }
     if (std::strcmp(s, "CollectionService") == 0) { PushCollectionService(L); return 1; }
-    if (std::strcmp(s, "VfxService") == 0)        { PushVfxService(L); return 1; }
+    if (std::strcmp(s, "VfxService") == 0)         { PushVfxService(L); return 1; }
+    if (std::strcmp(s, "DestructionService") == 0) { PushDestructionService(L); return 1; }
     if (std::strcmp(s, "UserInputService") == 0)  { PushUserInputService(L); return 1; }
     luaL_error(L, "Unknown service '%s'", s); return 0;
 }
@@ -2704,6 +3125,10 @@ int Instance_Index(lua_State* L) {
     if (std::strcmp(key, "StopAnimation") == 0)     { lua_pushcfunction(L, Instance_StopAnimation, "MeshPart.StopAnimation"); return 1; }
     if (std::strcmp(key, "GetAnimations") == 0)     { lua_pushcfunction(L, Instance_GetAnimations, "MeshPart.GetAnimations"); return 1; }
     if (std::strcmp(key, "SetAnimationSpeed") == 0) { lua_pushcfunction(L, Instance_SetAnimationSpeed, "MeshPart.SetAnimationSpeed"); return 1; }
+    if (std::strcmp(key, "SetFootIK") == 0)         { lua_pushcfunction(L, Instance_SetFootIK, "MeshPart.SetFootIK"); return 1; }
+    if (std::strcmp(key, "SetFootIKWeight") == 0)   { lua_pushcfunction(L, Instance_SetFootIKWeight, "MeshPart.SetFootIKWeight"); return 1; }
+    if (std::strcmp(key, "GetBoneCFrame") == 0)     { lua_pushcfunction(L, Instance_GetBoneCFrame, "MeshPart.GetBoneCFrame"); return 1; }
+    if (std::strcmp(key, "GetBones") == 0)          { lua_pushcfunction(L, Instance_GetBones, "MeshPart.GetBones"); return 1; }
     if (std::strcmp(key, "Play") == 0)              { lua_pushcfunction(L, Instance_Play, "Instance.Play"); return 1; }
     if (std::strcmp(key, "Stop") == 0)              { lua_pushcfunction(L, Instance_Stop, "Instance.Stop"); return 1; }
     if (std::strcmp(key, "Pause") == 0)             { lua_pushcfunction(L, Instance_Pause, "Sound.Pause"); return 1; }
@@ -2755,7 +3180,8 @@ int Instance_Index(lua_State* L) {
         if (std::strcmp(key, "TweenService") == 0)      { PushTweenService(L); return 1; }
         if (std::strcmp(key, "Debris") == 0)            { PushDebris(L); return 1; }
         if (std::strcmp(key, "CollectionService") == 0) { PushCollectionService(L); return 1; }
-        if (std::strcmp(key, "VfxService") == 0)        { PushVfxService(L); return 1; }
+        if (std::strcmp(key, "VfxService") == 0)         { PushVfxService(L); return 1; }
+        if (std::strcmp(key, "DestructionService") == 0) { PushDestructionService(L); return 1; }
         if (std::strcmp(key, "UserInputService") == 0)  { PushUserInputService(L); return 1; }
     }
 
@@ -3834,6 +4260,11 @@ void LuaEngine::RegisterBindings() {
     SetFieldFn(m_L, -1, "__index", VfxService_Index);
     lua_pop(m_L, 1);
 
+    luaL_newmetatable(m_L, kMtDestructionService);
+    SetMtType(m_L, "Instance");
+    SetFieldFn(m_L, -1, "__index", DestructionService_Index);
+    lua_pop(m_L, 1);
+
     luaL_newmetatable(m_L, kMtUserInputService);
     SetMtType(m_L, "Instance");
     SetFieldFn(m_L, -1, "__index",    UIS_Index);
@@ -3920,6 +4351,7 @@ void LuaEngine::RegisterBindings() {
     PushDebris(m_L);                                    lua_setglobal(m_L, "Debris");
     PushCollectionService(m_L);                         lua_setglobal(m_L, "CollectionService");
     PushVfxService(m_L);                                lua_setglobal(m_L, "VfxService");
+    PushDestructionService(m_L);                        lua_setglobal(m_L, "DestructionService");
     PushUserInputService(m_L);                          lua_setglobal(m_L, "UserInputService");
 
     lua_newuserdata(m_L, 1);
@@ -3980,13 +4412,14 @@ void LuaEngine::CollectScriptsRecursive(entt::entity entity, std::vector<entt::e
 bool LuaEngine::Start(
     World& world, PhysicsWorld* physics, AnimationManager* anim,
     VfxManager* vfx, AudioEngine* audio, UiSystem* ui, InputService* input, GLFWwindow* window,
-    GraphicsSettings* graphics, SceneCamera* camera
+    GraphicsSettings* graphics, SceneCamera* camera, DestructionManager* destruction
 ) {
     Stop();
     m_world = &world; m_physics = physics; m_anim = anim;
     m_vfx = vfx; m_audio = audio; m_ui = ui; m_input = input; m_window = window;
     m_graphics = graphics;
     m_camera = camera;
+    m_destruction = destruction;
     m_startTime = std::chrono::steady_clock::now();
 
     m_L = luaL_newstate();
@@ -4230,7 +4663,7 @@ void LuaEngine::Stop() {
 
     m_world = nullptr; m_physics = nullptr; m_anim = nullptr;
     m_vfx = nullptr; m_audio = nullptr; m_ui = nullptr;
-    m_input = nullptr; m_window = nullptr; m_graphics = nullptr; m_camera = nullptr;
+    m_input = nullptr; m_window = nullptr; m_graphics = nullptr; m_camera = nullptr; m_destruction = nullptr;
 }
 
 } // namespace velvet

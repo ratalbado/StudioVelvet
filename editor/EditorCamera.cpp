@@ -24,11 +24,19 @@ glm::vec3 EditorCamera::GetRight() const {
 }
 
 glm::vec3 EditorCamera::GetUp() const {
-    return glm::normalize(glm::cross(GetRight(), GetForward()));
+    const glm::vec3 fwd = GetForward();
+    const glm::vec3 worldUp(0.0f, 1.0f, 0.0f);
+    glm::vec3 right0 = glm::cross(fwd, worldUp);
+    if (glm::length(right0) < 1e-5f) right0 = glm::vec3(1.0f, 0.0f, 0.0f);
+    else right0 = glm::normalize(right0);
+    const glm::vec3 up0 = glm::normalize(glm::cross(right0, fwd));
+    if (std::abs(rollDeg) < 1e-5f) return up0;
+    const float r = glm::radians(rollDeg);
+    return glm::normalize(-std::sin(r) * right0 + std::cos(r) * up0);
 }
 
 glm::mat4 EditorCamera::GetViewMatrix() const {
-    return glm::lookAt(position, position + GetForward(), glm::vec3(0.0f, 1.0f, 0.0f));
+    return glm::lookAt(position, position + GetForward(), GetUp());
 }
 
 glm::mat4 EditorCamera::GetProjectionMatrix(float aspect) const {
@@ -36,6 +44,7 @@ glm::mat4 EditorCamera::GetProjectionMatrix(float aspect) const {
 }
 
 void EditorCamera::Look(float deltaX, float deltaY) {
+    rollDeg = 0.0f;
     m_turn += glm::vec2(deltaX, -deltaY) * mouseSensitivity;
     m_goal.reset();
 }

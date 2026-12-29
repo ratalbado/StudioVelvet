@@ -57,8 +57,14 @@ std::string SerializeProjectConfig(const ProjectConfig& c) {
        << "  \"DefaultQuality\": \"" << GraphicsQualityToString(c.defaultQuality) << "\",\n"
        << "  \"CreatedAt\": " << JsonEscape(c.createdAt) << ",\n"
        << "  \"LastOpened\": " << JsonEscape(c.lastOpened) << ",\n"
-       << "  \"Template\": " << JsonEscape(c.templateName) << "\n"
-       << "}\n";
+       << "  \"Template\": " << JsonEscape(c.templateName);
+    if (!c.cloudRepo.empty()) {
+        os << ",\n"
+           << "  \"CloudRepo\": " << JsonEscape(c.cloudRepo) << ",\n"
+           << "  \"CloudRoomCode\": " << JsonEscape(c.cloudRoomCode) << ",\n"
+           << "  \"CloudBranch\": " << JsonEscape(c.cloudBranch.empty() ? std::string("main") : c.cloudBranch);
+    }
+    os << "\n}\n";
     return os.str();
 }
 
@@ -86,6 +92,10 @@ bool ParseProjectConfig(const std::string& json, ProjectConfig& out, std::string
     text("CreatedAt", c.createdAt);
     text("LastOpened", c.lastOpened);
     text("Template", c.templateName);
+    text("CloudRepo", c.cloudRepo);
+    text("CloudRoomCode", c.cloudRoomCode);
+    text("CloudBranch", c.cloudBranch);
+    if (c.cloudBranch.empty()) c.cloudBranch = "main";
 
     // The id also names a folder in the Team Create cache, so only accept the format we write
     const auto id = UuidFromString(c.projectId);

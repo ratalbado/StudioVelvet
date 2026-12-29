@@ -10,7 +10,7 @@ namespace {
 
 #include "engine/render/ShaderLibSurface.inl"
 
-GLuint g_camera = 0, g_lighting = 0, g_lights = 0;
+GLuint g_camera = 0, g_lighting = 0, g_lights = 0, g_destruction = 0;
 
 glm::vec3 SunLight(const LightingComponent& l) { return Lin(KeyColor(l)); }
 glm::vec3 Absorb(const glm::vec3& c) { return glm::max(c, glm::vec3(0.0f)); } // Per meter and color, not a color of light
@@ -91,6 +91,59 @@ layout(std140) uniform LightsBlock {
     mat4  uBlockers[12];
     ivec4 uLightCounts;
 };
+layout(std140) uniform DestructionBlock {
+    vec4  uCraters[16];
+    vec4  uCraterMeta[16];
+    vec4  uWaterImpacts[16];
+    vec4  uWaterMeta[16];
+    ivec4 uDestrCounts;
+};
+float CraterRadiusAt(float ang, float baseR, float seed, float jag) {
+    return baseR * (1.0 + jag * (0.55 * sin(ang * 5.0 + seed * 1.7)
+                               + 0.30 * cos(ang * 9.0 - seed * 2.9)
+                               + 0.15 * sin(ang * 13.0 + seed * 4.3)));
+}
+bool InsideCraterCutout(vec3 worldPos, float normalY) {
+    if (uDestrCounts.x <= 0 || normalY < 0.35) return false;
+    for (int i = 0; i < 16; ++i) {
+        if (i >= uDestrCounts.x) break;
+        vec4 c = uCraters[i];
+        vec4 m = uCraterMeta[i];
+        if (m.z <= 0.01) continue;
+        if (abs(worldPos.y - c.y) > max(1.45, c.w * 0.65)) continue;
+        vec2 d = worldPos.xz - c.xz;
+        float r2 = dot(d, d);
+        float maxR = c.w * (1.0 + m.y);
+        if (r2 > maxR * maxR) continue;
+        float ang = atan(d.y, d.x);
+        float cr = CraterRadiusAt(ang, c.w, m.x, m.y) * m.z;
+        if (r2 < cr * cr) return true;
+    }
+    return false;
+}
+float CraterRimShade(vec3 worldPos, float normalY) {
+    if (uDestrCounts.x <= 0 || normalY < 0.25) return 1.0;
+    float shade = 1.0;
+    for (int i = 0; i < 16; ++i) {
+        if (i >= uDestrCounts.x) break;
+        vec4 c = uCraters[i];
+        vec4 m = uCraterMeta[i];
+        if (m.z <= 0.01) continue;
+        if (abs(worldPos.y - c.y) > max(2.2, c.w * 0.90)) continue;
+        vec2 d = worldPos.xz - c.xz;
+        float maxR = c.w * (1.0 + m.y) + 1.8;
+        float r2 = dot(d, d);
+        if (r2 > maxR * maxR) continue;
+        float ang = atan(d.y, d.x);
+        float cr = CraterRadiusAt(ang, c.w, m.x, m.y) * m.z;
+        float edgeDist = sqrt(r2) - cr;
+        if (edgeDist > -0.15 && edgeDist < 0.45) {
+            float edge = 1.0 - smoothstep(0.0, 0.45, max(edgeDist, 0.0));
+            shade = min(shade, mix(1.0, 0.86, edge * m.z));
+        }
+    }
+    return shade;
+}
 uniform sampler2DArrayShadow uShadowMap;
 uniform sampler2DArray uShadowDepth;
 uniform samplerCube uEnvCube;
@@ -124,6 +177,7 @@ void Attach(const Shader& shader) {
     block("CameraBlock", kCameraBlock);
     block("LightingBlock", kLightingBlock);
     block("LightsBlock", kLightsBlock);
+    block("DestructionBlock", kDestructionBlock);
     shader.Use();
     shader.Set("uShadowMap", int(kShadowMap));
     shader.Set("uShadowDepth", int(kShadowDepth));
@@ -169,8 +223,13 @@ void UploadLights(const LightData* lights, int count, const glm::mat4* blockers,
     Upload(g_lights, kLightsBlock, &b, sizeof(b));
 }
 
+void UploadDestruction(const DestructionData& data) {
+    static_assert(sizeof(DestructionData) % 16 == 0);
+    Upload(g_destruction, kDestructionBlock, &data, sizeof(data));
+}
+
 void DestroyBuffers() {
-    for (GLuint* b : {&g_camera, &g_lighting, &g_lights}) { if (*b) glDeleteBuffers(1, b); *b = 0; }
+    for (GLuint* b : {&g_camera, &g_lighting, &g_lights, &g_destruction}) { if (*b) glDeleteBuffers(1, b); *b = 0; }
 }
 
 } // namespace velvet::shaderlib
